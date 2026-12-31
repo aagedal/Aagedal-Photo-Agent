@@ -25,7 +25,7 @@ enum BrowserFieldMutationTermination {
         }
         // Quit warning: "A rating/label write is still running."
         monitor.registerSource("fieldMutations-\(id)", owner: pane) { [weak pane] in
-            pane?.hasFieldMutationWritesInFlight == true ? ["a rating/label write"] : []
+            pane?.hasFieldMutationWritesInFlight == true ? [String(localized: "a rating/label write", comment: "Running-work noun phrase, inserted into '… is still running'")] : []
         }
     }
 }

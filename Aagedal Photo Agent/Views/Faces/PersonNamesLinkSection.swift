@@ -31,12 +31,12 @@ struct PersonNamesStatusLine: View {
 
     /// "Sport › Fotball › Brann · Spiss"; "Top level" for an entry outside any category.
     static func placeLabel(_ entry: PersonNamesEntry) -> String {
-        let place = entry.path.isEmpty ? "Top level" : entry.pathLabel
+        let place = entry.path.isEmpty ? String(localized: "Top level", comment: "Person Names: entry outside any category") : entry.pathLabel
         guard let title = entry.title else { return place }
         return "\(place) · \(title)"
     }
 
-    private func tag(_ text: String, systemImage: String, color: Color) -> some View {
+    private func tag(_ text: LocalizedStringKey, systemImage: String, color: Color) -> some View {
         Label(text, systemImage: systemImage)
             .font(.caption)
             .foregroundStyle(color)
@@ -204,7 +204,7 @@ struct PersonNamesLinkSection: View {
 
     private func useName(_ name: String) {
         onUseName(name)
-        pendingRenameHint = "Press Save to rename this person to “\(name)”."
+        pendingRenameHint = String(localized: "Press Save to rename this person to “\(name)”.")
     }
 
     /// Remembers the chosen entry. If it has another name, the Name field gets that name too:
@@ -225,7 +225,7 @@ struct PersonNamesLinkSection: View {
             } catch is CancellationError {
                 // The library changed or closed meanwhile; nothing to report.
             } catch {
-                errorMessage = "Couldn't save the link: \(error.localizedDescription)"
+                errorMessage = String(localized: "Couldn't save the link: \(error.localizedDescription)")
             }
         }
     }

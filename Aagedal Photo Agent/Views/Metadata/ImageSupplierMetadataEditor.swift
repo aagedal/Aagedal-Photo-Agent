@@ -42,6 +42,15 @@ struct BatchImageSupplierMetadataEditor: View {
         case clear = "Clear"
 
         var id: Self { self }
+
+        var displayName: String {
+            switch self {
+            case .untouched: String(localized: "Leave untouched")
+            case .append: String(localized: "Append", comment: "Batch operation: add entries to existing ones")
+            case .replace: String(localized: "Replace", comment: "Batch operation: replace existing entries")
+            case .clear: String(localized: "Clear", comment: "Batch operation: remove all entries")
+            }
+        }
     }
 
     var body: some View {
@@ -50,7 +59,7 @@ struct BatchImageSupplierMetadataEditor: View {
                 selectionSummary
                 Picker("Batch operation", selection: operationBinding) {
                     ForEach(Operation.allCases) { operation in
-                        Text(operation.rawValue).tag(operation)
+                        Text(operation.displayName).tag(operation)
                     }
                 }
                 .pickerStyle(.segmented)

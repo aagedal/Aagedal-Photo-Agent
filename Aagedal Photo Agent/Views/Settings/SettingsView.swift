@@ -100,9 +100,9 @@ struct SettingsView: View {
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .general: "General"
-            case .fields: "Metadata Fields"
-            case .variables: "Variables"
+            case .general: String(localized: "General")
+            case .fields: String(localized: "Metadata Fields")
+            case .variables: String(localized: "Variables")
             }
         }
     }
@@ -115,9 +115,9 @@ struct SettingsView: View {
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .structured: "Structured Keywords"
-            case .approved: "Approved Keywords"
-            case .backup: "Import & Backup"
+            case .structured: String(localized: "Structured Keywords")
+            case .approved: String(localized: "Approved Keywords")
+            case .backup: String(localized: "Import & Backup")
             }
         }
     }
@@ -129,8 +129,8 @@ struct SettingsView: View {
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .sliders: "Sliders"
-            case .maskingModels: "Masking Models"
+            case .sliders: String(localized: "Sliders")
+            case .maskingModels: String(localized: "Masking Models")
             }
         }
     }
@@ -158,13 +158,23 @@ struct SettingsView: View {
         let text: String
         let isError: Bool
 
-        init(_ result: Result<Int, Error>, action: String) {
+        enum Action { case importing, exporting }
+
+        init(_ result: Result<Int, Error>, action: Action) {
             switch result {
             case .success(let count):
-                text = "\(action)ed \(count) \(count == 1 ? "list" : "lists")"
+                switch (action, count == 1) {
+                case (.exporting, true): text = String(localized: "Exported 1 list")
+                case (.exporting, false): text = String(localized: "Exported \(count) lists")
+                case (.importing, true): text = String(localized: "Imported 1 list")
+                case (.importing, false): text = String(localized: "Imported \(count) lists")
+                }
                 isError = false
             case .failure(let error):
-                text = "\(action) failed: \(error.localizedDescription)"
+                switch action {
+                case .exporting: text = String(localized: "Export failed: \(error.localizedDescription)")
+                case .importing: text = String(localized: "Import failed: \(error.localizedDescription)")
+                }
                 isError = true
             }
         }
@@ -195,6 +205,13 @@ struct SettingsView: View {
         case develop = "Develop"
 
         var id: String { rawValue }
+
+        var displayName: String {
+            switch self {
+            case .metadata: String(localized: "Metadata")
+            case .develop: String(localized: "Develop")
+            }
+        }
     }
 
     private enum KnownPeopleSyncRequest {
@@ -243,37 +260,55 @@ struct SettingsView: View {
 
         var title: String {
             switch self {
-            case .general: return "General"
-            case .transcription: return "Transcription"
-            case .descriptionAssistant: return "Description Assistant"
-            case .descriptionModels: return "Description Models"
-            case .rawDecoding: return "RAW Decoding"
-            case .developControls: return "Develop"
-            case .metadata: return "Metadata"
-            case .keywordLists: return "Keywords"
-            case .structuredPersonShown: return "Person Names"
-            case .quickLists: return "Quick Lists"
-            case .faceRecognition: return "Face Recognition"
-            case .knownPeople: return "Known People"
-            case .teams: return "Teams"
-            case .locations: return "Locations"
-            case .format: return "Format"
-            case .templates: return "Templates"
-            case .watermarks: return "Watermarks"
+            case .general: return String(localized: "General")
+            case .transcription: return String(localized: "Transcription")
+            case .descriptionAssistant: return String(localized: "Description Assistant")
+            case .descriptionModels: return String(localized: "Description Models")
+            case .rawDecoding: return String(localized: "RAW Decoding")
+            case .developControls: return String(localized: "Develop")
+            case .metadata: return String(localized: "Metadata")
+            case .keywordLists: return String(localized: "Keywords")
+            case .structuredPersonShown: return String(localized: "Person Names")
+            case .quickLists: return String(localized: "Quick Lists")
+            case .faceRecognition: return String(localized: "Face Recognition")
+            case .knownPeople: return String(localized: "Known People")
+            case .teams: return String(localized: "Teams")
+            case .locations: return String(localized: "Locations")
+            case .format: return String(localized: "Format")
+            case .templates: return String(localized: "Templates")
+            case .watermarks: return String(localized: "Watermarks")
             case .ftp: return "FTP"
-            case .signing: return "Signing"
-            case .sync: return "iCloud Sync"
-            case .webDownloads: return "Web Downloads"
-            case .updates: return "Updates"
-            case .automation: return "Automation"
-            case .licenses: return "Licenses"
+            case .signing: return String(localized: "Signing")
+            case .sync: return String(localized: "iCloud Sync")
+            case .webDownloads: return String(localized: "Web Downloads")
+            case .updates: return String(localized: "Updates")
+            case .automation: return String(localized: "Automation")
+            case .licenses: return String(localized: "Licenses")
             }
         }
 
-        /// Search only built-in labels; never inspect private libraries or saved credentials.
+        /// Search terms in the UI language. The literals below are the English keys of visible
+        /// labels, so each resolves through the string catalog at runtime; English still matches
+        /// (see `matches(_:)`), so an English query keeps working in a localized UI.
         var searchTerms: [String] {
+            Self.localizedTerms(englishSearchTerms)
+        }
+
+        /// Resolves English label keys through the app's string catalog.
+        static func localizedTerms(_ terms: [String]) -> [String] {
+            terms.map { Bundle.main.localizedString(forKey: $0, value: $0, table: nil) }
+        }
+
+        /// English keys plus their translations, for subtab routing.
+        static func bilingualTerms(_ terms: [String]) -> [String] {
+            let localized = localizedTerms(terms)
+            return localized == terms ? terms : terms + localized
+        }
+
+        /// Search only built-in labels; never inspect private libraries or saved credentials.
+        private var englishSearchTerms: [String] {
             switch self {
-            case .general: ["External Editor", "Open in Editor", "Command+E", "Default Editor", "Browser", "File visibility", "Always show sub-folders in browser", "Sub-folders", "Preview", "Always show original thumbnails"]
+            case .general: ["Language", "App Language", "External Editor", "Open in Editor", "Command+E", "Default Editor", "Browser", "File visibility", "Always show sub-folders in browser", "Sub-folders", "Preview", "Always show original thumbnails"]
             case .rawDecoding: ["Decode Profile", "Dynamic Range", "Render RAW images as HDR", "Apple RAW Decoder", "Decoder version"]
             case .transcription: ["Transcription provider", "Apple Speech", "Speech language", "Voice memo", "Whisper model", "Download models", "Remove Downloaded Model", "Custom FFmpeg Whisper", "Transcription language", "Translate speech into English", "Request GPU acceleration"]
             case .descriptionAssistant: ["AI caption", "Local language model", "Description generation", "Description Model", "Provider", "Installed model", "Description Presets", "Preset name", "Model setup", "GPU acceleration"]
@@ -319,7 +354,7 @@ struct SettingsView: View {
         }
 
         func matches(_ query: String) -> Bool {
-            let searchableText = ([title] + searchTerms).joined(separator: " ")
+            let searchableText = ([title] + searchTerms + englishSearchTerms).joined(separator: " ")
             return Self.tokens(for: query).allSatisfy {
                 searchableText.localizedStandardContains($0)
             }
@@ -329,9 +364,9 @@ struct SettingsView: View {
             let tokens = Self.tokens(for: query)
             guard !tokens.isEmpty,
                   !tokens.allSatisfy({ title.localizedStandardContains($0) }) else { return [] }
-            return searchTerms.filter { term in
-                tokens.contains { term.localizedStandardContains($0) }
-            }
+            return zip(searchTerms, englishSearchTerms).filter { localized, english in
+                tokens.contains { localized.localizedStandardContains($0) || english.localizedStandardContains($0) }
+            }.map { $0.0 }
         }
 
         static func searchSelection(current: Self?, query: String) -> Self? {
@@ -434,10 +469,10 @@ struct SettingsView: View {
             let tokens = normalizedQueryTokens(query, ignoring: ["develop"])
             guard !tokens.isEmpty else { return .sliders }
             let maskingScore = tokens.filter { token in
-                developMaskingModelsSubtabTerms.contains { $0.localizedStandardContains(token) }
+                bilingualTerms(developMaskingModelsSubtabTerms).contains { $0.localizedStandardContains(token) }
             }.count
             let slidersScore = tokens.filter { token in
-                developSlidersSubtabTerms.contains { $0.localizedStandardContains(token) }
+                bilingualTerms(developSlidersSubtabTerms).contains { $0.localizedStandardContains(token) }
             }.count
             if maskingScore == tokens.count && maskingScore > slidersScore {
                 return .maskingModels
@@ -452,13 +487,13 @@ struct SettingsView: View {
             let tokens = normalizedQueryTokens(query, ignoring: ["metadata"])
             guard !tokens.isEmpty else { return .general }
             let matchesVariables = tokens.allSatisfy { token in
-                metadataVariablesSubtabTerms.contains { $0.localizedStandardContains(token) }
+                bilingualTerms(metadataVariablesSubtabTerms).contains { $0.localizedStandardContains(token) }
             }
             if matchesVariables {
                 return .variables
             }
             let matchesFields = tokens.allSatisfy { token in
-                metadataFieldsSubtabTerms.contains { $0.localizedStandardContains(token) }
+                bilingualTerms(metadataFieldsSubtabTerms).contains { $0.localizedStandardContains(token) }
             }
             return matchesFields ? .fields : .general
         }
@@ -467,13 +502,13 @@ struct SettingsView: View {
             let tokens = normalizedQueryTokens(query, ignoring: ["keywords", "keyword", "lists", "list"])
             guard !tokens.isEmpty else { return .structured }
             let approvedScore = tokens.filter { token in
-                approvedKeywordsSubtabTerms.contains { $0.localizedStandardContains(token) }
+                bilingualTerms(approvedKeywordsSubtabTerms).contains { $0.localizedStandardContains(token) }
             }.count
             let backupScore = tokens.filter { token in
-                backupKeywordsSubtabTerms.contains { $0.localizedStandardContains(token) }
+                bilingualTerms(backupKeywordsSubtabTerms).contains { $0.localizedStandardContains(token) }
             }.count
             let structuredScore = tokens.filter { token in
-                structuredKeywordsSubtabTerms.contains { $0.localizedStandardContains(token) }
+                bilingualTerms(structuredKeywordsSubtabTerms).contains { $0.localizedStandardContains(token) }
             }.count
             if approvedScore == tokens.count && approvedScore > structuredScore {
                 return .approved
@@ -508,11 +543,11 @@ struct SettingsView: View {
     @FocusState private var isSearchFocused: Bool
 
     private let sidebarGroups: [(title: String, sections: [SettingsSection])] = [
-        ("General", [.general, .rawDecoding, .transcription, .descriptionAssistant, .descriptionModels, .developControls]),
-        ("Library & Metadata", [.metadata, .keywordLists, .structuredPersonShown, .quickLists, .templates, .watermarks]),
-        ("People and Groups", [.faceRecognition, .knownPeople, .teams]),
-        ("Export & Publishing", [.locations, .format, .ftp, .webDownloads, .signing]),
-        ("Application", [.sync, .updates, .automation, .licenses])
+        (String(localized: "General", comment: "Settings sidebar group"), [.general, .rawDecoding, .transcription, .descriptionAssistant, .descriptionModels, .developControls]),
+        (String(localized: "Library & Metadata", comment: "Settings sidebar group"), [.metadata, .keywordLists, .structuredPersonShown, .quickLists, .templates, .watermarks]),
+        (String(localized: "People and Groups", comment: "Settings sidebar group"), [.faceRecognition, .knownPeople, .teams]),
+        (String(localized: "Export & Publishing", comment: "Settings sidebar group"), [.locations, .format, .ftp, .webDownloads, .signing]),
+        (String(localized: "Application", comment: "Settings sidebar group"), [.sync, .updates, .automation, .licenses])
     ]
 
     private var sidebarSelection: Binding<SettingsSection?> {
@@ -762,14 +797,16 @@ struct SettingsView: View {
     /// The Open in Editor shortcut is remappable in Shortcuts; name the current key.
     private var openInEditorPickerTitle: String {
         guard let chord = KeyboardShortcutProfileRegistry.shared.selectedProfile.chord(for: .openInEditor) else {
-            return "Open in Editor"
+            return String(localized: "Open in Editor")
         }
-        return "Open in Editor (\(chord.displayName))"
+        return String(localized: "Open in Editor (\(chord.displayName))")
     }
 
     @ViewBuilder
     private var generalTab: some View {
         Form {
+            AppLanguageSection()
+
             Section("External Editor") {
                 Picker(openInEditorPickerTitle, selection: $settingsViewModel.defaultEditDestination) {
                     ForEach(DefaultEditDestination.allCases) { destination in
@@ -1120,7 +1157,7 @@ struct SettingsView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(isExpanded ? "Collapse \(section.title)" : "Expand \(section.title)")
+                    .accessibilityLabel(isExpanded ? String(localized: "Collapse \(section.title)") : String(localized: "Expand \(section.title)"))
                 } else {
                     Color.clear
                         .frame(width: 14, height: 14)
@@ -1137,8 +1174,8 @@ struct SettingsView: View {
                     .accessibilityLabel(section.title)
                     .help(
                         isExpandable
-                            ? "Show or hide every control in \(section.title)"
-                            : "Show or hide \(section.title)"
+                            ? String(localized: "Show or hide every control in \(section.title)")
+                            : String(localized: "Show or hide \(section.title)")
                     )
 
                     HStack(spacing: 0) {
@@ -1334,8 +1371,8 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
 
                     Text(settingsViewModel.faceTiledDetection
-                         ? "Thorough scans overlapping image regions to find more small and off-angle faces in group photos."
-                         : "Fast scans each photo once and is recommended for most shoots.")
+                         ? String(localized: "Thorough scans overlapping image regions to find more small and off-angle faces in group photos.")
+                         : String(localized: "Fast scans each photo once and is recommended for most shoots."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1462,8 +1499,8 @@ struct SettingsView: View {
                         HStack {
                             if let knownPeopleStats {
                                 Text(knownPeopleStats.peopleCount == 0
-                                     ? "Empty"
-                                     : "\(knownPeopleStats.peopleCount) people, \(knownPeopleStats.embeddingCount) samples")
+                                     ? String(localized: "Empty")
+                                     : String(localized: "\(knownPeopleStats.peopleCount) people, \(knownPeopleStats.embeddingCount) samples"))
                                     .foregroundStyle(.secondary)
                             } else {
                                 Text("Loading…")
@@ -1591,7 +1628,7 @@ struct SettingsView: View {
                         refreshKnownPeopleStats()
                     } catch {
                         retainKnownPeopleUpgradeSources = true
-                        knownPeopleMessage = "Could not delete all reusable face crops: \(error.localizedDescription)"
+                        knownPeopleMessage = String(localized: "Could not delete all reusable face crops: \(error.localizedDescription)")
                     }
                     isClearingUpgradeSources = false
                 }
@@ -1614,17 +1651,17 @@ struct SettingsView: View {
     private var knownPeopleDataManagementSection: some View {
         Section("Data Management") {
             LabeledContent("Known People") {
-                Text(knownPeopleStats == nil ? "Loading…" :
-                    "\(knownPeopleDataSummary.peopleCount) people, \(knownPeopleDataSummary.sampleCount) face samples")
+                Text(knownPeopleStats == nil ? String(localized: "Loading…") :
+                    String(localized: "\(knownPeopleDataSummary.peopleCount) people, \(knownPeopleDataSummary.sampleCount) face samples"))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
 
             LabeledContent("Stored size") {
-                Text(knownPeopleDataSummaryTask != nil ? "Calculating…" :
+                Text(knownPeopleDataSummaryTask != nil ? String(localized: "Calculating…") :
                     knownPeopleDataSummary.storedBytes.map {
                         ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
-                    } ?? "Unavailable")
+                    } ?? String(localized: "Unavailable"))
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
             }
@@ -1687,7 +1724,7 @@ struct SettingsView: View {
                         HStack {
                             Text(
                                 settingsViewModel.exportSpecificFolderPath.isEmpty
-                                    ? "Not Selected"
+                                    ? String(localized: "Not Selected")
                                     : settingsViewModel.exportSpecificFolderPath
                             )
                             .lineLimit(1)
@@ -1762,7 +1799,7 @@ struct SettingsView: View {
                         HStack {
                             Text(
                                 settingsViewModel.rawArchiveRootPath.isEmpty
-                                    ? "Not Selected"
+                                    ? String(localized: "Not Selected")
                                     : settingsViewModel.rawArchiveRootPath
                             )
                             .lineLimit(1)
@@ -1807,8 +1844,8 @@ struct SettingsView: View {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Choose the main ingest folder whose structure should be mirrored."
-        panel.prompt = "Choose"
+        panel.message = String(localized: "Choose the main ingest folder whose structure should be mirrored.")
+        panel.prompt = String(localized: "Choose")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         settingsViewModel.setRAWArchiveSourceRootURL(url)
     }
@@ -1816,7 +1853,7 @@ struct SettingsView: View {
     private func chooseExportSpecificFolder() {
         guard let url = ExportDestinationPrompt.chooseFolder(
             startingAt: EditedImageRenderer.specificExportFolderURL,
-            message: "Choose the folder all exports are saved to."
+            message: String(localized: "Choose the folder all exports are saved to.")
         ) else { return }
         settingsViewModel.setExportSpecificFolderURL(url)
     }
@@ -1827,8 +1864,8 @@ struct SettingsView: View {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Choose the separate root folder for RAW archives."
-        panel.prompt = "Choose"
+        panel.message = String(localized: "Choose the separate root folder for RAW archives.")
+        panel.prompt = String(localized: "Choose")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         settingsViewModel.setRAWArchiveRootURL(url)
     }
@@ -2075,7 +2112,7 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.radioGroup)
                     .labelsHidden()
-                    Text("JPEG, HEIC, TIFF and other non-RAW files without content credentials. " + settingsViewModel.metadataWriteModeNonC2PA.description)
+                    Text(String(localized: "JPEG, HEIC, TIFF and other non-RAW files without content credentials.") + " " + settingsViewModel.metadataWriteModeNonC2PA.description)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -2101,7 +2138,7 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.radioGroup)
                     .labelsHidden()
-                    Text("Custom never writes into C2PA-protected files, so their content credentials stay valid. Use the Simple preset if you want metadata embedded regardless. " + settingsViewModel.metadataWriteModeC2PA.description)
+                    Text(String(localized: "Custom never writes into C2PA-protected files, so their content credentials stay valid. Use the Simple preset if you want metadata embedded regardless.") + " " + settingsViewModel.metadataWriteModeC2PA.description)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -2123,8 +2160,8 @@ struct SettingsView: View {
                 Toggle("Work offline", isOn: $settingsViewModel.reverseGeocodeOffline)
 
                 Text(settingsViewModel.reverseGeocodeOffline
-                     ? "Fills City and Country from GPS using an offline database — instant and network-free. The country name is localized to the chosen language; city names stay in English (Rome)."
-                     : "Fills City and Country from GPS using Apple's online geocoder, localizing both city and country to the chosen language (Roma, Frankrike). Requires a network connection.")
+                     ? String(localized: "Fills City and Country from GPS using an offline database — instant and network-free. The country name is localized to the chosen language; city names stay in English (Rome).")
+                     : String(localized: "Fills City and Country from GPS using Apple's online geocoder, localizing both city and country to the chosen language (Roma, Frankrike). Requires a network connection."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -2172,7 +2209,7 @@ struct SettingsView: View {
                 LabeledContent("Example") {
                     Text("\(style.directionPhrase) Kari Hansen, Per Olsen \(style.conjunction) Anders Bakke")
                 }
-                Text("Used when you type @lr in a caption and by the Description Assistant. Leave the fields empty to follow the assistant's caption language, now \(captionLanguage.rawValue).")
+                Text("Used when you type @lr in a caption and by the Description Assistant. Leave the fields empty to follow the assistant's caption language, now \(captionLanguage.displayName).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -2230,7 +2267,7 @@ struct SettingsView: View {
                     editingApprovedKeywords = true
                 }
                 .help("Edit the approved keywords list in-app")
-                Button(listConfigured ? "Import…" : "Import File…") {
+                Button(listConfigured ? String(localized: "Import…") : String(localized: "Import File…")) {
                     chooseApprovedKeywordsFile()
                 }
                 if listConfigured {
@@ -2256,8 +2293,8 @@ struct SettingsView: View {
                 }
             } message: {
                 Text(count > 0
-                     ? "All \(count.formatted()) approved keywords will be removed. Export the list first if you may need it again."
-                     : "The approved keywords list will be removed.")
+                     ? String(localized: "All \(count.formatted()) approved keywords will be removed. Export the list first if you may need it again.")
+                     : String(localized: "The approved keywords list will be removed."))
             }
             .alert(
                 "Replace Approved Keywords?",
@@ -2333,7 +2370,7 @@ struct SettingsView: View {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.plainText, .commaSeparatedText]
-        panel.message = "Choose an approved keywords list (.txt or .csv)"
+        panel.message = String(localized: "Choose an approved keywords list (.txt or .csv)")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         // The approved list is an authoritative vocabulary, so a file import replaces it.
         // Confirm before discarding existing entries.
@@ -2398,7 +2435,7 @@ struct SettingsView: View {
                         .controlSize(.small)
                         .help("When picking a person from Person Names, also add the parent category path as Keywords.")
 
-                    PersonNamesCategoryLanguagePicker(roots: service.roots, label: "New categories in")
+                    PersonNamesCategoryLanguagePicker(roots: service.roots, label: String(localized: "New categories in"))
                         .controlSize(.small)
 
                     Spacer(minLength: 8)
@@ -2443,7 +2480,7 @@ struct SettingsView: View {
 
             StructuredKeywordEditor(
                 service: .personShown,
-                title: "Person Names",
+                title: String(localized: "Person Names"),
                 leafNoun: "Name",
                 exportFilename: "Person Names.txt",
                 supportsRelatedKeywords: true,
@@ -2475,8 +2512,8 @@ struct SettingsView: View {
             }
         } message: {
             Text(nameCount > 0
-                 ? "All Person Names (\(nameCount.formatted()) names) will be removed. Export first if you may need them again."
-                 : "All Person Names will be removed.")
+                 ? String(localized: "All Person Names (\(nameCount.formatted()) names) will be removed. Export first if you may need them again.")
+                 : String(localized: "All Person Names will be removed."))
         }
     }
 
@@ -2551,18 +2588,18 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $editingApprovedKeywords) {
             KeywordListEditor(
-                title: "Approved Keywords",
+                title: String(localized: "Approved Keywords"),
                 storeKey: .approved(.keywords)
             )
         }
         .sheet(isPresented: $showingExportSheet) {
             KeywordListsExportSheet(scope: .keywords) { result in
-                keywordListsArchiveStatus = ListArchiveStatus(result, action: "Export")
+                keywordListsArchiveStatus = ListArchiveStatus(result, action: .exporting)
             }
         }
         .sheet(item: $importSource) { source in
             KeywordListsImportSheet(source: source.url, scope: .keywords) { result in
-                keywordListsArchiveStatus = ListArchiveStatus(result, action: "Import")
+                keywordListsArchiveStatus = ListArchiveStatus(result, action: .importing)
             }
         }
     }
@@ -2622,18 +2659,18 @@ struct SettingsView: View {
         .padding()
         .sheet(item: $editingQuickList) { type in
             KeywordListEditor(
-                title: "\(type.displayName) Quick List",
+                title: String(localized: "\(type.displayName) Quick List"),
                 storeKey: .quick(type)
             )
         }
         .sheet(isPresented: $showingExportSheet) {
             KeywordListsExportSheet(scope: .quickLists) { result in
-                quickListsArchiveStatus = ListArchiveStatus(result, action: "Export")
+                quickListsArchiveStatus = ListArchiveStatus(result, action: .exporting)
             }
         }
         .sheet(item: $importSource) { source in
             KeywordListsImportSheet(source: source.url, scope: .quickLists) { result in
-                quickListsArchiveStatus = ListArchiveStatus(result, action: "Import")
+                quickListsArchiveStatus = ListArchiveStatus(result, action: .importing)
             }
         }
     }
@@ -2655,7 +2692,7 @@ struct SettingsView: View {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.zip]
-        panel.message = "Choose a keyword list bundle (.zip) to import"
+        panel.message = String(localized: "Choose a keyword list bundle (.zip) to import")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         importSource = ImportSource(url: url)
     }
@@ -2768,8 +2805,8 @@ struct SettingsView: View {
         .padding()
         .alert(
             pendingKnownPeopleSyncRequest?.replacesCloudLibrary == true
-                ? "Replace the iCloud Known People Library?"
-                : "Sync Known People with iCloud?",
+                ? String(localized: "Replace the iCloud Known People Library?")
+                : String(localized: "Sync Known People with iCloud?"),
             isPresented: Binding(
                 get: { pendingKnownPeopleSyncRequest != nil },
                 set: { if !$0 { pendingKnownPeopleSyncRequest = nil } }
@@ -2779,7 +2816,7 @@ struct SettingsView: View {
                 pendingKnownPeopleSyncRequest = nil
             }
             Button(pendingKnownPeopleSyncRequest?.replacesCloudLibrary == true
-                   ? "Replace iCloud Library and Sync" : "Sync Known People") {
+                   ? String(localized: "Replace iCloud Library and Sync") : String(localized: "Sync Known People")) {
                 confirmKnownPeopleSync(coordinator: coordinator)
             }
             .tint(pendingKnownPeopleSyncRequest?.replacesCloudLibrary == true ? .red : nil)
@@ -2912,14 +2949,14 @@ struct SettingsView: View {
             do {
                 let count = try await KnownPeopleService.shared.importFromZip(sourceURL: url)
                 isLegacyImporting = false
-                knownPeopleMessage = "Legacy ZIP added \(count) people"
+                knownPeopleMessage = String(localized: "Legacy ZIP added \(count) people")
                 refreshKnownPeopleStats()
 
                 try? await Task.sleep(for: .seconds(3))
                 knownPeopleMessage = nil
             } catch {
                 isLegacyImporting = false
-                knownPeopleMessage = "Legacy import failed: \(error.localizedDescription)"
+                knownPeopleMessage = String(localized: "Legacy import failed: \(error.localizedDescription)")
             }
         }
     }
@@ -2936,14 +2973,14 @@ struct SettingsView: View {
             do {
                 try await KnownPeopleService.shared.exportToZip(destinationURL: url)
                 isLegacyExporting = false
-                knownPeopleMessage = "Legacy ZIP export complete"
+                knownPeopleMessage = String(localized: "Legacy ZIP export complete")
                 refreshKnownPeopleStats()
 
                 try? await Task.sleep(for: .seconds(3))
                 knownPeopleMessage = nil
             } catch {
                 isLegacyExporting = false
-                knownPeopleMessage = "Legacy export failed: \(error.localizedDescription)"
+                knownPeopleMessage = String(localized: "Legacy export failed: \(error.localizedDescription)")
             }
         }
     }
@@ -2953,13 +2990,13 @@ struct SettingsView: View {
         let noticeID = UUID()
         knownPeopleClearNoticeID = noticeID
         isClearingKnownPeople = true
-        knownPeopleMessage = "Clearing database…"
+        knownPeopleMessage = String(localized: "Clearing database…")
         Task {
             do {
                 try await KnownPeopleService.shared.clearDatabaseInBackground()
                 refreshKnownPeopleStats()
                 isClearingKnownPeople = false
-                knownPeopleMessage = "Database cleared"
+                knownPeopleMessage = String(localized: "Database cleared")
                 try? await Task.sleep(for: .seconds(3))
                 if knownPeopleClearNoticeID == noticeID {
                     knownPeopleMessage = nil
@@ -2968,7 +3005,7 @@ struct SettingsView: View {
             } catch {
                 isClearingKnownPeople = false
                 refreshKnownPeopleStats()
-                knownPeopleMessage = "Clear failed: \(error.localizedDescription)"
+                knownPeopleMessage = String(localized: "Clear failed: \(error.localizedDescription)")
             }
         }
     }
@@ -3012,7 +3049,7 @@ struct SettingsView: View {
                         Spacer()
                         Button("Disable Test Signing", role: .destructive) {
                             settingsViewModel.c2paUseTestCertificate = false
-                            signingMessage = "Test signing disabled"
+                            signingMessage = String(localized: "Test signing disabled")
                         }
                     }
                 } else if settingsViewModel.c2paHasCertificate {
@@ -3060,7 +3097,7 @@ struct SettingsView: View {
                 if !settingsViewModel.c2paUseTestCertificate {
                     Button("Enable Test Signing (Untrusted)") {
                         settingsViewModel.c2paUseTestCertificate = true
-                        signingMessage = "Test signing enabled — signatures will not be trusted"
+                        signingMessage = String(localized: "Test signing enabled — signatures will not be trusted")
                     }
                 }
             }
@@ -3077,8 +3114,8 @@ struct SettingsView: View {
                 if let c2paTrustListStatus, c2paTrustListStatus.isAvailable {
                     LabeledContent("Trust List") {
                         Text(c2paTrustListStatus.hasLegacyCompatibilityList
-                             ? "Official C2PA + legacy compatibility"
-                             : "Official C2PA Trust List")
+                             ? String(localized: "Official C2PA + legacy compatibility")
+                             : String(localized: "Official C2PA Trust List"))
                             .foregroundStyle(.secondary)
                     }
                     if let date = c2paTrustListStatus.lastRefreshed {
@@ -3181,7 +3218,7 @@ struct SettingsView: View {
                 importC2PACertificate(from: url)
             }
         case .failure(let error):
-            signingMessage = "File selection failed: \(error.localizedDescription)"
+            signingMessage = String(localized: "File selection failed: \(error.localizedDescription)")
         }
     }
 
@@ -3202,15 +3239,15 @@ struct SettingsView: View {
                 c2paOperationRequestID = nil
                 switch result {
                 case .committed:
-                    signingMessage = "Certificate imported successfully"
+                    signingMessage = String(localized: "Certificate imported successfully")
                 case .cancelledBeforeRead, .cancelledAfterRead:
-                    signingMessage = "Certificate import cancelled"
+                    signingMessage = String(localized: "Certificate import cancelled")
                 }
             } catch is CancellationError {
                 guard c2paOperationRequestID == requestID else { return }
                 c2paOperationTask = nil
                 c2paOperationRequestID = nil
-                signingMessage = "Certificate import cancelled"
+                signingMessage = String(localized: "Certificate import cancelled")
             } catch {
                 guard c2paOperationRequestID == requestID else { return }
                 c2paOperationTask = nil
@@ -3220,7 +3257,7 @@ struct SettingsView: View {
                 if case .processFailed(let message)? = error as? C2PASigningError {
                     signingMessage = message
                 } else {
-                    signingMessage = "Couldn't import the certificate. \(error.localizedDescription)"
+                    signingMessage = String(localized: "Couldn't import the certificate. \(error.localizedDescription)")
                 }
             }
         }
@@ -3241,20 +3278,20 @@ struct SettingsView: View {
                 c2paOperationRequestID = nil
                 switch result {
                 case .committed:
-                    signingMessage = "Certificate removed"
+                    signingMessage = String(localized: "Certificate removed")
                 case .cancelledBeforeCommit:
-                    signingMessage = "Certificate removal cancelled"
+                    signingMessage = String(localized: "Certificate removal cancelled")
                 }
             } catch is CancellationError {
                 guard c2paOperationRequestID == requestID else { return }
                 c2paOperationTask = nil
                 c2paOperationRequestID = nil
-                signingMessage = "Certificate removal cancelled"
+                signingMessage = String(localized: "Certificate removal cancelled")
             } catch {
                 guard c2paOperationRequestID == requestID else { return }
                 c2paOperationTask = nil
                 c2paOperationRequestID = nil
-                signingMessage = "Remove failed: \(error.localizedDescription)"
+                signingMessage = String(localized: "Remove failed: \(error.localizedDescription)")
             }
         }
     }
@@ -3285,10 +3322,10 @@ struct SettingsView: View {
             do {
                 let status = try await C2PATrustListService.shared.refreshNow()
                 c2paTrustListStatus = status
-                signingMessage = "Official C2PA trust list refreshed"
+                signingMessage = String(localized: "Official C2PA trust list refreshed")
             } catch {
                 c2paTrustListStatus = await C2PATrustListService.shared.status()
-                signingMessage = "Trust-list refresh failed: \(error.localizedDescription)"
+                signingMessage = String(localized: "Trust-list refresh failed: \(error.localizedDescription)")
             }
         }
     }
@@ -3324,7 +3361,7 @@ struct SettingsView: View {
             Form {
                 Section("Current Version") {
                     LabeledContent("Installed") {
-                        Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "Unknown")
+                        Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? String(localized: "Unknown"))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -3453,9 +3490,9 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text(iCloudTemplates
-                             ? "iCloud Drive (sync on)"
+                             ? String(localized: "iCloud Drive (sync on)")
                              : settingsViewModel.templatesFolderPath.isEmpty
-                             ? "Default (Application Support)"
+                             ? String(localized: "Default (Application Support)")
                              : settingsViewModel.templatesFolderPath)
                             .font(.callout)
                             .foregroundStyle(!iCloudTemplates && !settingsViewModel.templatesFolderPath.isEmpty ? .primary : .secondary)
@@ -3476,8 +3513,8 @@ struct SettingsView: View {
                         }
                     }
                     Text(iCloudTemplates
-                         ? "Templates are stored in iCloud Drive while Templates sync is on. Turn it off in iCloud Sync to use a local or custom folder."
-                         : "Choosing a folder switches to the templates in that folder. Existing templates are not moved or copied.")
+                         ? String(localized: "Templates are stored in iCloud Drive while Templates sync is on. Turn it off in iCloud Sync to use a local or custom folder.")
+                         : String(localized: "Choosing a folder switches to the templates in that folder. Existing templates are not moved or copied."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -3486,7 +3523,7 @@ struct SettingsView: View {
 
             Picker("Template Type", selection: $selectedTemplateKind) {
                 ForEach(TemplateKind.allCases) { kind in
-                    Text(kind.rawValue).tag(kind)
+                    Text(kind.displayName).tag(kind)
                 }
             }
             .pickerStyle(.segmented)
@@ -3534,8 +3571,8 @@ struct SettingsView: View {
                         Spacer()
                     }
                     Text(isMetadata
-                         ? "Exports all metadata templates as a single .json bundle, or imports templates from one. Importing merges by template, with a confirmation showing how many are new or will be overwritten."
-                         : "Exports all develop templates as a single .json bundle, or imports templates from one. Importing merges by template, with a confirmation showing how many are new or will be overwritten.")
+                         ? String(localized: "Exports all metadata templates as a single .json bundle, or imports templates from one. Importing merges by template, with a confirmation showing how many are new or will be overwritten.")
+                         : String(localized: "Exports all develop templates as a single .json bundle, or imports templates from one. Importing merges by template, with a confirmation showing how many are new or will be overwritten."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -3587,8 +3624,8 @@ struct SettingsView: View {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Choose a folder to store templates. Pick a folder inside iCloud Drive to sync between Macs."
-        panel.prompt = "Choose"
+        panel.message = String(localized: "Choose a folder to store templates. Pick a folder inside iCloud Drive to sync between Macs.")
+        panel.prompt = String(localized: "Choose")
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task {
@@ -3603,7 +3640,7 @@ struct SettingsView: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "AagedalTemplates.json"
-        panel.message = "Export all templates as a JSON bundle"
+        panel.message = String(localized: "Export all templates as a JSON bundle")
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         templateViewModel.exportAll(to: url)
@@ -3615,7 +3652,7 @@ struct SettingsView: View {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.json]
-        panel.message = "Select a templates bundle (.json)"
+        panel.message = String(localized: "Select a templates bundle (.json)")
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         templateViewModel.preparePreview(from: url)
@@ -3625,7 +3662,7 @@ struct SettingsView: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "AagedalDevelopTemplates.json"
-        panel.message = "Export all develop templates as a JSON bundle"
+        panel.message = String(localized: "Export all develop templates as a JSON bundle")
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         developTemplateViewModel.exportAll(to: url)
@@ -3637,7 +3674,7 @@ struct SettingsView: View {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.json]
-        panel.message = "Select a develop templates bundle (.json)"
+        panel.message = String(localized: "Select a develop templates bundle (.json)")
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         developTemplateViewModel.preparePreview(from: url)
@@ -3683,7 +3720,7 @@ private struct KnownPeoplePrivacyDisclosureView: View {
         .frame(width: 560)
     }
 
-    private func disclosureRow(icon: String, title: String, text: String) -> some View {
+    private func disclosureRow(icon: String, title: LocalizedStringKey, text: LocalizedStringKey) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon)
                 .frame(width: 24)
@@ -3700,7 +3737,7 @@ private struct KnownPeoplePrivacyDisclosureView: View {
 }
 
 private struct TemplateImportConfirmationView: View {
-    let title: String
+    let title: LocalizedStringKey
     let sourceFilename: String
     let totalCount: Int
     let newCount: Int

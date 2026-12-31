@@ -14,6 +14,12 @@ struct ImportView: View {
         case missions = "Planned Missions"
         case metadata = "IPTC Metadata"
         var id: String { rawValue }
+        var displayName: String {
+            switch self {
+            case .missions: String(localized: "Planned Missions")
+            case .metadata: String(localized: "IPTC Metadata")
+            }
+        }
     }
 
     @State private var showAdvancedOptions = false
@@ -66,19 +72,30 @@ struct ImportView: View {
         } message: { preflight in
             let backupRoots = preflight.allBackupRoots
             let backupText = backupRoots.isEmpty
-                ? "Not configured"
+                ? String(localized: "Not configured")
                 : backupRoots.map(\.path).joined(separator: "\n")
+            let backupLabel = backupRoots.count > 1
+                ? String(localized: "Backup copies: \(preflight.backupCollisionCount) existing files")
+                : String(localized: "Backup copy: \(preflight.backupCollisionCount) existing files")
             Text(
-                "Destination: \(preflight.primaryCollisionCount) existing files\n"
+                String(localized: "Destination: \(preflight.primaryCollisionCount) existing files") + "\n"
                     + "\(preflight.primaryRoot.path)\n\n"
-                    + "Backup \(backupRoots.count > 1 ? "copies" : "copy"): \(preflight.backupCollisionCount) existing files\n"
+                    + backupLabel + "\n"
                     + backupText
-                    + "\n\nNo destination files will be changed unless you confirm."
+                    + "\n\n" + String(localized: "No destination files will be changed unless you confirm.")
             )
         }
     }
 
     // MARK: - Form Content
+
+    private static func photoCountText(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 photo") : String(localized: "\(count) photos")
+    }
+
+    private static func voiceMemoCountText(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 voice memo") : String(localized: "\(count) voice memos")
+    }
 
     private var includedDateGroups: [ImportDateGroup] {
         viewModel.dateGroups.filter(\.isIncluded)
@@ -111,9 +128,10 @@ struct ImportView: View {
                 if !viewModel.allSourceImages.isEmpty {
                     let photoCount = viewModel.selectedSourceFiles.count
                     let memoCount = viewModel.selectedVoiceMemoCount
-                    Text("\(photoCount) photo\(photoCount == 1 ? "" : "s")"
-                         + (memoCount == 0 ? "" : " · \(memoCount) voice memo\(memoCount == 1 ? "" : "s")")
-                         + " ready to ingest")
+                    let photos = Self.photoCountText(photoCount)
+                    Text(memoCount == 0
+                         ? String(localized: "\(photos) ready to ingest")
+                         : String(localized: "\(photos) · \(Self.voiceMemoCountText(memoCount)) ready to ingest"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -127,7 +145,9 @@ struct ImportView: View {
 
             if attachedMissionsCount > 0 {
                 Label(
-                    "\(attachedMissionsCount) planned \(attachedMissionsCount == 1 ? "mission" : "missions") attached",
+                    attachedMissionsCount == 1
+                        ? String(localized: "1 planned mission attached")
+                        : String(localized: "\(attachedMissionsCount) planned missions attached"),
                     systemImage: "checkmark.circle.fill"
                 )
                 .font(.caption.weight(.medium))
@@ -293,7 +313,7 @@ struct ImportView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Picker("Right panel mode", selection: $rightPaneTab) {
                     ForEach(RightPaneTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
+                        Text(tab.displayName).tag(tab)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -495,7 +515,7 @@ struct ImportView: View {
                     ForEach(browsable) { mission in
                         missionSelectionCard(
                             mission: mission,
-                            badgeText: mission.isIngested ? "Already ingested" : nil,
+                            badgeText: mission.isIngested ? String(localized: "Already ingested") : nil,
                             isHighlightedSuggestion: false
                         )
                     }
@@ -554,7 +574,7 @@ struct ImportView: View {
                 if !locationParts.isEmpty || (mission.includeGPS && meta.latitude != nil && meta.longitude != nil) {
                     let locText = locationParts.joined(separator: ", ")
                     let gpsTag = (mission.includeGPS && meta.latitude != nil && meta.longitude != nil)
-                        ? (locText.isEmpty ? "GPS coordinates included" : "\(locText) · GPS")
+                        ? (locText.isEmpty ? String(localized: "GPS coordinates included") : "\(locText) · GPS")
                         : locText
                     missionPreviewRow(label: "Location", value: gpsTag)
                 }
@@ -562,15 +582,15 @@ struct ImportView: View {
                     missionPreviewRow(
                         label: "Keywords",
                         value: meta.keywords.prefix(8).joined(separator: ", ")
-                            + (meta.keywords.count > 8 ? " +\(meta.keywords.count - 8) more" : "")
+                            + (meta.keywords.count > 8 ? " " + String(localized: "+\(meta.keywords.count - 8) more") : "")
                     )
                 }
                 if !mission.prioritizedPeople.isEmpty {
                     let previewNames = mission.prioritizedPeople.prefix(4).map(\.name).joined(separator: ", ")
-                    let extra = mission.prioritizedPeople.count > 4 ? " +\(mission.prioritizedPeople.count - 4) more" : ""
+                    let extra = mission.prioritizedPeople.count > 4 ? " " + String(localized: "+\(mission.prioritizedPeople.count - 4) more") : ""
                     missionPreviewRow(
                         label: "Priority People",
-                        value: "\(previewNames)\(extra) (Person Shown auto-suggest)"
+                        value: String(localized: "\(previewNames)\(extra) (Person Shown auto-suggest)")
                     )
                 }
                 if let matchLabel = mission.matchConfiguration?.summaryLabel {
@@ -587,7 +607,7 @@ struct ImportView: View {
                         .foregroundStyle(.secondary)
                     if !activeContacts.isEmpty {
                         let summary = activeContacts.map(\.displaySummary).joined(separator: " · ")
-                        Text("\(activeContacts.count == 1 ? "Contact" : "Contacts"): \(summary)")
+                        Text(activeContacts.count == 1 ? "Contact: \(summary)" : "Contacts: \(summary)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -606,7 +626,7 @@ struct ImportView: View {
     }
 
     @ViewBuilder
-    private func missionPreviewRow(label: String, value: String, lineLimit: Int = 1) -> some View {
+    private func missionPreviewRow(label: LocalizedStringKey, value: String, lineLimit: Int = 1) -> some View {
         HStack(alignment: .top, spacing: 6) {
             Text(label)
                 .font(.caption2.weight(.semibold))
@@ -733,7 +753,7 @@ struct ImportView: View {
 
     private static let missionDayFormatter: DateFormatter = {
         let fmt = DateFormatter()
-        fmt.dateFormat = "EEE d MMM"
+        fmt.setLocalizedDateFormatFromTemplate("EEEdMMM")
         return fmt
     }()
 
@@ -865,15 +885,15 @@ struct ImportView: View {
 
                 if viewModel.importPhase == .scanning {
                     sourceScanStatus(
-                        title: "Scanning source folder…",
+                        title: String(localized: "Scanning source folder…"),
                         progress: viewModel.sourceScanProgress,
                         includesWAVCount: false
                     )
                 } else if viewModel.isDiscoveringVoiceMemoSource {
                     sourceScanStatus(
                         title: viewModel.discoveringAdditionalSourceRoots.count > 1
-                            ? "Scanning additional sources…"
-                            : "Scanning additional source…",
+                            ? String(localized: "Scanning additional sources…")
+                            : String(localized: "Scanning additional source…"),
                         progress: viewModel.voiceMemoSourceScanProgress,
                         includesWAVCount: true
                     )
@@ -887,8 +907,14 @@ struct ImportView: View {
                 } else if !viewModel.allSourceImages.isEmpty {
                     let sourceCount = (viewModel.configuration.sourceURL != nil ? 1 : 0)
                         + viewModel.configuration.additionalSourceURLs.count
-                    Text("\(viewModel.allSourceImages.count) supported image\(viewModel.allSourceImages.count == 1 ? "" : "s") found"
-                         + (sourceCount > 1 ? " across \(sourceCount) sources" : ""))
+                    let imageCount = viewModel.allSourceImages.count
+                    Text(sourceCount > 1
+                         ? (imageCount == 1
+                            ? String(localized: "1 supported image found across \(sourceCount) sources")
+                            : String(localized: "\(imageCount) supported images found across \(sourceCount) sources"))
+                         : (imageCount == 1
+                            ? String(localized: "1 supported image found")
+                            : String(localized: "\(imageCount) supported images found")))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -897,14 +923,20 @@ struct ImportView: View {
                     if let report = viewModel.voiceMemoAssociationReport {
                         let selectedMatches = viewModel.selectedVoiceMemoAssociations.count
                         let selectedMemos = viewModel.selectedVoiceMemoCount
-                        Text("\(selectedMemos) voice memo\(selectedMemos == 1 ? "" : "s") matched to \(selectedMatches) selected photo\(selectedMatches == 1 ? "" : "s")"
-                             + (report.ambiguous.isEmpty ? "" : " · \(report.ambiguous.count) ambiguous and skipped")
-                             + (report.orphanMemoURLs.isEmpty ? "" : " · \(report.orphanMemoURLs.count) orphaned"))
+                        let memosText = Self.voiceMemoCountText(selectedMemos)
+                        let matchedPhotosText = selectedMatches == 1
+                            ? String(localized: "1 selected photo")
+                            : String(localized: "\(selectedMatches) selected photos")
+                        Text(String(localized: "\(memosText) matched to \(matchedPhotosText)")
+                             + (report.ambiguous.isEmpty ? "" : " · " + String(localized: "\(report.ambiguous.count) ambiguous and skipped"))
+                             + (report.orphanMemoURLs.isEmpty ? "" : " · " + String(localized: "\(report.orphanMemoURLs.count) orphaned")))
                             .font(.caption)
                             .foregroundStyle(report.ambiguous.isEmpty ? Color.secondary : Color.orange)
                     } else if !viewModel.configuration.additionalSourceURLs.isEmpty,
                               viewModel.voiceMemoSourceFiles.isEmpty {
-                        Text("No supported images or WAV files were found on the additional \(viewModel.configuration.additionalSourceURLs.count == 1 ? "source" : "sources").")
+                        Text(viewModel.configuration.additionalSourceURLs.count == 1
+                             ? "No supported images or WAV files were found on the additional source."
+                             : "No supported images or WAV files were found on the additional sources.")
                             .font(.caption)
                             .foregroundStyle(.orange)
                     }
@@ -972,10 +1004,16 @@ struct ImportView: View {
         _ progress: ImportSourceDiscoveryProgress,
         includesWAVCount: Bool
     ) -> String {
-        let files = "\(progress.discoveredFileCount) file\(progress.discoveredFileCount == 1 ? "" : "s") found so far"
-        let images = "\(progress.supportedImageCount) supported image\(progress.supportedImageCount == 1 ? "" : "s")"
+        let files = progress.discoveredFileCount == 1
+            ? String(localized: "1 file found so far")
+            : String(localized: "\(progress.discoveredFileCount) files found so far")
+        let images = progress.supportedImageCount == 1
+            ? String(localized: "1 supported image")
+            : String(localized: "\(progress.supportedImageCount) supported images")
         guard includesWAVCount else { return "\(files) · \(images)" }
-        let wavs = "\(progress.wavFileCount) WAV file\(progress.wavFileCount == 1 ? "" : "s")"
+        let wavs = progress.wavFileCount == 1
+            ? String(localized: "1 WAV file")
+            : String(localized: "\(progress.wavFileCount) WAV files")
         return "\(files) · \(images) · \(wavs)"
     }
 
@@ -1204,7 +1242,7 @@ struct ImportView: View {
                                 HStack(spacing: 8) {
                                     HStack(spacing: 4) {
                                         Image(systemName: group.isIncluded ? "folder" : "nosign")
-                                        Text(group.isIncluded ? viewModel.folderPathPreview(for: group) : "Skipped")
+                                        Text(group.isIncluded ? viewModel.folderPathPreview(for: group) : String(localized: "Skipped", comment: "Import date folder is excluded"))
                                             .lineLimit(1)
                                             .truncationMode(.middle)
                                     }
@@ -1321,7 +1359,7 @@ struct ImportView: View {
                     }
                 )) {
                     ForEach(ImportFileTypeFilter.allCases, id: \.self) { filter in
-                        Text(filter.rawValue).tag(filter)
+                        Text(filter.displayName).tag(filter)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -1333,9 +1371,10 @@ struct ImportView: View {
                 if !viewModel.allSourceImages.isEmpty {
                     let photoCount = viewModel.selectedSourceFiles.count
                     let memoCount = viewModel.selectedVoiceMemoCount
-                    Text("\(photoCount) photo\(photoCount == 1 ? "" : "s")"
-                         + (memoCount == 0 ? "" : " + \(memoCount) voice memo\(memoCount == 1 ? "" : "s")")
-                         + " will be imported")
+                    let photos = Self.photoCountText(photoCount)
+                    Text(memoCount == 0
+                         ? String(localized: "\(photos) will be imported")
+                         : String(localized: "\(photos) + \(Self.voiceMemoCountText(memoCount)) will be imported"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1361,7 +1400,7 @@ struct ImportView: View {
 
                     Text(
                         viewModel.configuration.autoDraftMode != .off
-                            ? "Runs face-aware Auto Draft in the background on imported photos."
+                            ? String(localized: "Runs face-aware Auto Draft in the background on imported photos.")
                             : ImportAutoDraftMode.off.description
                     )
                     .font(.caption)
@@ -1384,15 +1423,15 @@ struct ImportView: View {
 
     private var autoFaceScanDescription: String {
         guard viewModel.configuration.autoFaceScanAfterImport else {
-            return "Leave face scanning manual after import."
+            return String(localized: "Leave face scanning manual after import.")
         }
         if !CoreMLFaceEmbedder.shared.availability.isAvailable {
-            return "Requires the AuraFace model (download in Settings ▸ Face Recognition) to run face scanning."
+            return String(localized: "Requires the AuraFace model (download in Settings ▸ Face Recognition) to run face scanning.")
         }
         if viewModel.configuration.autoDraftMode != .off {
-            return "Runs Auto Draft first, then starts face scanning automatically in the background (you can name groups while it scans)."
+            return String(localized: "Runs Auto Draft first, then starts face scanning automatically in the background (you can name groups while it scans).")
         }
-        return "Starts face scanning automatically in the background once import finishes (you can name groups while it scans)."
+        return String(localized: "Starts face scanning automatically in the background once import finishes (you can name groups while it scans).")
     }
 
     // MARK: - Advanced Options
@@ -1420,7 +1459,7 @@ struct ImportView: View {
     }
 
     private var advancedOptionsSummary: String {
-        return "Conflicts: \(viewModel.configuration.conflictPolicy.displayName) · Verification: \(viewModel.configuration.verificationMode.displayName)"
+        return String(localized: "Conflicts: \(viewModel.configuration.conflictPolicy.displayName) · Verification: \(viewModel.configuration.verificationMode.displayName)")
     }
 
     @ViewBuilder
@@ -1600,49 +1639,49 @@ struct ImportView: View {
 
         case .keywords:
             KeywordsEditor(
-                label: "Keywords",
+                label: String(localized: "Keywords"),
                 keywords: $viewModel.configuration.metadata.keywords
             )
             .metadataField(.keywords)
 
         case .personShown:
             KeywordsEditor(
-                label: "Person Shown",
+                label: String(localized: "Person Shown"),
                 keywords: $viewModel.configuration.metadata.personShown
             )
             .metadataField(.personShown)
 
         case .organisationShownName:
             KeywordsEditor(
-                label: "Organisation Shown Name",
+                label: String(localized: "Organisation Shown Name"),
                 keywords: $viewModel.configuration.metadata.organisationsShownNames
             )
             .metadataField(.organisationShownName)
 
         case .organisationShownCode:
             KeywordsEditor(
-                label: "Organisation Shown Code",
+                label: String(localized: "Organisation Shown Code"),
                 keywords: $viewModel.configuration.metadata.organisationsShownCodes
             )
             .metadataField(.organisationShownCode)
 
         case .sceneCode:
             KeywordsEditor(
-                label: "Scene Code",
+                label: String(localized: "Scene Code"),
                 keywords: $viewModel.configuration.metadata.sceneCodes
             )
             .metadataField(.sceneCode)
 
         case .subjectCode:
             KeywordsEditor(
-                label: "Subject Code",
+                label: String(localized: "Subject Code"),
                 keywords: $viewModel.configuration.metadata.subjectCodes
             )
             .metadataField(.subjectCode)
 
         case .mediaTopic:
             KeywordsEditor(
-                label: "Media Topic",
+                label: String(localized: "Media Topic"),
                 keywords: Binding(
                     get: { viewModel.configuration.metadata.mediaTopics.map(\.editorValue) },
                     set: { values in
@@ -1656,7 +1695,7 @@ struct ImportView: View {
 
         case .genre:
             KeywordsEditor(
-                label: "Genre",
+                label: String(localized: "Genre"),
                 keywords: Binding(
                     get: { viewModel.configuration.metadata.genres.map { $0.genreCode ?? $0.termIdentifier } },
                     set: { values in
@@ -1670,7 +1709,7 @@ struct ImportView: View {
 
         case .copyright:
             EditableTextField(
-                label: "Copyright",
+                label: String(localized: "Copyright"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.copyright ?? "" },
                     set: { viewModel.configuration.metadata.copyright = $0.isEmpty ? nil : $0 }
@@ -1680,7 +1719,7 @@ struct ImportView: View {
 
         case .creator:
             EditableTextField(
-                label: "Creator",
+                label: String(localized: "Creator"),
                 text: Binding(
                     get: { IPTCMetadata.creatorEditorValue(viewModel.configuration.metadata.creators) },
                     set: { viewModel.configuration.metadata.creators = IPTCMetadata.creators(fromEditorValue: $0) }
@@ -1707,7 +1746,7 @@ struct ImportView: View {
 
         case .webStatementOfRights:
             EditableTextField(
-                label: "Web Statement of Rights",
+                label: String(localized: "Web Statement of Rights"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.webStatementOfRights ?? "" },
                     set: { viewModel.configuration.metadata.webStatementOfRights = $0.isEmpty ? nil : $0 }
@@ -1717,7 +1756,7 @@ struct ImportView: View {
 
         case .digitalImageGUID:
             EditableTextField(
-                label: "Digital Image GUID",
+                label: String(localized: "Digital Image GUID"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.digitalImageGUID ?? "" },
                     set: { viewModel.configuration.metadata.digitalImageGUID = $0.isEmpty ? nil : $0 }
@@ -1727,7 +1766,7 @@ struct ImportView: View {
 
         case .imageSupplierImageID:
             EditableTextField(
-                label: "Image Supplier Image ID",
+                label: String(localized: "Image Supplier Image ID"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.imageSupplierImageID ?? "" },
                     set: { viewModel.configuration.metadata.imageSupplierImageID = $0.isEmpty ? nil : $0 }
@@ -1744,7 +1783,7 @@ struct ImportView: View {
 
         case .jobId:
             EditableTextField(
-                label: "Job ID",
+                label: String(localized: "Job ID"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.jobId ?? "" },
                     set: { viewModel.configuration.metadata.jobId = $0.isEmpty ? nil : $0 }
@@ -1754,7 +1793,7 @@ struct ImportView: View {
 
         case .dateCreated:
             EditableTextField(
-                label: "Date Created",
+                label: String(localized: "Date Created"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.dateCreated ?? "" },
                     set: { viewModel.configuration.metadata.dateCreated = $0.isEmpty ? nil : $0 }
@@ -1774,7 +1813,7 @@ struct ImportView: View {
                         Text("Invalid value (\(current))").tag(current as Int?)
                     }
                     ForEach(1...8, id: \.self) { urgency in
-                        Text(urgency == 1 ? "1 — Most urgent" : urgency == 8 ? "8 — Least urgent" : String(urgency))
+                        Text(urgency == 1 ? String(localized: "1 — Most urgent") : urgency == 8 ? String(localized: "8 — Least urgent") : String(urgency))
                             .tag(urgency as Int?)
                     }
                 }
@@ -1784,7 +1823,7 @@ struct ImportView: View {
 
         case .creatorJobTitle:
             EditableTextField(
-                label: "Creator Job Title",
+                label: String(localized: "Creator Job Title"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.creatorJobTitle ?? "" },
                     set: { viewModel.configuration.metadata.creatorJobTitle = $0.isEmpty ? nil : $0 }
@@ -1794,7 +1833,7 @@ struct ImportView: View {
 
         case .descriptionWriter:
             EditableTextField(
-                label: "Description Writer",
+                label: String(localized: "Description Writer"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.descriptionWriter ?? "" },
                     set: { viewModel.configuration.metadata.descriptionWriter = $0.isEmpty ? nil : $0 }
@@ -1804,7 +1843,7 @@ struct ImportView: View {
 
         case .credit:
             EditableTextField(
-                label: "Credit",
+                label: String(localized: "Credit"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.credit ?? "" },
                     set: { viewModel.configuration.metadata.credit = $0.isEmpty ? nil : $0 }
@@ -1814,7 +1853,7 @@ struct ImportView: View {
 
         case .source:
             EditableTextField(
-                label: "Source",
+                label: String(localized: "Source"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.source ?? "" },
                     set: { viewModel.configuration.metadata.source = $0.isEmpty ? nil : $0 }
@@ -1824,7 +1863,7 @@ struct ImportView: View {
 
         case .city:
             EditableTextField(
-                label: "City",
+                label: String(localized: "City"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.city ?? "" },
                     set: { viewModel.configuration.metadata.city = $0.isEmpty ? nil : $0 }
@@ -1834,7 +1873,7 @@ struct ImportView: View {
 
         case .sublocation:
             EditableTextField(
-                label: "Sublocation",
+                label: String(localized: "Sublocation"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.sublocation ?? "" },
                     set: { viewModel.configuration.metadata.sublocation = $0.isEmpty ? nil : $0 }
@@ -1844,7 +1883,7 @@ struct ImportView: View {
 
         case .provinceState:
             EditableTextField(
-                label: "State / Province",
+                label: String(localized: "State / Province"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.provinceState ?? "" },
                     set: { viewModel.configuration.metadata.provinceState = $0.isEmpty ? nil : $0 }
@@ -1854,7 +1893,7 @@ struct ImportView: View {
 
         case .country:
             EditableTextField(
-                label: "Country",
+                label: String(localized: "Country"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.country ?? "" },
                     set: { viewModel.configuration.metadata.country = $0.isEmpty ? nil : $0 }
@@ -1886,7 +1925,7 @@ struct ImportView: View {
 
         case .event:
             EditableTextField(
-                label: "Event",
+                label: String(localized: "Event"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.event ?? "" },
                     set: { viewModel.configuration.metadata.event = $0.isEmpty ? nil : $0 }
@@ -1896,7 +1935,7 @@ struct ImportView: View {
 
         case .instructions:
             EditableTextField(
-                label: "Instructions",
+                label: String(localized: "Instructions"),
                 text: Binding(
                     get: { viewModel.configuration.metadata.instructions ?? "" },
                     set: { viewModel.configuration.metadata.instructions = $0.isEmpty ? nil : $0 }
@@ -1921,16 +1960,18 @@ struct ImportView: View {
                     .lineLimit(2)
                     .accessibilityLabel("Import unavailable. \(reason)")
             } else if attachedMissionsCount > 0 {
-                let varsSuffix = viewModel.configuration.processVariables ? " · variables auto-processed" : ""
+                let varsSuffix = viewModel.configuration.processVariables ? " · " + String(localized: "variables auto-processed") : ""
                 Label(
-                    "Ready · \(attachedMissionsCount) planned \(attachedMissionsCount == 1 ? "mission" : "missions") will be applied on ingest\(varsSuffix)",
+                    attachedMissionsCount == 1
+                        ? String(localized: "Ready · 1 planned mission will be applied on ingest\(varsSuffix)")
+                        : String(localized: "Ready · \(attachedMissionsCount) planned missions will be applied on ingest\(varsSuffix)"),
                     systemImage: "checkmark.circle.fill"
                 )
                 .font(.caption)
                 .foregroundStyle(.green)
             } else if viewModel.configuration.applyMetadata {
-                let varsSuffix = viewModel.configuration.processVariables ? " · variables auto-processed" : ""
-                Label("Ready · Manual IPTC metadata will be applied\(varsSuffix)", systemImage: "tag.fill")
+                let varsSuffix = viewModel.configuration.processVariables ? " · " + String(localized: "variables auto-processed") : ""
+                Label(String(localized: "Ready · Manual IPTC metadata will be applied\(varsSuffix)"), systemImage: "tag.fill")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -1962,7 +2003,7 @@ struct ImportView: View {
         let backupCount = viewModel.configuration.backupDestinations.count
         let backupEnabled = backupCount > 0
         CopyProgressView(
-            title: "Copying files…",
+            title: String(localized: "Copying files…"),
             primaryCopied: viewModel.processedFiles,
             totalFiles: viewModel.totalFiles,
             backupCopied: backupEnabled ? viewModel.backupCopiedFiles : nil,
@@ -1988,8 +2029,8 @@ struct ImportView: View {
         let backupEnabled = !viewModel.configuration.backupDestinations.isEmpty
         VStack(spacing: 12) {
             VerificationSummaryView(
-                title: "Import Complete",
-                succeededLabel: "imported",
+                title: String(localized: "Import Complete"),
+                succeededLabel: String(localized: "imported", comment: "Inserted into '%lld of %lld imported'"),
                 copiedFiles: viewModel.copiedFiles,
                 totalFiles: viewModel.totalFiles,
                 renamedFiles: viewModel.renamedFiles,

@@ -92,15 +92,15 @@ struct AutomationOperationHistoryView: View {
 
     private func title(_ kind: AutomationOperationRegistry.Kind) -> String {
         switch kind {
-        case .iptcDraft: "Pending metadata draft"
-        case .iptcPatch: "Published metadata patch"
-        case .faceScan: "Face scan"
-        case .metadataTemplate: "Metadata template"
-        case .developTemplate: "Develop template"
-        case .voiceTranscription: "Voice transcription"
-        case .autoDraft: "Auto Draft"
-        case .ingest: "Ingest"
-        case .export: "Export"
+        case .iptcDraft: String(localized: "Pending metadata draft")
+        case .iptcPatch: String(localized: "Published metadata patch")
+        case .faceScan: String(localized: "Face scan")
+        case .metadataTemplate: String(localized: "Metadata template")
+        case .developTemplate: String(localized: "Develop template")
+        case .voiceTranscription: String(localized: "Voice transcription")
+        case .autoDraft: String(localized: "Auto Draft")
+        case .ingest: String(localized: "Ingest")
+        case .export: String(localized: "Export")
         }
     }
 
@@ -108,51 +108,55 @@ struct AutomationOperationHistoryView: View {
         switch record.outcome {
         case .verified:
             if record.kind == .voiceTranscription {
-                return "Editable transcript drafts saved and verified. Saved text is ready for metadata variables; IPTC metadata is unchanged."
+                return String(localized: "Editable transcript drafts saved and verified. Saved text is ready for metadata variables; IPTC metadata is unchanged.")
             }
-            return record.kind == .iptcDraft ? "Pending draft saved and verified; not published to the photo or XMP." : "Completed and verified."
-        case .failed: return "Failed or refused." + retainedTranscriptDrafts(record)
-        case .cancelled: return "Cancellation confirmed with no uncertain effects." + retainedTranscriptDrafts(record)
-        case .stale: return "Stale operation; prepare a fresh plan." + retainedTranscriptDrafts(record)
+            return record.kind == .iptcDraft ? String(localized: "Pending draft saved and verified; not published to the photo or XMP.") : String(localized: "Completed and verified.")
+        case .failed: return String(localized: "Failed or refused.") + retainedTranscriptDrafts(record)
+        case .cancelled: return String(localized: "Cancellation confirmed with no uncertain effects.") + retainedTranscriptDrafts(record)
+        case .stale: return String(localized: "Stale operation; prepare a fresh plan.") + retainedTranscriptDrafts(record)
         case .partialUncertain, .recoveryRequired: return (record.recoveryResolution == nil
-            ? "Recovery required; effects are uncertain."
-            : "Recovery required at original publication; publication was not verified.") + retainedTranscriptDrafts(record)
+            ? String(localized: "Recovery required; effects are uncertain.")
+            : String(localized: "Recovery required at original publication; publication was not verified.")) + retainedTranscriptDrafts(record)
         case nil: return (record.cancellationRequestedAt == nil
-            ? "Last recorded as \(record.state.rawValue). Current activity is not confirmed."
-            : "Cancellation requested; waiting for a confirmed outcome.") + retainedTranscriptDrafts(record)
+            ? String(localized: "Last recorded as \(record.state.rawValue). Current activity is not confirmed.")
+            : String(localized: "Cancellation requested; waiting for a confirmed outcome.")) + retainedTranscriptDrafts(record)
         }
     }
 
     nonisolated private static func retainedTranscriptDrafts(_ record: AutomationOperationRegistry.Record) -> String {
         guard record.kind == .voiceTranscription, let progress = record.batchProgress else { return "" }
         let saved = progress.items.filter { $0.outcome == .draftSaved }.count
-        let drafts = saved == 1 ? "1 editable transcript draft remains saved" : "\(saved) editable transcript drafts remain saved"
-        return " \(drafts). Saved text is ready for metadata variables; IPTC metadata is unchanged."
+        let sentence = saved == 1
+            ? String(localized: "1 editable transcript draft remains saved. Saved text is ready for metadata variables; IPTC metadata is unchanged.")
+            : String(localized: "\(saved) editable transcript drafts remain saved. Saved text is ready for metadata variables; IPTC metadata is unchanged.")
+        return " " + sentence
     }
 
     nonisolated static func recoveryGuidance(_ record: AutomationOperationRegistry.Record) -> String {
         if record.kind == .faceScan {
-            return "Preserve the face scan receipt and inspect saved face data, thumbnails and any partial reset before retrying. Cancellation does not undo committed effects. History does not grant scan consent or automatic repair."
+            return String(localized: "Preserve the face scan receipt and inspect saved face data, thumbnails and any partial reset before retrying. Cancellation does not undo committed effects. History does not grant scan consent or automatic repair.")
         }
         if record.kind == .voiceTranscription, record.batchProgress != nil {
-            return "Saved transcript drafts are retained. Inspect photos marked recovery required or last recorded as running before retrying; unfinished items are not confirmed as saved. Automatic repair is unavailable."
+            return String(localized: "Saved transcript drafts are retained. Inspect photos marked recovery required or last recorded as running before retrying; unfinished items are not confirmed as saved. Automatic repair is unavailable.")
         }
-        return "Inspect the affected photo and pending metadata before retrying. This record cannot establish whether a draft was saved. Automatic repair is unavailable; recovery evidence is retained."
+        return String(localized: "Inspect the affected photo and pending metadata before retrying. This record cannot establish whether a draft was saved. Automatic repair is unavailable; recovery evidence is retained.")
     }
 
     nonisolated static func batchProgressText(_ progress: AutomationOperationRegistry.BatchProgress) -> String {
         let items = progress.items.map { item in
             let status: String
             switch item.outcome {
-            case .draftSaved: status = "draft saved"
-            case .failed: status = "failed"
-            case .stale: status = "stale"
-            case .cancelled: status = "cancelled"
-            case .recoveryRequired: status = "recovery required"
-            case nil: status = item.state == .running ? "last recorded running" : item.state.rawValue
+            case .draftSaved: status = String(localized: "draft saved", comment: "Per-photo automation status")
+            case .failed: status = String(localized: "failed", comment: "Per-photo automation status")
+            case .stale: status = String(localized: "stale", comment: "Per-photo automation status")
+            case .cancelled: status = String(localized: "cancelled", comment: "Per-photo automation status")
+            case .recoveryRequired: status = String(localized: "recovery required", comment: "Per-photo automation status")
+            case nil: status = item.state == .running
+                ? String(localized: "last recorded running", comment: "Per-photo automation status")
+                : item.state.rawValue
             }
-            return "Photo \(item.index + 1): \(status)"
+            return String(localized: "Photo \(item.index + 1): \(status)")
         }.joined(separator: "; ")
-        return "\(progress.completedCount) of \(progress.itemCount) photos finished. \(items)."
+        return String(localized: "\(progress.completedCount) of \(progress.itemCount) photos finished. \(items).")
     }
 }

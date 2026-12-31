@@ -63,8 +63,8 @@ struct C2PADetailSheet: View {
                         loadingSection
                     case .absent:
                         inspectionStateSection(
-                            title: "No Content Credentials",
-                            message: "No Content Credentials were found in this image.",
+                            title: String(localized: "No Content Credentials"),
+                            message: String(localized: "No Content Credentials were found in this image."),
                             icon: "c.circle",
                             color: .secondary
                         )
@@ -226,24 +226,24 @@ struct C2PADetailSheet: View {
         case .trusted:
             switch result.trustSource {
             case .official:
-                ("Trusted — official list", "checkmark.circle.fill", .green, "Trusted by the official C2PA list")
+                (String(localized: "Trusted — official list"), "checkmark.circle.fill", .green, String(localized: "Trusted by the official C2PA list"))
             case .legacy:
-                ("Trusted — legacy list", "checkmark.circle.fill", .yellow, "Trusted only by the legacy C2PA compatibility list")
+                (String(localized: "Trusted — legacy list"), "checkmark.circle.fill", .yellow, String(localized: "Trusted only by the legacy C2PA compatibility list"))
             case nil:
-                ("Trusted", "checkmark.circle.fill", .green, "Trusted Content Credentials")
+                (String(localized: "Trusted"), "checkmark.circle.fill", .green, String(localized: "Trusted Content Credentials"))
             }
         case .untrusted:
-            ("Valid signature — untrusted signer", "exclamationmark.triangle.fill", .yellow, "Valid signature, untrusted signer")
+            (String(localized: "Valid signature — untrusted signer"), "exclamationmark.triangle.fill", .yellow, String(localized: "Valid signature, untrusted signer"))
         case .invalid:
-            ("Invalid", "xmark.octagon.fill", .red, "Invalid Content Credentials")
+            (String(localized: "Invalid"), "xmark.octagon.fill", .red, String(localized: "Invalid Content Credentials"))
         case .trustNotConfigured:
-            ("Signer trust not checked", "exclamationmark.triangle.fill", .orange, "Signer trust was not checked")
+            (String(localized: "Signer trust not checked"), "exclamationmark.triangle.fill", .orange, String(localized: "Signer trust was not checked"))
         case .unsupported:
-            ("Unsupported", "questionmark.circle.fill", .gray, "Content Credentials validation is unsupported")
+            (String(localized: "Unsupported"), "questionmark.circle.fill", .gray, String(localized: "Content Credentials validation is unsupported"))
         case .notPresent:
-            ("No Content Credentials", "c.circle", .gray, "No Content Credentials were found")
+            (String(localized: "No Content Credentials"), "c.circle", .gray, String(localized: "No Content Credentials were found"))
         case .validationFailed:
-            ("Validation Failed", "questionmark.circle.fill", .gray, "Content Credentials validation failed")
+            (String(localized: "Validation Failed"), "questionmark.circle.fill", .gray, String(localized: "Content Credentials validation failed"))
         }
     }
 
@@ -470,7 +470,7 @@ struct C2PADetailSheet: View {
         }
     }
 
-    private func row(_ label: String, _ value: String) -> some View {
+    private func row(_ label: LocalizedStringKey, _ value: String) -> some View {
         HStack(alignment: .top) {
             Text(label)
                 .foregroundStyle(.secondary)

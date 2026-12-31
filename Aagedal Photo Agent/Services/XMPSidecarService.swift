@@ -74,7 +74,7 @@ struct XMPSidecarService: Sendable {
         if let xmp = try? XMPReader.readFromXML(data) {
             return XMPWriter.generateXML(xmp)
         }
-        return String(data: data, encoding: .utf8) ?? "Unable to read XMP sidecar"
+        return String(data: data, encoding: .utf8) ?? String(localized: "Unable to read XMP sidecar")
     }
 
     nonisolated func loadSidecar(for imageURL: URL) -> IPTCMetadata? {

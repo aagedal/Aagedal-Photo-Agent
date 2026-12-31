@@ -53,7 +53,7 @@ actor ImportSourceDiscoveryService {
         var errorDescription: String? {
             switch self {
             case .couldNotEnumerate(let url):
-                "The import source could not be read: \(url.lastPathComponent)"
+                String(localized: "The import source could not be read: \(url.lastPathComponent)")
             }
         }
     }

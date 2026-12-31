@@ -140,14 +140,14 @@ struct PersonEditSidebar: View {
     // MARK: - Helpers
 
     @ViewBuilder
-    private func sectionHeader(_ title: String) -> some View {
+    private func sectionHeader(_ title: LocalizedStringKey) -> some View {
         Text(title)
             .font(.subheadline.weight(.medium))
             .foregroundStyle(.primary)
     }
 
     @ViewBuilder
-    private func infoRow(_ label: String, value: String) -> some View {
+    private func infoRow(_ label: LocalizedStringKey, value: String) -> some View {
         HStack {
             Text(label)
                 .font(.caption)

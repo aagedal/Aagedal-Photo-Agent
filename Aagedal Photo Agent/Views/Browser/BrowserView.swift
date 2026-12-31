@@ -190,7 +190,7 @@ struct BrowserView: View {
 
     @ViewBuilder
     private func emptyFolderSubfoldersView(subfolders: [URL]) -> some View {
-        let folderName = viewModel.currentFolderName ?? viewModel.currentFolderURL?.lastPathComponent ?? "This Folder"
+        let folderName = viewModel.currentFolderName ?? viewModel.currentFolderURL?.lastPathComponent ?? String(localized: "This Folder")
         ScrollView {
             VStack(spacing: 18) {
                 VStack(spacing: 6) {
@@ -199,7 +199,9 @@ struct BrowserView: View {
                         .foregroundStyle(.secondary)
                     Text("No Images in \(folderName)")
                         .font(.title3.weight(.semibold))
-                    Text("This folder contains \(subfolders.count) \(subfolders.count == 1 ? "sub-folder" : "sub-folders"). Choose one to open:")
+                    Text(subfolders.count == 1
+                         ? "This folder contains 1 sub-folder. Choose one to open:"
+                         : "This folder contains \(subfolders.count) sub-folders. Choose one to open:")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -290,7 +292,7 @@ struct BrowserView: View {
                 .lineLimit(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("Details…") {
-                OperationIssueDetailsPresenter.present(title: "Operation Needs Attention", message: message)
+                OperationIssueDetailsPresenter.present(title: String(localized: "Operation Needs Attention"), message: message)
             }
             .accessibilityLabel("Show complete operation details")
             .accessibilityIdentifier("browser.errorDetails")
@@ -379,9 +381,9 @@ struct BrowserSortOrderMenu: View {
                     viewModel.selectSortOrder(order)
                 } label: {
                     if order == viewModel.sortOrder {
-                        Label(order.rawValue, systemImage: "checkmark")
+                        Label(order.browserMenuTitle, systemImage: "checkmark")
                     } else {
-                        Text(order.rawValue)
+                        Text(order.browserMenuTitle)
                     }
                 }
             }
@@ -390,7 +392,7 @@ struct BrowserSortOrderMenu: View {
                 if viewModel.isSortingBySimilarity {
                     ProgressView().controlSize(.small)
                 }
-                Text(viewModel.sortOrder.rawValue)
+                Text(viewModel.sortOrder.browserMenuTitle)
                     .lineLimit(1)
                     .frame(minWidth: 92, alignment: .leading)
                 if let progress = viewModel.similarityScanProgress {
@@ -403,13 +405,20 @@ struct BrowserSortOrderMenu: View {
         }
         .menuIndicator(.visible)
         .fixedSize(horizontal: true, vertical: false)
-        .help(viewModel.sortOrder == .similarity
-              ? "Sort by visual similarity to \(viewModel.similarityReferenceURL?.lastPathComponent ?? "the first photo"). Select a photo and choose Similarity again to change the reference. Uses original image pixels."
-              : "Sort by \(viewModel.sortOrder.rawValue)")
+        .help(sortHelp)
         .accessibilityLabel("Sort order")
         .accessibilityValue(viewModel.similarityScanProgress.map {
-            "Similarity, \($0.completed) of \($0.total) photos scanned"
-        } ?? viewModel.sortOrder.rawValue)
+            String(localized: "Similarity, \($0.completed) of \($0.total) photos scanned")
+        } ?? viewModel.sortOrder.browserMenuTitle)
+    }
+
+    private var sortHelp: String {
+        guard viewModel.sortOrder == .similarity else {
+            return String(localized: "Sort by \(viewModel.sortOrder.browserMenuTitle)")
+        }
+        let reference = viewModel.similarityReferenceURL?.lastPathComponent
+            ?? String(localized: "the first photo")
+        return String(localized: "Sort by visual similarity to \(reference). Select a photo and choose Similarity again to change the reference. Uses original image pixels.")
     }
 }
 
@@ -572,7 +581,7 @@ private struct BrowserFilterPopoverContent: View {
                     segmentedFilterRow(
                         title: "Show",
                         options: [
-                            ("Photos", BrowserFileVisibility.photos),
+                            ("Photos" as LocalizedStringKey, BrowserFileVisibility.photos),
                             ("Media", .media),
                             ("All Files", .all),
                         ],
@@ -665,8 +674,8 @@ private struct BrowserFilterPopoverContent: View {
     }
 
     private func segmentedFilterRow<Value: Equatable>(
-        title: String,
-        options: [(String, Value)],
+        title: LocalizedStringKey,
+        options: [(LocalizedStringKey, Value)],
         selection: Binding<Value>
     ) -> some View {
         HStack(spacing: 6) {
@@ -1068,5 +1077,22 @@ private struct BrowserSubfoldersBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+    }
+}
+
+private extension BrowserViewModel.SortOrder {
+    /// Localized menu title; `rawValue` is persisted and stays English.
+    var browserMenuTitle: String {
+        switch self {
+        case .name: String(localized: "Name", comment: "Sort order")
+        case .dateCreated: String(localized: "Date Created", comment: "Sort order")
+        case .dateModified: String(localized: "Date Modified", comment: "Sort order")
+        case .dateAdded: String(localized: "Date Added", comment: "Sort order")
+        case .rating: String(localized: "Rating", comment: "Sort order")
+        case .label: String(localized: "Label", comment: "Sort order: by colour label")
+        case .fileType: String(localized: "File Type", comment: "Sort order")
+        case .similarity: String(localized: "Similarity", comment: "Sort order")
+        case .manual: String(localized: "Manual", comment: "Sort order")
+        }
     }
 }

@@ -200,7 +200,7 @@ struct VariableAffixRulesEditor: View {
                 HStack(spacing: 4) {
                     Text("Preview:")
                         .foregroundStyle(.tertiary)
-                    Text("\(rule.wrappedValue.prefix)\(sample)\(rule.wrappedValue.suffix)")
+                    Text(verbatim: "\(rule.wrappedValue.prefix)\(sample)\(rule.wrappedValue.suffix)")
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
@@ -246,13 +246,13 @@ struct VariableAffixRulesEditor: View {
         case "{persons:titleFirst}": return "statsminister Jonas Gahr Støre"
         case "{persons:titleAfter}": return "Jonas Gahr Støre, statsminister"
         case "{field:city}", "{gps:city}": return "Oslo"
-        case "{field:country}", "{gps:country}": return "Norway"
-        case "{field:event}": return "Press Conference"
-        case "{voiceMemoTranscript}": return "Mayor opens the new library."
+        case "{field:country}", "{gps:country}": return String(localized: "Norway", comment: "Example value shown in the conditional prefix/suffix preview")
+        case "{field:event}": return String(localized: "Press Conference", comment: "Example value shown in the conditional prefix/suffix preview")
+        case "{voiceMemoTranscript}": return String(localized: "Mayor opens the new library.", comment: "Example value shown in the conditional prefix/suffix preview")
         case "(number)": return "9"
-        case "{keywords}": return "news, politics"
+        case "{keywords}": return String(localized: "news, politics", comment: "Example value shown in the conditional prefix/suffix preview")
         case "{filename}": return "IMG_4023"
-        default: return "Value"
+        default: return String(localized: "Value", comment: "Example value shown in the conditional prefix/suffix preview")
         }
     }
 }

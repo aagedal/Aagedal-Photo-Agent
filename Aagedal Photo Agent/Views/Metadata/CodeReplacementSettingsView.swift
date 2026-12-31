@@ -38,7 +38,7 @@ struct CodeReplacementSettingsView: View {
 
                 Section("UTF-8 Tab List") {
                     LabeledContent("Source") {
-                        Text(store.configuration.source?.displayName ?? "Not selected")
+                        Text(store.configuration.source?.displayName ?? String(localized: "Not selected"))
                             .lineLimit(1)
                     }
                     if let path = store.configuration.source?.path {
@@ -114,7 +114,7 @@ struct CodeReplacementSettingsView: View {
                 do {
                     try await store.selectSource(url)
                 } catch {
-                    importError = "The selected code-replacement file could not be bookmarked or read."
+                    importError = String(localized: "The selected code-replacement file could not be bookmarked or read.")
                 }
             }
         }
@@ -129,20 +129,35 @@ struct CodeReplacementSettingsView: View {
     }
 
     private func diagnosticMessage(_ diagnostic: CodeReplacementDiagnostic) -> String {
-        let prefix = diagnostic.line.map { "Line \($0): " } ?? ""
+        let line = diagnostic.line
         switch diagnostic.kind {
         case .invalidUTF8:
-            return "The source text could not be decoded."
+            return String(localized: "The source text could not be decoded.")
         case let .malformedRow(columnCount):
-            return "\(prefix)expected 2 tab-delimited columns, found \(columnCount). Line skipped."
+            if let line {
+                return String(localized: "Line \(line): expected 2 tab-delimited columns, found \(columnCount). Line skipped.")
+            }
+            return String(localized: "Expected 2 tab-delimited columns, found \(columnCount). Line skipped.")
         case .emptyCode:
-            return "\(prefix)the code is empty. Line skipped."
+            if let line {
+                return String(localized: "Line \(line): the code is empty. Line skipped.")
+            }
+            return String(localized: "The code is empty. Line skipped.")
         case let .emptyValue(code):
-            return "\(prefix)the replacement for “\(code)” is empty. Line skipped."
+            if let line {
+                return String(localized: "Line \(line): the replacement for “\(code)” is empty. Line skipped.")
+            }
+            return String(localized: "The replacement for “\(code)” is empty. Line skipped.")
         case let .duplicateCode(code, originalLine):
-            return "\(prefix)“\(code)” duplicates line \(originalLine) with the same value."
+            if let line {
+                return String(localized: "Line \(line): “\(code)” duplicates line \(originalLine) with the same value.")
+            }
+            return String(localized: "“\(code)” duplicates line \(originalLine) with the same value.")
         case let .ambiguousCode(code, originalLine):
-            return "\(prefix)“\(code)” conflicts with line \(originalLine) and will never expand."
+            if let line {
+                return String(localized: "Line \(line): “\(code)” conflicts with line \(originalLine) and will never expand.")
+            }
+            return String(localized: "“\(code)” conflicts with line \(originalLine) and will never expand.")
         }
     }
 }
@@ -211,7 +226,7 @@ struct CodeReplacementApplyPreviewView: View {
         }
     }
 
-    private func previewText(_ label: String, _ text: String) -> some View {
+    private func previewText(_ label: LocalizedStringKey, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
                 .font(.caption)

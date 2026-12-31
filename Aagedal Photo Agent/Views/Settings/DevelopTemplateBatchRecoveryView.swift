@@ -72,13 +72,28 @@ struct DevelopTemplateBatchRecoveryView: View {
     }
 
     private func reviewLabel(_ review: DevelopTemplateBatchRecoveryReview) -> String {
-        "\(review.id) — \(review.issue == nil ? review.outcome?.rawValue ?? "unknown" : "Inspection blocked")\(review.needsReview ? " · Review required" : "")"
+        let status = review.issue == nil
+            ? (review.outcome.map(Self.outcomeLabel) ?? String(localized: "unknown", comment: "Recovery checkpoint outcome is unknown"))
+            : String(localized: "Inspection blocked")
+        let suffix = review.needsReview ? " · " + String(localized: "Review required") : ""
+        return "\(review.id) — \(status)\(suffix)"
+    }
+
+    private static func outcomeLabel(_ outcome: DevelopTemplateBatchExecutionResult.Outcome) -> String {
+        switch outcome {
+        case .prepared: String(localized: "prepared", comment: "Develop batch checkpoint outcome")
+        case .running: String(localized: "running", comment: "Develop batch checkpoint outcome")
+        case .completed: String(localized: "completed", comment: "Develop batch checkpoint outcome")
+        case .failed: String(localized: "failed", comment: "Develop batch checkpoint outcome")
+        case .cancelled: String(localized: "cancelled", comment: "Develop batch checkpoint outcome")
+        case .recoveryRequired: String(localized: "recovery required", comment: "Develop batch checkpoint outcome")
+        }
     }
 
     private func choose() {
         let expected = generation
         let panel = NSOpenPanel()
-        panel.title = "Choose Retained Develop Checkpoints"
+        panel.title = String(localized: "Choose Retained Develop Checkpoints")
         panel.canChooseDirectories = true; panel.canChooseFiles = false
         panel.allowsMultipleSelection = false; panel.canCreateDirectories = false
         let completion: (NSApplication.ModalResponse) -> Void = { response in
@@ -95,7 +110,7 @@ struct DevelopTemplateBatchRecoveryView: View {
             directory = selected
             inspect(selected, allowMissingDirectory: true)
         } catch {
-            message = "The managed Develop recovery location is unavailable. Choose the retained checkpoint folder to inspect its evidence."
+            message = String(localized: "The managed Develop recovery location is unavailable. Choose the retained checkpoint folder to inspect its evidence.")
         }
     }
 
@@ -114,30 +129,30 @@ struct DevelopTemplateBatchRecoveryView: View {
                 let result = try await service.inspect(allowMissingDirectory: allowMissingDirectory)
                 guard generation == request, !Task.isCancelled else { return }
                 reviews = result
-                message = result.isEmpty ? "No retained Develop checkpoints found in this folder." : "Evidence inspected. Saved files have not been checked for changes since these checkpoints."
+                message = result.isEmpty ? String(localized: "No retained Develop checkpoints found in this folder.") : String(localized: "Evidence inspected. Saved files have not been checked for changes since these checkpoints.")
             } catch AutomationOperationRegistry.Failure.capacity {
                 guard generation == request, !Task.isCancelled else { return }
-                message = "This folder contains too many or too large retained checkpoints to inspect together. Retained evidence is unchanged."
+                message = String(localized: "This folder contains too many or too large retained checkpoints to inspect together. Retained evidence is unchanged.")
             } catch {
                 guard generation == request, !Task.isCancelled else { return }
-                message = "Cannot inspect this checkpoint folder. It must be the original private folder, with no symbolic links. Check access and try again. Retained evidence is unchanged."
+                message = String(localized: "Cannot inspect this checkpoint folder. It must be the original private folder, with no symbolic links. Check access and try again. Retained evidence is unchanged.")
             }
         }
     }
 
     private func issueMessage(_ issue: DevelopTemplateBatchCheckpointInventoryEntry.Issue) -> String {
         switch issue {
-        case .corrupt: "Unreadable or corrupt checkpoint or carrier journal evidence. Available evidence is shown below. Keep this entry for investigation."
-        case .newerVersion: "This checkpoint requires another app version. Keep this entry for investigation."
-        case .unavailable: "Some checkpoint or carrier journal evidence could not be inspected because of access, a symbolic link, or an active writer. Available evidence is shown below. Keep this entry and try again when writing stops."
+        case .corrupt: String(localized: "Unreadable or corrupt checkpoint or carrier journal evidence. Available evidence is shown below. Keep this entry for investigation.")
+        case .newerVersion: String(localized: "This checkpoint requires another app version. Keep this entry for investigation.")
+        case .unavailable: String(localized: "Some checkpoint or carrier journal evidence could not be inspected because of access, a symbolic link, or an active writer. Available evidence is shown below. Keep this entry and try again when writing stops.")
         }
     }
 
     private func photoStatus(_ photo: DevelopTemplateBatchRecoveryReview.Photo) -> String {
-        if photo.active { return "Write was in progress; physical effects are uncertain." }
-        if photo.completed == true { return "Completed at checkpoint time." }
-        if photo.completed == false { return "Writer returned without verified completion." }
-        return "No writer receipt retained."
+        if photo.active { return String(localized: "Write was in progress; physical effects are uncertain.") }
+        if photo.completed == true { return String(localized: "Completed at checkpoint time.") }
+        if photo.completed == false { return String(localized: "Writer returned without verified completion.") }
+        return String(localized: "No writer receipt retained.")
     }
 }
 
@@ -243,32 +258,32 @@ struct DevelopTemplateBatchAdmissionView: View {
 
     private func stateLabel(_ state: DevelopTemplateBatchAdmissionJournal.State) -> String {
         switch state {
-        case .awaitingReview: "Awaiting review at retention time"
-        case .consumed: "Review consumed"
-        case .cancelled: "Review cancelled"
+        case .awaitingReview: String(localized: "Awaiting review at retention time")
+        case .consumed: String(localized: "Review consumed")
+        case .cancelled: String(localized: "Review cancelled")
         }
     }
 
     private func stateExplanation(_ state: DevelopTemplateBatchAdmissionJournal.State) -> String {
         switch state {
         case .awaitingReview:
-            "A capture was retained for native review. This historical record does not establish a current review or grant permission to write."
+            String(localized: "A capture was retained for native review. This historical record does not establish a current review or grant permission to write.")
         case .consumed:
-            "The review was consumed before consent or execution. This does not prove edits were written; inspect the separate Develop batch recovery checkpoints for physical outcomes."
+            String(localized: "The review was consumed before consent or execution. This does not prove edits were written; inspect the separate Develop batch recovery checkpoints for physical outcomes.")
         case .cancelled:
-            "The review was cancelled. Its retained record prevents this capture from being admitted again."
+            String(localized: "The review was cancelled. Its retained record prevents this capture from being admitted again.")
         }
     }
 
     private func inspectManaged() {
         do { inspect(try DevelopTemplateBatchAdmissionStore.defaultStorageDirectory()) }
-        catch { message = "The managed Develop capture location is unavailable. Choose the original private capture folder to inspect its evidence." }
+        catch { message = String(localized: "The managed Develop capture location is unavailable. Choose the original private capture folder to inspect its evidence.") }
     }
 
     private func choose() {
         let expected = generation
         let panel = NSOpenPanel()
-        panel.title = "Choose Retained Develop Captures"
+        panel.title = String(localized: "Choose Retained Develop Captures")
         panel.canChooseDirectories = true; panel.canChooseFiles = false
         panel.allowsMultipleSelection = false; panel.canCreateDirectories = false
         let completion: (NSApplication.ModalResponse) -> Void = { response in
@@ -292,17 +307,17 @@ struct DevelopTemplateBatchAdmissionView: View {
                 let preview = try await DevelopTemplateBatchAdmissionStore(directory: selected).prepareCancelledCleanup()
                 guard generation == request, !Task.isCancelled else { return }
                 guard preview.cancelledCount > 0 else {
-                    message = "No cancelled captures remain to retire. Refresh to inspect current history."
+                    message = String(localized: "No cancelled captures remain to retire. Refresh to inspect current history.")
                     return
                 }
                 guard preview.cancelledCount <= preview.availableTombstones else {
-                    message = "Permanent replay protection is at capacity. Cancelled capture evidence is unchanged."
+                    message = String(localized: "Permanent replay protection is at capacity. Cancelled capture evidence is unchanged.")
                     return
                 }
                 cleanupPreview = preview; showsCleanupConfirmation = true
             } catch {
                 guard generation == request, !Task.isCancelled else { return }
-                message = "Cannot prepare cleanup for this capture journal. Retained evidence is unchanged."
+                message = String(localized: "Cannot prepare cleanup for this capture journal. Retained evidence is unchanged.")
             }
         }
     }
@@ -324,13 +339,13 @@ struct DevelopTemplateBatchAdmissionView: View {
                 let result = try await store.inspect()
                 guard generation == request, !Task.isCancelled else { return }
                 reviews = result; expanded = []
-                message = "Retired \(count) cancelled captures. Permanent replay protection remains; saved photos and recovery checkpoints are unchanged."
+                message = String(localized: "Retired \(count) cancelled captures. Permanent replay protection remains; saved photos and recovery checkpoints are unchanged.")
             } catch DevelopTemplateBatchAdmissionFailure.changedEvidence {
                 guard generation == request, !Task.isCancelled else { return }
-                message = "Cancelled captures changed after review. Refresh and review cleanup again. No cleanup was performed."
+                message = String(localized: "Cancelled captures changed after review. Refresh and review cleanup again. No cleanup was performed.")
             } catch {
                 guard generation == request, !Task.isCancelled else { return }
-                message = "Cleanup could not be verified. Refresh to inspect retained history before trying again."
+                message = String(localized: "Cleanup could not be verified. Refresh to inspect retained history before trying again.")
             }
         }
     }
@@ -350,11 +365,11 @@ struct DevelopTemplateBatchAdmissionView: View {
                 let result = try await DevelopTemplateBatchAdmissionStore(directory: selected).inspect()
                 guard generation == request, !Task.isCancelled else { return }
                 reviews = result
-                message = result.isEmpty ? "No retained Develop captures found in this folder."
-                    : "Historical captures inspected. No current photo checks, consent or execution were performed."
+                message = result.isEmpty ? String(localized: "No retained Develop captures found in this folder.")
+                    : String(localized: "Historical captures inspected. No current photo checks, consent or execution were performed.")
             } catch {
                 guard generation == request, !Task.isCancelled else { return }
-                message = "Cannot inspect this capture journal. It must be the original private folder, with readable evidence and no symbolic links. Retained evidence is unchanged."
+                message = String(localized: "Cannot inspect this capture journal. It must be the original private folder, with readable evidence and no symbolic links. Retained evidence is unchanged.")
             }
         }
     }

@@ -67,33 +67,33 @@ nonisolated enum AuraFaceComponentError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidServerResponse:
-            "The AuraFace download server returned an invalid response."
+            String(localized: "The AuraFace download server returned an invalid response.")
         case .redirectedResponse:
-            "The AuraFace server redirected a fixed download URL."
+            String(localized: "The AuraFace server redirected a fixed download URL.")
         case .responseTooLarge:
-            "The AuraFace response exceeded its allowed size."
+            String(localized: "The AuraFace response exceeded its allowed size.")
         case .invalidDescriptorSignature:
-            "The AuraFace manifest signature is invalid. The model was not installed."
+            String(localized: "The AuraFace manifest signature is invalid. The model was not installed.")
         case .invalidDescriptor(let reason):
-            "The AuraFace manifest is invalid: \(reason)"
+            String(localized: "The AuraFace manifest is invalid: \(reason)")
         case .incompatibleEmbeddingVersion(let required, let supported):
-            "AuraFace embedding version \(required) is not compatible with this app (version \(supported))."
+            String(localized: "AuraFace embedding version \(required) is not compatible with this app (version \(supported)).")
         case .archiveSizeMismatch:
-            "The AuraFace download size did not match its signed manifest."
+            String(localized: "The AuraFace download size did not match its signed manifest.")
         case .archiveHashMismatch:
-            "The AuraFace download hash did not match its signed manifest."
+            String(localized: "The AuraFace download hash did not match its signed manifest.")
         case .packageFileSetMismatch:
-            "The AuraFace package contains an unexpected file set."
+            String(localized: "The AuraFace package contains an unexpected file set.")
         case .packageHashMismatch(let path):
-            "The AuraFace package hash did not match for \(path)."
+            String(localized: "The AuraFace package hash did not match for \(path).")
         case .invalidArchive:
-            "The AuraFace archive is not a valid bounded ZIP32 package."
+            String(localized: "The AuraFace archive is not a valid bounded ZIP32 package.")
         case .unsafeArchive:
-            "The AuraFace archive contains an unsafe entry or destination."
+            String(localized: "The AuraFace archive contains an unsafe entry or destination.")
         case .io:
-            "The AuraFace archive could not be accessed safely."
+            String(localized: "The AuraFace archive could not be accessed safely.")
         case .installationFailed:
-            "AuraFace could not be installed. The previous version was restored."
+            String(localized: "AuraFace could not be installed. The previous version was restored.")
         }
     }
 }
@@ -184,21 +184,21 @@ nonisolated enum AuraFaceComponentStore {
     static let pinnedFiles: [PinnedFile] = [
         PinnedFile(
             id: "auraface-r100-manifest-json",
-            title: "AuraFace R100 manifest",
+            title: String(localized: "AuraFace R100 manifest"),
             relativePath: "Manifest.json",
             byteCount: 617,
             sha256: "d2d7d38c9b21464299e620f0b87bf8037fde9d776174b9fc871508c4eb92be0a"
         ),
         PinnedFile(
             id: "auraface-r100-model-mlmodel",
-            title: "AuraFace R100 graph",
+            title: String(localized: "AuraFace R100 graph"),
             relativePath: "Data/com.apple.CoreML/model.mlmodel",
             byteCount: 254_596,
             sha256: "b60588562fd76717d0d6ddcfcb8a4bf2d2bda3d61b356721b379318adf366f85"
         ),
         PinnedFile(
             id: "auraface-r100-weight-bin",
-            title: "AuraFace R100 weights",
+            title: String(localized: "AuraFace R100 weights"),
             relativePath: "Data/com.apple.CoreML/weights/weight.bin",
             byteCount: 130_342_208,
             sha256: "c189aaf7d6758dafb1603b4ea7f7c2161b69639434ddbce800e0cc632b26d7e0"

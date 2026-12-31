@@ -231,9 +231,9 @@ actor CaptionVoiceMemoAssociationService {
         case noMatch, changed, existingRecord
         var errorDescription: String? {
             switch self {
-            case .noMatch: "No matching voice memo was found for this photo."
-            case .changed: "The folder, photo or voice memo changed. Find the matching voice memo again before linking it."
-            case .existingRecord: "This photo already has a linked voice memo. Refresh the voice memo instead."
+            case .noMatch: String(localized: "No matching voice memo was found for this photo.")
+            case .changed: String(localized: "The folder, photo or voice memo changed. Find the matching voice memo again before linking it.")
+            case .existingRecord: String(localized: "This photo already has a linked voice memo. Refresh the voice memo instead.")
             }
         }
     }

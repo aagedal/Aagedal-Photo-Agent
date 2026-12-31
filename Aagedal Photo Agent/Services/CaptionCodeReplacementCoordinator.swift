@@ -7,9 +7,9 @@ nonisolated enum CaptionCodeReplacementField: String, CaseIterable, Equatable, S
 
     var displayName: String {
         switch self {
-        case .headline: return "Headline"
-        case .description: return "Description"
-        case .extendedDescription: return "Extended Description"
+        case .headline: return String(localized: "Headline")
+        case .description: return String(localized: "Description")
+        case .extendedDescription: return String(localized: "Extended Description")
         }
     }
 }

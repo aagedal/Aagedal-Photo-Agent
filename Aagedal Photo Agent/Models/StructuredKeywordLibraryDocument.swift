@@ -25,7 +25,7 @@ nonisolated struct StructuredKeywordLibraryDocument: Codable, Equatable, Sendabl
 
     enum ValidationError: LocalizedError {
         case invalidDocument
-        var errorDescription: String? { "The structured keyword library has an unsupported format or invalid list data." }
+        var errorDescription: String? { String(localized: "The structured keyword library has an unsupported format or invalid list data.") }
     }
 
     static func decode(_ text: String) throws -> Self {

@@ -32,17 +32,17 @@ enum KeywordListScope {
 
     var exportTitle: String {
         switch self {
-        case .quickLists: return "Export Quick Lists"
-        case .keywords: return "Export Keywords"
-        case .all: return "Export Keyword Lists"
+        case .quickLists: return String(localized: "Export Quick Lists")
+        case .keywords: return String(localized: "Export Keywords")
+        case .all: return String(localized: "Export Keyword Lists")
         }
     }
 
     var importTitle: String {
         switch self {
-        case .quickLists: return "Import Quick Lists"
-        case .keywords: return "Import Keywords"
-        case .all: return "Import Keyword Lists"
+        case .quickLists: return String(localized: "Import Quick Lists")
+        case .keywords: return String(localized: "Import Keywords")
+        case .all: return String(localized: "Import Keyword Lists")
         }
     }
 
@@ -54,12 +54,12 @@ enum KeywordListScope {
         }
     }
 
-    /// Plural noun used in empty-state messages.
-    var noun: String {
+    /// Empty-state message shown when an archive has nothing for this scope.
+    var emptyArchiveMessage: String {
         switch self {
-        case .quickLists: return "quick lists"
-        case .keywords: return "keyword lists"
-        case .all: return "lists"
+        case .quickLists: return String(localized: "Archive contains no quick lists to import.")
+        case .keywords: return String(localized: "Archive contains no keyword lists to import.")
+        case .all: return String(localized: "Archive contains no lists to import.")
         }
     }
 }
@@ -183,7 +183,7 @@ struct KeywordListsExportSheet: View {
                             HStack {
                                 Text(entry.key.displayName)
                                 Spacer()
-                                Text("\(entry.count) \(entry.count == 1 ? "entry" : "entries")")
+                                Text(entry.count == 1 ? String(localized: "1 entry") : String(localized: "\(entry.count) entries"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -286,7 +286,7 @@ struct KeywordListsExportSheet: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.zip]
         panel.nameFieldStringValue = scope.exportFileName
-        panel.message = "Export the selected lists as a single bundle"
+        panel.message = String(localized: "Export the selected lists as a single bundle")
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         guard let inventorySnapshot else { return }
@@ -303,7 +303,7 @@ struct KeywordListsExportSheet: View {
             destinationURL: url,
             requestID: requestID
         )
-        feedback = "Exporting \(url.lastPathComponent)…"
+        feedback = String(localized: "Exporting \(url.lastPathComponent)…")
         exportTask = Task {
             do {
                 let result = try await KeywordListsArchiveExportService.shared.export(request)
@@ -315,13 +315,13 @@ struct KeywordListsExportSheet: View {
                     onCompletion(.success(commit.exportedFileCount))
                     dismiss()
                 case .cancelledBeforeCommit:
-                    feedback = "Export cancelled"
+                    feedback = String(localized: "Export cancelled")
                 }
             } catch {
                 guard exportRequestID == requestID else { return }
                 exportTask = nil
                 exportRequestID = nil
-                feedback = "Export failed: \(error.localizedDescription)"
+                feedback = String(localized: "Export failed: \(error.localizedDescription)")
                 onCompletion(.failure(error))
             }
         }
@@ -379,7 +379,7 @@ struct KeywordListsImportSheet: View {
                 Spacer()
                 if let preview {
                     let count = scopedEntries(preview).count
-                    Text("\(count) \(count == 1 ? "list" : "lists") in archive")
+                    Text(count == 1 ? String(localized: "1 list in archive") : String(localized: "\(count) lists in archive"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -412,7 +412,7 @@ struct KeywordListsImportSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let preview, scopedEntries(preview).isEmpty {
-            Text("Archive contains no \(scope.noun) to import.")
+            Text(scope.emptyArchiveMessage)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -607,7 +607,7 @@ struct KeywordListsImportSheet: View {
         let keysByIdentifier = Dictionary(
             uniqueKeysWithValues: choices.keys.map { ($0.relativePath, $0) }
         )
-        feedback = "Importing…"
+        feedback = String(localized: "Importing…")
 
         importTask = Task {
             let root: URL
@@ -618,7 +618,9 @@ struct KeywordListsImportSheet: View {
                 guard importRequestID == requestID else { return }
                 importTask = nil
                 importRequestID = nil
-                feedback = error is CancellationError ? "Import cancelled" : "Import failed: \(error.localizedDescription)"
+                feedback = error is CancellationError
+                    ? String(localized: "Import cancelled")
+                    : String(localized: "Import failed: \(error.localizedDescription)")
                 return
             }
             guard !Task.isCancelled, importRequestID == requestID else { return }
@@ -641,7 +643,7 @@ struct KeywordListsImportSheet: View {
             importRequestID = nil
             guard !Task.isCancelled else { return }
             guard KeywordListsStore.shared.currentRootURL == root else {
-                feedback = "List storage changed during import. Reloading the preview…"
+                feedback = String(localized: "List storage changed during import. Reloading the preview…")
                 loadPreview()
                 return
             }
@@ -651,15 +653,19 @@ struct KeywordListsImportSheet: View {
                 onCompletion(.success(commit.items.count))
                 dismiss()
             case .cancelledBeforeAccess, .cancelledBeforeCommit:
-                feedback = "Import cancelled"
+                feedback = String(localized: "Import cancelled")
             case .cancelledAfterCommit(let commit):
-                feedback = "Import stopped after committing \(commit.items.count) \(commit.items.count == 1 ? "list" : "lists")"
+                feedback = commit.items.count == 1
+                    ? String(localized: "Import stopped after committing 1 list")
+                    : String(localized: "Import stopped after committing \(commit.items.count) lists")
                 onCompletion(.success(commit.items.count))
             case .failedBeforeCommit(_, _, let failure):
-                feedback = "Import failed: \(failure.localizedDescription)"
+                feedback = String(localized: "Import failed: \(failure.localizedDescription)")
                 onCompletion(.failure(failure))
             case .partiallyCommitted(let commit, let failure):
-                feedback = "Imported \(commit.items.count) \(commit.items.count == 1 ? "list" : "lists"), then failed: \(failure.localizedDescription)"
+                feedback = commit.items.count == 1
+                    ? String(localized: "Imported 1 list, then failed: \(failure.localizedDescription)")
+                    : String(localized: "Imported \(commit.items.count) lists, then failed: \(failure.localizedDescription)")
                 onCompletion(.failure(failure))
             }
         }

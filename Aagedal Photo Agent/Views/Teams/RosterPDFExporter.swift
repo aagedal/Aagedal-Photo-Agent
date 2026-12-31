@@ -50,7 +50,7 @@ enum RosterPDFExporter {
                 bodyTop = drawHeader(team: team, playerCount: players.count, date: date,
                                      topY: bodyTop, width: contentWidth) - 16
                 if players.isEmpty {
-                    draw("No players in this roster yet.",
+                    draw(String(localized: "No players in this roster yet."),
                          font: .systemFont(ofSize: 13), color: subtle,
                          in: CGRect(x: margin, y: bodyTop - 18, width: contentWidth, height: 18))
                 }
@@ -86,7 +86,7 @@ enum RosterPDFExporter {
 
     private static func drawHeader(team: Team, playerCount: Int, date: Date,
                                    topY: CGFloat, width: CGFloat) -> CGFloat {
-        let title = team.name.trimmingCharacters(in: .whitespaces).isEmpty ? "Untitled Team" : team.name
+        let title = team.name.trimmingCharacters(in: .whitespaces).isEmpty ? String(localized: "Untitled Team") : team.name
         let titleFont = NSFont.systemFont(ofSize: 22, weight: .bold)
         let titleHeight = ("Ag" as NSString).size(withAttributes: [.font: titleFont]).height
 
@@ -110,7 +110,10 @@ enum RosterPDFExporter {
         let df = DateFormatter()
         df.dateStyle = .long
         df.timeStyle = .none
-        let subtitle = "\(playerCount) player\(playerCount == 1 ? "" : "s")  ·  \(df.string(from: date))"
+        let playerCountText = playerCount == 1
+            ? String(localized: "1 player")
+            : String(localized: "\(playerCount) players")
+        let subtitle = "\(playerCountText)  ·  \(df.string(from: date))"
         let subFont = NSFont.systemFont(ofSize: 12)
         let subHeight = ("Ag" as NSString).size(withAttributes: [.font: subFont]).height
         let subY = topY - titleHeight - 6 - subHeight

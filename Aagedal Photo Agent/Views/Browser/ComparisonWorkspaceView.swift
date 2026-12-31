@@ -339,10 +339,10 @@ struct ComparisonWorkspaceView: View {
     }
 
     private var scaleLabel: String {
-        guard let session else { return "Fit" }
+        guard let session else { return String(localized: "Fit", comment: "Zoom level: fit image to view") }
         let viewport = session[session.focusedPane].viewport
         switch viewport.mode {
-        case .fit: return "Fit"
+        case .fit: return String(localized: "Fit", comment: "Zoom level: fit image to view")
         case .actualPixels: return "100%"
         case let .custom(imagePixelsPerBackingPixel):
             return "\(Int((1 / imagePixelsPerBackingPixel * 100).rounded()))%"
@@ -476,7 +476,7 @@ struct ComparisonWorkspaceView: View {
         replacingPane = nil
         guard images.count == 2 else {
             isLoading = false
-            loadError = "Select exactly two supported images in the Browser."
+            loadError = String(localized: "Select exactly two supported images in the Browser.")
             return
         }
         if origin == .develop, liveSource == nil {

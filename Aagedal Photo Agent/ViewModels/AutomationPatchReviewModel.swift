@@ -671,7 +671,7 @@ final class AutomationPatchReviewModel {
         isExpired = true
         xmpPublicationReview = nil
         xmpPreflight = nil
-        message = "This plan has expired. Prepare a new patch in your client."
+        message = String(localized: "This plan has expired. Prepare a new patch in your client.")
     }
 
     /// A dry run grants no consent. Replace prior evidence, and reject a result that
@@ -771,7 +771,7 @@ final class AutomationPatchReviewModel {
             } catch {
                 guard let self, self.generation == expected, !Task.isCancelled else { return }
                 self.clear()
-                self.message = "XMP publication approval could not be confirmed. Inspect a fresh plan and verify its XMP candidate again."
+                self.message = String(localized: "XMP publication approval could not be confirmed. Inspect a fresh plan and verify its XMP candidate again.")
             }
         }
     }
@@ -811,7 +811,7 @@ final class AutomationPatchReviewModel {
                 self.isXMPPublicationApproved = false
                 self.isLoading = false
                 self.isApplying = false
-                self.message = "XMP publication could not be confirmed. Inspect retained operation history and recovery before preparing another plan."
+                self.message = String(localized: "XMP publication could not be confirmed. Inspect retained operation history and recovery before preparing another plan.")
                 self.task = nil
             }
         }
@@ -852,7 +852,7 @@ final class AutomationPatchReviewModel {
                 self.isApproved = false
                 self.isLoading = false
                 self.isApplying = false
-                self.message = "Draft application could not be confirmed. Inspect the photo's pending metadata and operation status before retrying."
+                self.message = String(localized: "Draft application could not be confirmed. Inspect the photo's pending metadata and operation status before retrying.")
                 self.task = nil
             }
         }
@@ -914,9 +914,9 @@ final class AutomationPatchReviewModel {
                     }
                 }
                 if cancellationFailed {
-                    self.nativeRequestMessage = "Cancellation could not be confirmed. Refreshed evidence does not establish that work stopped."
+                    self.nativeRequestMessage = String(localized: "Cancellation could not be confirmed. Refreshed evidence does not establish that work stopped.")
                 } else if operationsUnavailable {
-                    self.nativeRequestMessage = "Operation evidence could not be refreshed. Linked request outcomes are unavailable; inspect retained operation history and recovery."
+                    self.nativeRequestMessage = String(localized: "Operation evidence could not be refreshed. Linked request outcomes are unavailable; inspect retained operation history and recovery.")
                 }
                 self.isRefreshingNativeRequests = false
                 if clearsConsent { self.isLoading = false }
@@ -925,7 +925,7 @@ final class AutomationPatchReviewModel {
                 guard let self, self.nativeRequestGeneration == expected, !Task.isCancelled else { return }
                 // Old outcome evidence must not appear current after a failed read.
                 self.nativeRequestOperations = [:]
-                self.nativeRequestMessage = "Review requests could not be refreshed. Displayed requests may be out of date; linked outcomes are unavailable."
+                self.nativeRequestMessage = String(localized: "Review requests could not be refreshed. Displayed requests may be out of date; linked outcomes are unavailable.")
                 self.isRefreshingNativeRequests = false
                 if clearsConsent { self.isLoading = false }
                 self.nativeRequestTask = nil
@@ -949,7 +949,7 @@ final class AutomationPatchReviewModel {
                 self.capacityTask = nil
             } catch {
                 guard let self, self.capacityGeneration == expected, !Task.isCancelled else { return }
-                self.nativeRequestCapacityMessage = "Request capacity could not be inspected. " + error.localizedDescription
+                self.nativeRequestCapacityMessage = String(localized: "Request capacity could not be inspected. ") + error.localizedDescription
                 self.isInspectingNativeRequestCapacity = false
                 self.capacityTask = nil
             }
@@ -970,14 +970,14 @@ final class AutomationPatchReviewModel {
             do {
                 let result = try await service.recoverCancelledNativeReviewCapacity(expectedEpoch: snapshot.epoch)
                 guard let self, self.capacityGeneration == expected, !Task.isCancelled else { return }
-                self.nativeRequestCapacityMessage = "Removed \(result.retiredCount) cancelled review request(s). Removed requests cannot be retried. New intents need a new request ID and current epoch; retained requests keep their original epoch. No consent was granted."
+                self.nativeRequestCapacityMessage = String(localized: "Removed \(result.retiredCount) cancelled review request(s). Removed requests cannot be retried. New intents need a new request ID and current epoch; retained requests keep their original epoch. No consent was granted.")
                 self.isRecoveringNativeRequestCapacity = false
                 self.capacityTask = nil
                 self.refreshNativeRequestEvidence()
                 self.inspectNativeRequestCapacityPreservingMessage()
             } catch {
                 guard let self, self.capacityGeneration == expected, !Task.isCancelled else { return }
-                self.nativeRequestCapacityMessage = "Cleanup could not be confirmed. Review request capacity again before retrying. " + error.localizedDescription
+                self.nativeRequestCapacityMessage = String(localized: "Cleanup could not be confirmed. Review request capacity again before retrying. ") + error.localizedDescription
                 self.isRecoveringNativeRequestCapacity = false
                 self.capacityTask = nil
                 self.refreshNativeRequestEvidence()
@@ -997,14 +997,14 @@ final class AutomationPatchReviewModel {
             do {
                 let result = try await service.recoverConfirmedTerminalNativeReviewCapacity(expectedEpoch: expectedEpoch)
                 guard let self, self.capacityGeneration == expected, !Task.isCancelled else { return }
-                self.nativeRequestCapacityMessage = "Removed \(result.retiredCount) finished review request(s). Operation and recovery history remains available. Removal does not establish successful execution. Removed requests cannot be retried; new intents need a new request ID and current epoch. No consent was granted and no photo metadata was changed."
+                self.nativeRequestCapacityMessage = String(localized: "Removed \(result.retiredCount) finished review request(s). Operation and recovery history remains available. Removal does not establish successful execution. Removed requests cannot be retried; new intents need a new request ID and current epoch. No consent was granted and no photo metadata was changed.")
                 self.isRecoveringNativeRequestCapacity = false
                 self.capacityTask = nil
                 self.refreshNativeRequestEvidence()
                 self.inspectNativeRequestCapacityPreservingMessage()
             } catch {
                 guard let self, self.capacityGeneration == expected, !Task.isCancelled else { return }
-                self.nativeRequestCapacityMessage = "Cleanup could not be confirmed. Review request capacity again before retrying. " + error.localizedDescription
+                self.nativeRequestCapacityMessage = String(localized: "Cleanup could not be confirmed. Review request capacity again before retrying. ") + error.localizedDescription
                 self.isRecoveringNativeRequestCapacity = false
                 self.capacityTask = nil
                 self.refreshNativeRequestEvidence()
@@ -1039,32 +1039,32 @@ final class AutomationPatchReviewModel {
     func nativeRequestOperationStatus(_ request: MCPNativeReviewRequestStore.Record) -> String {
         guard let operation = operation(for: request) else {
             if request.cancellationRequestedAt != nil {
-                return "Cancellation requested; operation confirmation unavailable. Work is not confirmed stopped. Inspect operation history and recovery."
+                return String(localized: "Cancellation requested; operation confirmation unavailable. Work is not confirmed stopped. Inspect operation history and recovery.")
             }
-            return "Operation confirmation unavailable. A linked request does not prove completion or success. Inspect operation history and recovery before retrying."
+            return String(localized: "Operation confirmation unavailable. A linked request does not prove completion or success. Inspect operation history and recovery before retrying.")
         }
         switch operation.outcome {
         case .verified:
             return request.purpose == .pendingDraft
-                ? "Verified: pending draft saved; photo and XMP unchanged."
-                : "Verified: XMP published and local metadata history checked."
-        case .failed: return "Failed or refused. Inspect retained operation history before retrying."
-        case .cancelled: return "Cancelled: cancellation confirmed with no uncertain effects."
-        case .stale: return "Stale: prepare and inspect a fresh plan."
+                ? String(localized: "Verified: pending draft saved; photo and XMP unchanged.")
+                : String(localized: "Verified: XMP published and local metadata history checked.")
+        case .failed: return String(localized: "Failed or refused. Inspect retained operation history before retrying.")
+        case .cancelled: return String(localized: "Cancelled: cancellation confirmed with no uncertain effects.")
+        case .stale: return String(localized: "Stale: prepare and inspect a fresh plan.")
         case .partialUncertain, .recoveryRequired:
             if let resolution = operation.recoveryResolution {
                 return resolution.disposition == .restored
-                    ? "Recovery resolved: original metadata restored. Original publication was not verified."
-                    : "Recovery resolved: unchanged staging confirmed. Original publication was not verified."
+                    ? String(localized: "Recovery resolved: original metadata restored. Original publication was not verified.")
+                    : String(localized: "Recovery resolved: unchanged staging confirmed. Original publication was not verified.")
             }
-            return "Recovery required: effects are uncertain. Inspect retained recovery and metadata before retrying."
+            return String(localized: "Recovery required: effects are uncertain. Inspect retained recovery and metadata before retrying.")
         case nil:
             if request.cancellationRequestedAt != nil || operation.cancellationRequestedAt != nil {
-                return "Cancellation requested; waiting for a confirmed outcome. Work may still finish."
+                return String(localized: "Cancellation requested; waiting for a confirmed outcome. Work may still finish.")
             }
             return operation.state == .queued
-                ? "Queued: last recorded as waiting to execute. Current activity is not confirmed."
-                : "Running: last recorded as executing. Current activity is not confirmed."
+                ? String(localized: "Queued: last recorded as waiting to execute. Current activity is not confirmed.")
+                : String(localized: "Running: last recorded as executing. Current activity is not confirmed.")
         }
     }
 
@@ -1088,7 +1088,7 @@ final class AutomationPatchReviewModel {
                 self.task = nil
             } catch {
                 guard let self, self.generation == expected, !Task.isCancelled else { return }
-                self.message = "This request cannot be reviewed. It may be cancelled, admitted, expired or changed. Refresh requests and inspect retained operation history."
+                self.message = String(localized: "This request cannot be reviewed. It may be cancelled, admitted, expired or changed. Refresh requests and inspect retained operation history.")
                 self.isLoading = false
                 self.task = nil
             }
@@ -1100,7 +1100,7 @@ final class AutomationPatchReviewModel {
         clear()
         let id = planID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard UUID(uuidString: id)?.uuidString.lowercased() == id else {
-            message = "Enter the exact plan ID returned by prepare_iptc_patch."
+            message = String(localized: "Enter the exact plan ID returned by prepare_iptc_patch.")
             return
         }
         isLoading = true

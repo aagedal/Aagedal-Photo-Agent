@@ -118,9 +118,9 @@ struct EmbeddingGridView: View {
             detailRow("Added", value: embedding.addedAt.formatted(date: .abbreviated, time: .shortened))
 
             if let mode = embedding.recognitionMode {
-                detailRow("Scan mode", value: mode == .visionFeaturePrint ? "Vision" : "Face + Clothing")
+                detailRow("Scan mode", value: mode == .visionFeaturePrint ? "Vision" : String(localized: "Face + Clothing"))
             }
-            detailRow("Stored data", value: "Face only")
+            detailRow("Stored data", value: String(localized: "Face only"))
 
             HStack(spacing: 8) {
                 let isRepresentative = person.representativeThumbnailID == embedding.id
@@ -164,7 +164,7 @@ struct EmbeddingGridView: View {
     }
 
     @ViewBuilder
-    private func detailRow(_ label: String, value: String) -> some View {
+    private func detailRow(_ label: LocalizedStringKey, value: String) -> some View {
         HStack {
             Text(label)
                 .font(.caption)

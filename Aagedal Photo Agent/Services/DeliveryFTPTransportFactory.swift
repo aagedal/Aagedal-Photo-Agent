@@ -264,19 +264,19 @@ nonisolated enum DeliveryFTPTransportError: Error, Equatable, LocalizedError, Se
     var errorDescription: String? {
         switch self {
         case .invalidConnectionIdentifier:
-            "The delivery connection identifier is invalid."
+            String(localized: "The delivery connection identifier is invalid.")
         case .connectionUnavailable:
-            "The saved delivery connection is unavailable or invalid."
+            String(localized: "The saved delivery connection is unavailable or invalid.")
         case .credentialUnavailable:
-            "The credential for the saved delivery connection is unavailable."
+            String(localized: "The credential for the saved delivery connection is unavailable.")
         case .insecureTransportNotAcknowledged:
-            "Acknowledge this insecure delivery connection before its first upload."
+            String(localized: "Acknowledge this insecure delivery connection before its first upload.")
         case .unsafeTransfer:
-            "The staged delivery file or remote path is invalid."
+            String(localized: "The staged delivery file or remote path is invalid.")
         case .uploadFailed:
-            "The delivery server did not accept the file."
+            String(localized: "The delivery server did not accept the file.")
         case .remoteObservationUnavailable:
-            "Remote file size information is unavailable."
+            String(localized: "Remote file size information is unavailable.")
         case .loginDenied: FTPFailureCategory.loginDenied.userMessage
         case .accessDenied: FTPFailureCategory.accessDenied.userMessage
         case .serverUnreachable: FTPFailureCategory.serverUnreachable.userMessage

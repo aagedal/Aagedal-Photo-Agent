@@ -234,10 +234,10 @@ final class CaptionVoiceMemoTranscriptModel {
                         }
                         return
                     }
-                    self.errorMessage = error.localizedDescription
-                        + (provider == nil ? "" : (self.draft == nil
-                            ? " Apple Speech was not used."
-                            : " The existing review was kept. Apple Speech was not used."))
+                    let failure = error.localizedDescription
+                    self.errorMessage = provider == nil ? failure : (self.draft == nil
+                        ? String(localized: "\(failure) Apple Speech was not used.")
+                        : String(localized: "\(failure) The existing review was kept. Apple Speech was not used."))
                     self.isTranscribing = false
                 }
             }

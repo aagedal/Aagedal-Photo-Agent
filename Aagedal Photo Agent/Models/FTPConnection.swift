@@ -23,14 +23,15 @@ nonisolated struct DeliveryTransportSecurity: Codable, Equatable, Hashable, Send
     var isInsecure: Bool { protocolKind == .ftp || !verificationEnabled }
 
     var badgeTitle: String {
-        if protocolKind == .ftp { return "Insecure FTP" }
-        if !verificationEnabled { return "Verification off" }
+        if protocolKind == .ftp { return String(localized: "Insecure FTP") }
+        if !verificationEnabled { return String(localized: "Verification off") }
         return protocolKind.displayName
     }
 
     var evidenceDescription: String {
-        let verification = verificationEnabled ? "verification on" : "verification off"
-        return "\(protocolKind.displayName) · \(verification)"
+        verificationEnabled
+            ? String(localized: "\(protocolKind.displayName) · verification on")
+            : String(localized: "\(protocolKind.displayName) · verification off")
     }
 }
 
@@ -171,7 +172,7 @@ nonisolated struct FTPConnection: Codable, Identifiable, Hashable, Sendable {
     /// macOS ships `/usr/bin/curl` without the sftp/scp protocols, so an SFTP profile can never
     /// connect. Legacy profiles keep decoding, but Test and Upload refuse them with this message.
     nonisolated static let sftpUnavailableMessage =
-        "SFTP isn't available with macOS's built-in curl. Edit this server and use FTPS (FTP with TLS) instead."
+        String(localized: "SFTP isn't available with macOS's built-in curl. Edit this server and use FTPS (FTP with TLS) instead.")
 
     /// Why Save must stay disabled for the edited profile, or `nil` when it can be saved.
     /// Credentials go into a netrc file at upload time, so an empty user name or password
@@ -184,18 +185,18 @@ nonisolated struct FTPConnection: Codable, Identifiable, Hashable, Sendable {
     }
 
     private nonisolated func validationMessageForNormalizedFields(password: String) -> String? {
-        if name.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter a connection name." }
-        if host.isEmpty { return "Enter a host." }
+        if name.trimmingCharacters(in: .whitespaces).isEmpty { return String(localized: "Enter a connection name.") }
+        if host.isEmpty { return String(localized: "Enter a host.") }
         if host.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) })
             || host.contains("#") || host.contains("\"") {
-            return "The host can't contain spaces, '#' or quotes."
+            return String(localized: "The host can't contain spaces, '#' or quotes.")
         }
         if host.contains("/") || host.contains("@") {
-            return "Enter only the server name in Host — the user name and folder have their own fields."
+            return String(localized: "Enter only the server name in Host — the user name and folder have their own fields.")
         }
-        if !(1 ... 65_535).contains(port) { return "Enter a port between 1 and 65535." }
-        if username.isEmpty { return "Enter a user name." }
-        if password.isEmpty { return "Enter a password." }
+        if !(1 ... 65_535).contains(port) { return String(localized: "Enter a port between 1 and 65535.") }
+        if username.isEmpty { return String(localized: "Enter a user name.") }
+        if password.isEmpty { return String(localized: "Enter a password.") }
         return nil
     }
 
@@ -210,12 +211,12 @@ nonisolated struct FTPConnection: Codable, Identifiable, Hashable, Sendable {
         if let schemeRange = value.range(of: "://") {
             let scheme = value[value.startIndex ..< schemeRange.lowerBound].lowercased()
             guard ["ftp", "ftps", "sftp"].contains(scheme) else {
-                return "Enter only the server name in Host, without “\(scheme)://”."
+                return String(localized: "Enter only the server name in Host, without “\(scheme)://”.")
             }
             value = String(value[schemeRange.upperBound...])
         }
         if value.contains("@") {
-            return "Enter only the server name in Host — put the user name in the Username field."
+            return String(localized: "Enter only the server name in Host — put the user name in the Username field.")
         }
 
         var path: String?
@@ -232,7 +233,7 @@ nonisolated struct FTPConnection: Codable, Identifiable, Hashable, Sendable {
             let remainder = value[value.index(after: close)...]
             if remainder.hasPrefix(":") {
                 guard let number = Int(remainder.dropFirst()), (1 ... 65_535).contains(number) else {
-                    return "Enter a port between 1 and 65535."
+                    return String(localized: "Enter a port between 1 and 65535.")
                 }
                 parsedPort = number
                 value = String(value[...close])
@@ -241,7 +242,7 @@ nonisolated struct FTPConnection: Codable, Identifiable, Hashable, Sendable {
             // host:port (a bare IPv6 literal has several colons and is left alone).
             guard let number = Int(value[value.index(after: colon)...]),
                   (1 ... 65_535).contains(number) else {
-                return "Enter a port between 1 and 65535."
+                return String(localized: "Enter a port between 1 and 65535.")
             }
             parsedPort = number
             value = String(value[..<colon])
@@ -253,7 +254,7 @@ nonisolated struct FTPConnection: Codable, Identifiable, Hashable, Sendable {
             if currentPath.isEmpty || currentPath == "/" {
                 remotePath = path
             } else if currentPath.trimmingCharacters(in: slashes) != path.trimmingCharacters(in: slashes) {
-                return "Host contains a folder (“\(path)”) but Remote Path is “\(currentPath)”. Remove the folder from Host."
+                return String(localized: "Host contains a folder (“\(path)”) but Remote Path is “\(currentPath)”. Remove the folder from Host.")
             }
         }
         host = value

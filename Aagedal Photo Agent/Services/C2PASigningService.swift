@@ -150,19 +150,19 @@ enum C2PASigningError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .c2patoolMissing:
-            return "Content Credentials aren't available in this copy of the app. Reinstall Photo Agent."
+            return String(localized: "Content Credentials aren't available in this copy of the app. Reinstall Photo Agent.")
         case .certificateNotConfigured:
-            return "No signing certificate configured. Import one in Settings → Signing."
+            return String(localized: "No signing certificate configured. Import one in Settings → Signing.")
         case .privateKeyNotConfigured:
-            return "No private key found in Keychain for C2PA signing."
+            return String(localized: "No private key found in Keychain for C2PA signing.")
         case .processFailed(let message):
-            return "Signing failed. \(message)"
+            return String(localized: "Signing failed. \(message)")
         case .outputMissing:
-            return "c2patool produced no output file"
+            return String(localized: "c2patool produced no output file")
         case .manifestSerializationFailed:
-            return "Failed to serialize C2PA manifest JSON"
+            return String(localized: "Failed to serialize C2PA manifest JSON")
         case .originalKeptAtBackup(let fileName, let backupName):
-            return "Signing \(fileName) failed and the original couldn't be put back. It is kept as the hidden file \(backupName) in the same folder; rename it to \(fileName) to restore it."
+            return String(localized: "Signing \(fileName) failed and the original couldn't be put back. It is kept as the hidden file \(backupName) in the same folder; rename it to \(fileName) to restore it.")
         }
     }
 }
@@ -175,9 +175,9 @@ enum C2PAValidationError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .malformedOutput:
-            return "The Content Credentials report couldn't be read."
+            return String(localized: "The Content Credentials report couldn't be read.")
         case .reportFailed(let detail):
-            return "The Content Credentials couldn't be checked. \(detail)"
+            return String(localized: "The Content Credentials couldn't be checked. \(detail)")
         }
     }
 }
@@ -289,7 +289,7 @@ nonisolated enum C2PASigningService {
                             status: .trusted,
                             signer: compatibilityResult.signer,
                             issuer: compatibilityResult.issuer,
-                            message: "The signature is valid and trusted by the legacy C2PA compatibility list.",
+                            message: String(localized: "The signature is valid and trusted by the legacy C2PA compatibility list."),
                             rawValidationCodes: compatibilityResult.rawValidationCodes,
                             trustSource: compatibilityConfiguration.source
                         )
@@ -305,7 +305,7 @@ nonisolated enum C2PASigningService {
                 status: .trustNotConfigured,
                 signer: result.signer,
                 issuer: result.issuer,
-                message: "The signature is valid, but no C2PA trust list is available to check its signer.",
+                message: String(localized: "The signature is valid, but no C2PA trust list is available to check its signer."),
                 rawValidationCodes: result.rawValidationCodes
             )
         }
@@ -334,7 +334,7 @@ nonisolated enum C2PASigningService {
         try Task.checkCancellation()
         guard !output.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             let detail = output.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw C2PAValidationError.reportFailed(detail.isEmpty ? "No report was produced." : detail)
+            throw C2PAValidationError.reportFailed(detail.isEmpty ? String(localized: "No report was produced.") : detail)
         }
         do {
             return try parseValidationInfoJSON(Data(output.stdout.utf8))
@@ -393,26 +393,26 @@ nonisolated enum C2PASigningService {
             throw C2PAValidationError.malformedOutput
         }
         if state == "not present" || state == "no manifest" {
-            return C2PAValidationResult(status: .notPresent, signer: signer, issuer: issuer, message: "No Content Credentials were found.", rawValidationCodes: codes)
+            return C2PAValidationResult(status: .notPresent, signer: signer, issuer: issuer, message: String(localized: "No Content Credentials were found."), rawValidationCodes: codes)
         }
         if hasFailures {
-            return C2PAValidationResult(status: .invalid, signer: signer, issuer: issuer, message: explanation ?? "The Content Credentials signature did not validate.", rawValidationCodes: codes)
+            return C2PAValidationResult(status: .invalid, signer: signer, issuer: issuer, message: explanation ?? String(localized: "The Content Credentials signature did not validate."), rawValidationCodes: codes)
         }
         // An explicit untrusted credential always wins over a generic state string.
         // Never use substring matching here: "untrusted" itself contains "trusted".
         if isUntrusted || state == "untrusted" || state == "not trusted" || state == "not_trusted" {
             let message = explanation.map {
-                "The signature is valid, but signer trust could not be established. \($0)"
-            } ?? "The signature is valid, but signer trust could not be established."
+                String(localized: "The signature is valid, but signer trust could not be established. \($0)")
+            } ?? String(localized: "The signature is valid, but signer trust could not be established.")
             return C2PAValidationResult(status: .untrusted, signer: signer, issuer: issuer, message: message, rawValidationCodes: codes)
         }
         if state == "trusted" || isTrusted {
-            return C2PAValidationResult(status: .trusted, signer: signer, issuer: issuer, message: explanation ?? "The signature is valid and the signer is trusted.", rawValidationCodes: codes)
+            return C2PAValidationResult(status: .trusted, signer: signer, issuer: issuer, message: explanation ?? String(localized: "The signature is valid and the signer is trusted."), rawValidationCodes: codes)
         }
         if state == "valid" {
-            return C2PAValidationResult(status: .untrusted, signer: signer, issuer: issuer, message: explanation ?? "The signature is valid, but signer trust could not be established.", rawValidationCodes: codes)
+            return C2PAValidationResult(status: .untrusted, signer: signer, issuer: issuer, message: explanation ?? String(localized: "The signature is valid, but signer trust could not be established."), rawValidationCodes: codes)
         }
-        return C2PAValidationResult(status: .unsupported, signer: signer, issuer: issuer, message: explanation ?? "This c2patool validation format is not supported.", rawValidationCodes: codes)
+        return C2PAValidationResult(status: .unsupported, signer: signer, issuer: issuer, message: explanation ?? String(localized: "This c2patool validation format is not supported."), rawValidationCodes: codes)
     }
 
     private struct ValidationEntry {
@@ -561,7 +561,7 @@ nonisolated enum C2PASigningService {
             } catch {
                 let message = error.localizedDescription
                 logger.error("c2patool ingredient extraction failed: \(message, privacy: .private)")
-                throw C2PASigningError.processFailed("Ingredient extraction failed: \(message)")
+                throw C2PASigningError.processFailed(String(localized: "Ingredient extraction failed: \(message)"))
             }
 
             // Step 2: Build manifest (the private key is passed via the environment, not on disk)
@@ -661,7 +661,7 @@ nonisolated enum C2PASigningService {
             } catch {
                 let message = error.localizedDescription
                 logger.error("c2patool ingredient extraction failed: \(message, privacy: .private)")
-                throw C2PASigningError.processFailed("Ingredient extraction failed: \(message)")
+                throw C2PASigningError.processFailed(String(localized: "Ingredient extraction failed: \(message)"))
             }
 
             // Step 2: Build manifest (the private key is passed via the environment, not on disk)

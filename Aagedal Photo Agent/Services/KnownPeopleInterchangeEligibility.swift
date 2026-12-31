@@ -15,25 +15,25 @@ nonisolated enum KnownPeopleInterchangeEligibilityError: LocalizedError, Equatab
     var errorDescription: String? {
         switch self {
         case .tooManyPeople(let actual):
-            return "The library has \(actual) people; interchange supports at most 10,000."
+            return String(localized: "The library has \(actual) people; interchange supports at most 10,000.")
         case .tooManyEmbeddings(let actual):
-            return "The library has \(actual) face examples; interchange supports at most 100,000."
+            return String(localized: "The library has \(actual) face examples; interchange supports at most 100,000.")
         case .invalidPersonID:
-            return "A person has the reserved all-zero identifier."
+            return String(localized: "A person has the reserved all-zero identifier.")
         case .invalidEmbeddingID(let personID):
-            return "Person \(personID.uuidString.lowercased()) has a face example with the reserved all-zero identifier."
+            return String(localized: "Person \(personID.uuidString.lowercased()) has a face example with the reserved all-zero identifier.")
         case .duplicatePersonID(let id):
-            return "Person ID \(id.uuidString.lowercased()) appears more than once."
+            return String(localized: "Person ID \(id.uuidString.lowercased()) appears more than once.")
         case .duplicateEmbeddingID(let id):
-            return "Face example ID \(id.uuidString.lowercased()) appears more than once."
+            return String(localized: "Face example ID \(id.uuidString.lowercased()) appears more than once.")
         case .invalidName(let personID):
-            return "Person \(personID.uuidString.lowercased()) has a blank, invalid, or overlong name."
+            return String(localized: "Person \(personID.uuidString.lowercased()) has a blank, invalid, or overlong name.")
         case .personHasNoEmbeddings(let personID):
-            return "Person \(personID.uuidString.lowercased()) has no face examples for companion matching."
+            return String(localized: "Person \(personID.uuidString.lowercased()) has no face examples for companion matching.")
         case .unknownEmbeddingProvenance(let personID, let embeddingID):
-            return "Face example \(embeddingID.uuidString.lowercased()) for person \(personID.uuidString.lowercased()) has unknown or incompatible model provenance. Re-enroll it before companion export."
+            return String(localized: "Face example \(embeddingID.uuidString.lowercased()) for person \(personID.uuidString.lowercased()) has unknown or incompatible model provenance. Re-enroll it before companion export.")
         case .invalidEmbedding(let personID, let embeddingID, let reason):
-            return "Face example \(embeddingID.uuidString.lowercased()) for person \(personID.uuidString.lowercased()) is not a valid portable FEM2 vector: \(reason)"
+            return String(localized: "Face example \(embeddingID.uuidString.lowercased()) for person \(personID.uuidString.lowercased()) is not a valid portable FEM2 vector: \(reason)")
         }
     }
 }

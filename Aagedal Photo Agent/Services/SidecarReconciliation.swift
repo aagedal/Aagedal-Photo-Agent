@@ -118,9 +118,9 @@ nonisolated enum MetadataReferenceSource: String, CaseIterable, Identifiable, Se
     var displayName: String {
         switch self {
         case .embedded:
-            return "Embedded"
+            return String(localized: "Embedded", comment: "Metadata source: stored inside the photo file")
         case .xmp:
-            return "XMP Sidecar"
+            return String(localized: "XMP Sidecar")
         }
     }
 }
@@ -145,7 +145,7 @@ nonisolated enum EffectiveMetadataResolver {
     enum ReadError: LocalizedError {
         case incompleteXMP
         var errorDescription: String? {
-            "The XMP sidecar could not be read consistently. Reload before copying metadata."
+            String(localized: "The XMP sidecar could not be read consistently. Reload before copying metadata.")
         }
     }
 

@@ -105,14 +105,14 @@ final class DevelopTemplateViewModel {
             mutationRequestID = nil
             guard case .committed(let commit) = result,
                   commit.requestedTemplateCommitted else {
-                return recordSaveFailure(reason: "Save was cancelled.")
+                return recordSaveFailure(reason: String(localized: "Save was cancelled."))
             }
             templates = commit.refreshedTemplates
             inventoryDirectoryURL = commit.directoryURL
             inventoryAuthorities = commit.authorities
             hasInventoryProvenance = commit.inventoryWasRead
             if let reason = commit.inventoryRefreshFailureReason {
-                errorMessage = "Template was saved, but the list could not be refreshed: \(reason)"
+                errorMessage = String(localized: "Template was saved, but the list could not be refreshed: \(reason)")
             } else {
                 errorMessage = nil
             }
@@ -140,7 +140,7 @@ final class DevelopTemplateViewModel {
 
     func deleteTemplate(_ template: DevelopTemplate) {
         guard hasInventoryProvenance, inventoryDirectoryURL == nil || inventoryAuthorities[template.id] != nil else {
-            errorMessage = "Reload the template list before deleting."
+            errorMessage = String(localized: "Reload the template list before deleting.")
             return
         }
         let expectedDirectoryURL = inventoryDirectoryURL
@@ -200,7 +200,7 @@ final class DevelopTemplateViewModel {
     func saveEditingTemplate() async -> Result<DevelopTemplate, TemplateSaveError> {
         guard editingBaseline == nil || (editingHasInventoryProvenance && (editingDirectoryURL == nil || editingAuthority != nil)) else {
             return recordSaveFailure(
-                reason: "Reopen this template from the loaded template list before saving, or save a new copy.",
+                reason: String(localized: "Reopen this template from the loaded template list before saving, or save a new copy."),
                 isSnapshotConflict: true
             )
         }
@@ -307,7 +307,7 @@ final class DevelopTemplateViewModel {
                       !Task.isCancelled else { return }
                 self.importPreviewTask = nil
                 self.importPreviewRequestID = nil
-                self.errorMessage = "Could not read bundle: \(error.localizedDescription)"
+                self.errorMessage = String(localized: "Could not read bundle: \(error.localizedDescription)")
             }
         }
     }
@@ -389,7 +389,7 @@ final class DevelopTemplateViewModel {
     private func supersededSaveError() -> TemplateSaveError {
         TemplateSaveError(
             templateKind: .develop,
-            reason: "A newer template operation replaced this save."
+            reason: String(localized: "A newer template operation replaced this save.")
         )
     }
 

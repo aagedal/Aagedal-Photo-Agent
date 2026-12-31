@@ -145,7 +145,7 @@ nonisolated enum PhotoSidecarOwnership {
               !owner.contains("/"), !owner.contains("\\"), !owner.contains("..") else {
             throw CocoaError(.fileReadCorruptFile, userInfo: [
                 NSFilePathErrorKey: recordURL.path,
-                NSLocalizedDescriptionKey: "An older saved edits file (\(recordURL.lastPathComponent)) doesn't say which photo it belongs to, so it was left as it is."
+                NSLocalizedDescriptionKey: String(localized: "An older saved edits file (\(recordURL.lastPathComponent)) doesn't say which photo it belongs to, so it was left as it is.")
             ])
         }
         return owner == imageURL.lastPathComponent
@@ -159,9 +159,10 @@ nonisolated struct StemSidecarDevelopOwnedByRawError: LocalizedError, Sendable {
     let rawURL: URL
 
     var errorDescription: String? {
-        "\(imageURL.lastPathComponent) shares \(imageURL.deletingPathExtension().lastPathComponent).xmp with its RAW file \(rawURL.lastPathComponent). "
-            + "Develop settings in that sidecar belong to the RAW, so edits to \(imageURL.lastPathComponent) can't be saved there. "
-            + "Choose a metadata write preset that writes into the image file (Simple or Professional), or edit the RAW file instead."
+        let imageName = imageURL.lastPathComponent
+        let sidecarName = imageURL.deletingPathExtension().lastPathComponent + ".xmp"
+        let rawName = rawURL.lastPathComponent
+        return String(localized: "\(imageName) shares \(sidecarName) with its RAW file \(rawName). Develop settings in that sidecar belong to the RAW, so edits to \(imageName) can't be saved there. Choose a metadata write preset that writes into the image file (Simple or Professional), or edit the RAW file instead.")
     }
 }
 

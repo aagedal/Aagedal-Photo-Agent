@@ -100,7 +100,7 @@ final class DescriptionQuickDictation {
         } else {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
-            errorMessage = "The selected photo changed while recording, so the text was copied to the clipboard instead of inserted."
+            errorMessage = String(localized: "The selected photo changed while recording, so the text was copied to the clipboard instead of inserted.")
             isPopoverShown = true
         }
     }
@@ -176,7 +176,7 @@ struct DescriptionTranscriptionView: View {
                 Image(systemName: "gearshape")
             }
             .buttonStyle(.borderless)
-            .help(showsSettings ? "Hide transcription settings" : "Change provider, model or language")
+            .help(showsSettings ? String(localized: "Hide transcription settings") : String(localized: "Change provider, model or language"))
             .accessibilityLabel("Transcription settings")
             actionButtons
         }
@@ -197,12 +197,12 @@ struct DescriptionTranscriptionView: View {
     }
 
     private var stateTitle: String {
-        if dictation.isRecording { return "Listening…" }
-        if dictation.isWorking { return session.isTranscribing ? "Transcribing…" : "Starting…" }
-        if managedWhisper.isDownloading { return "Downloading model…" }
-        if isChecking { return "Getting ready…" }
-        if !isReady { return "Set up transcription" }
-        return "Ready to record"
+        if dictation.isRecording { return String(localized: "Listening…") }
+        if dictation.isWorking { return session.isTranscribing ? String(localized: "Transcribing…") : String(localized: "Starting…") }
+        if managedWhisper.isDownloading { return String(localized: "Downloading model…") }
+        if isChecking { return String(localized: "Getting ready…") }
+        if !isReady { return String(localized: "Set up transcription") }
+        return String(localized: "Ready to record")
     }
 
     private var settingsSummary: String {
@@ -214,7 +214,7 @@ struct DescriptionTranscriptionView: View {
         case .whisper:
             return "\(WhisperTranscriptionLanguage.title(for: whisperSetup.language)) · \(managedWhisper.selectedModel.title)"
         case .customWhisper:
-            return "\(WhisperTranscriptionLanguage.title(for: whisperSetup.language)) · Custom Whisper"
+            return String(localized: "\(WhisperTranscriptionLanguage.title(for: whisperSetup.language)) · Custom Whisper")
         }
     }
 
@@ -305,8 +305,8 @@ struct DescriptionTranscriptionView: View {
         if let availability = dictation.availability, availability.status != .installed {
             HStack(spacing: 8) {
                 Text(availability.status == .needsDownload
-                     ? "Download this speech language first."
-                     : "This speech language is not ready. Check Transcription Settings.")
+                     ? String(localized: "Download this speech language first.")
+                     : String(localized: "This speech language is not ready. Check Transcription Settings."))
                     .font(.caption).foregroundStyle(.secondary)
                 if availability.status == .needsDownload {
                     Button("Download") { dictation.downloadLanguage() }

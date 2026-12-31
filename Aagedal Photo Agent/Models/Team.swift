@@ -123,11 +123,11 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
         var errorDescription: String? {
             switch self {
             case .unsupportedSchemaVersion(let version):
-                "This teams file uses a newer format (version \(version)) than this version of Photo Agent supports."
+                String(localized: "This teams file uses a newer format (version \(version)) than this version of Photo Agent supports.")
             case .invalidFormat:
-                "The selected file is not a valid Photo Agent teams export."
+                String(localized: "The selected file is not a valid Photo Agent teams export.")
             case .emptyBundle:
-                "The selected file does not contain any teams."
+                String(localized: "The selected file does not contain any teams.")
             }
         }
     }
@@ -141,9 +141,9 @@ nonisolated struct TeamLibraryBundle: Codable, Sendable {
 
         var title: String {
             switch self {
-            case .updateExistingPreservingFaces: "Update existing (keep face links)"
-            case .skipExisting: "Skip existing teams"
-            case .importAsNewCopies: "Import as new copies"
+            case .updateExistingPreservingFaces: String(localized: "Update existing (keep face links)")
+            case .skipExisting: String(localized: "Skip existing teams")
+            case .importAsNewCopies: String(localized: "Import as new copies")
             }
         }
     }

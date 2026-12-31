@@ -43,8 +43,8 @@ enum CropAspectRatio: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .free: return "Free"
-        case .original: return "Original"
+        case .free: return String(localized: "Free")
+        case .original: return String(localized: "Original")
         case .square: return "1:1"
         case .ratio4x3: return "4:3"
         case .ratio3x2: return "3:2"

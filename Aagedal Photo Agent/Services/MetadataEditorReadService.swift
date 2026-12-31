@@ -110,7 +110,7 @@ nonisolated struct MetadataEditorReadAccess: Sendable {
         } catch {
             return .init(imageURL: imageURL, xmpMetadata: nil, appSidecar: appSidecar,
                 reconciliationVerdict: nil, xmpReadFailure:
-                    "The XMP sidecar could not be read consistently. Reload before saving. " + error.localizedDescription)
+                    String(localized: "The XMP sidecar could not be read consistently. Reload before saving. \(error.localizedDescription)"))
         }
     }
 

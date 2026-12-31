@@ -161,9 +161,9 @@ struct FolderTreeRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(isExpanded ? "Collapse \(displayName)" : "Expand \(displayName)")
-                .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-                .help(isExpanded ? "Collapse \(displayName)" : "Expand \(displayName)")
+                .accessibilityLabel(isExpanded ? String(localized: "Collapse \(displayName)") : String(localized: "Expand \(displayName)"))
+                .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
+                .help(isExpanded ? String(localized: "Collapse \(displayName)") : String(localized: "Expand \(displayName)"))
             } else {
                 Spacer()
                     .frame(width: 20)
@@ -180,9 +180,11 @@ struct FolderTreeRow: View {
                 .foregroundStyle(isStrongCurrent ? Color.white : isCurrent ? Color.accentColor : Color.primary)
                 // The row's tap gesture opens the folder; VoiceOver needs the same action here,
                 // separate from the expand and close buttons in the row.
-                .accessibilityLabel(location == nil ? "Folder \(displayName)" : displayName)
+                .accessibilityLabel(location == nil ? String(localized: "Folder \(displayName)") : displayName)
                 .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
-                .accessibilityValue(isStrongCurrent ? "Shown in active pane" : isInOtherPane ? "Shown in another pane" : "")
+                .accessibilityValue(isStrongCurrent
+                    ? String(localized: "Shown in active pane")
+                    : isInOtherPane ? String(localized: "Shown in another pane") : "")
                 .accessibilityAction { openFolder(url) }
             Spacer()
 

@@ -69,7 +69,7 @@ final class DevelopVersionFlushCoordinator {
             do { try await primaryLifecycle.flush(allowingBackedUp: allowingBackedUpPrimary) }
             catch { return DevelopVersionFlushOutcome.failed(error.localizedDescription) }
             guard registration?.id == namedRegistration?.id else {
-                return DevelopVersionFlushOutcome.failed("The Develop workspace changed while its save was finishing. Retry the transition to save the current workspace.")
+                return DevelopVersionFlushOutcome.failed(String(localized: "The Develop workspace changed while its save was finishing. Retry the transition to save the current workspace."))
             }
             if let handler = namedRegistration?.handler { return await handler(reason) }
             return DevelopVersionFlushOutcome.succeeded
@@ -299,15 +299,19 @@ nonisolated struct DevelopNamedVersion: Codable, Identifiable, Equatable, Sendab
 
     var summary: String {
         var parts: [String] = []
-        if snapshot.settings.hasVersionGlobalAdjustments { parts.append("Global") }
-        if snapshot.settings.crop?.isEffectiveCrop == true { parts.append("Crop") }
+        if snapshot.settings.hasVersionGlobalAdjustments {
+            parts.append(String(localized: "Global", comment: "Develop version summary: has global adjustments"))
+        }
+        if snapshot.settings.crop?.isEffectiveCrop == true {
+            parts.append(String(localized: "Crop", comment: "Develop version summary: has a crop"))
+        }
         if let count = snapshot.settings.localAdjustments?.count, count > 0 {
-            parts.append("\(count) layer\(count == 1 ? "" : "s")")
+            parts.append(count == 1 ? String(localized: "1 layer") : String(localized: "\(count) layers"))
         }
         if let count = snapshot.settings.watermarkLayers?.count, count > 0 {
-            parts.append("\(count) watermark\(count == 1 ? "" : "s")")
+            parts.append(count == 1 ? String(localized: "1 watermark") : String(localized: "\(count) watermarks"))
         }
-        return parts.isEmpty ? "No adjustments" : parts.joined(separator: " • ")
+        return parts.isEmpty ? String(localized: "No adjustments") : parts.joined(separator: " • ")
     }
 }
 
@@ -323,19 +327,19 @@ nonisolated enum DevelopVersionCatalogValidationError: Error, Equatable, Localiz
     var errorDescription: String? {
         switch self {
         case .invalidSourceHash:
-            "The version catalog is not bound to a valid SHA-256 source revision."
+            String(localized: "The version catalog is not bound to a valid SHA-256 source revision.")
         case .invalidTimestamps:
-            "The version catalog contains invalid creation or modification times."
+            String(localized: "The version catalog contains invalid creation or modification times.")
         case .duplicateVersionID:
-            "The version catalog contains duplicate version identifiers."
+            String(localized: "The version catalog contains duplicate version identifiers.")
         case .invalidVersionName:
-            "Every named version must have a non-empty name."
+            String(localized: "Every named version must have a non-empty name.")
         case .invalidVersionSnapshot:
-            "A named version contains an unsupported or transient Develop snapshot."
+            String(localized: "A named version contains an unsupported or transient Develop snapshot.")
         case .missingActiveVersion:
-            "The active named version is not present in the catalog."
+            String(localized: "The active named version is not present in the catalog.")
         case .missingDefaultVersion:
-            "The default named version is not present in the catalog."
+            String(localized: "The default named version is not present in the catalog.")
         }
     }
 }
@@ -346,8 +350,8 @@ nonisolated enum DevelopVersionCatalogMutationError: Error, Equatable, Localized
 
     var errorDescription: String? {
         switch self {
-        case .versionNotFound: "The named version could not be found."
-        case .invalidName: "Enter a name for the version."
+        case .versionNotFound: String(localized: "The named version could not be found.")
+        case .invalidName: String(localized: "Enter a name for the version.")
         }
     }
 }
@@ -388,7 +392,7 @@ nonisolated enum DevelopVersionCatalogReassociationError: Error, Equatable, Loca
     var errorDescription: String? {
         switch self {
         case .geometryRequiresExplicitChoice:
-            "The source dimensions or orientation changed. Choose how to transform the version's crop and layer geometry before reassociating it."
+            String(localized: "The source dimensions or orientation changed. Choose how to transform the version's crop and layer geometry before reassociating it.")
         }
     }
 }

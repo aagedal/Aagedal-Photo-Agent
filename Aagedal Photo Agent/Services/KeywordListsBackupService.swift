@@ -42,7 +42,7 @@ nonisolated enum KeywordListBackupPreviewError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidUTF8:
-            return "The backup is not valid UTF-8 text."
+            return String(localized: "The backup is not valid UTF-8 text.")
         }
     }
 }
@@ -133,8 +133,8 @@ nonisolated enum KeywordListBackupUnavailableReason: Equatable, Sendable {
 
     var message: String {
         switch self {
-        case .unreadable: "The backup could not be read. Reload to try again."
-        case .invalidUTF8: "The backup is not valid UTF-8 text."
+        case .unreadable: String(localized: "The backup could not be read. Reload to try again.")
+        case .invalidUTF8: String(localized: "The backup is not valid UTF-8 text.")
         }
     }
 }

@@ -20,8 +20,8 @@ enum AddToKnownPeopleError: LocalizedError {
     case noFaces
     var errorDescription: String? {
         switch self {
-        case .groupNotFound: "Face group not found"
-        case .noFaces: "Face group has no faces"
+        case .groupNotFound: String(localized: "Face group not found")
+        case .noFaces: String(localized: "Face group has no faces")
         }
     }
 }
@@ -62,9 +62,9 @@ enum FaceScanQuiescenceError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .persistenceFailed(let detail):
-            "The face scan finished, but its final data could not be saved: \(detail)"
+            String(localized: "The face scan finished, but its final data could not be saved: \(detail)")
         case .replacementScanStarted:
-            "A new face scan started before rename could begin. Wait for it to finish and try again."
+            String(localized: "A new face scan started before rename could begin. Wait for it to finish and try again.")
         }
     }
 }
@@ -1660,7 +1660,7 @@ final class FaceRecognitionViewModel {
                       !Task.isCancelled,
                       self.faceDataLoadRequestID == requestID,
                       self.displayedFolderURL == standardizedURL else { return }
-                self.errorMessage = "Failed to load face data: \(error.localizedDescription)"
+                self.errorMessage = String(localized: "Failed to load face data: \(error.localizedDescription)")
                 return
             }
             guard let self,
@@ -1692,7 +1692,7 @@ final class FaceRecognitionViewModel {
                 }
 
                 if case .deletionFailed(let message) = evidence.cleanupDisposition {
-                    self.errorMessage = "Failed to remove expired face data: \(message)"
+                    self.errorMessage = String(localized: "Failed to remove expired face data: \(message)")
                 }
 
                 guard let loaded = evidence.faceData else { return }
@@ -1724,7 +1724,7 @@ final class FaceRecognitionViewModel {
     private func scheduleFaceDataPersistence(
         _ data: FolderFaceData,
         deletingThumbnailIDs: [UUID] = [],
-        failurePrefix: String = "Failed to save face data",
+        failurePrefix: String = String(localized: "Failed to save face data"),
         enclosingMetadataWriteID: UUID? = nil
     ) -> Task<Void, Never> {
         let expectedRevision = faceDataRevision
@@ -1752,13 +1752,13 @@ final class FaceRecognitionViewModel {
                 self.warmFolderCache.removeValue(forKey: folderIdentity)
                 self.warmFolderOrder.removeAll { $0 == folderIdentity }
                 if self.faceDataRevision == expectedRevision {
-                    self.errorMessage = "Face data changed before this edit could be saved. This edit was not saved. Reload the folder and reapply the edit."
+                    self.errorMessage = String(localized: "Face data changed before this edit could be saved. This edit was not saved. Reload the folder and reapply the edit.")
                 }
                 return
             }
             guard let baseline = self.durableFaceSnapshots[folderIdentity] else {
                 if self.faceDataRevision == expectedRevision {
-                    self.errorMessage = "Face data has no saved baseline. Reload the folder and reapply the edit."
+                    self.errorMessage = String(localized: "Face data has no saved baseline. Reload the folder and reapply the edit.")
                 }
                 return
             }
@@ -1772,7 +1772,7 @@ final class FaceRecognitionViewModel {
             }
             guard self.faceDataRevision == expectedRevision,
                   let failure = result.failureMessage else { return }
-            self.errorMessage = "\(failurePrefix): \(failure)"
+            self.errorMessage = String(localized: "\(failurePrefix): \(failure)")
         }
         faceDataPersistenceTask = task
         return task
@@ -1790,7 +1790,7 @@ final class FaceRecognitionViewModel {
             let result = await service.deleteAllWithFolderReservation(for: folderURL)
             guard let self, self.faceDataRevision == expectedRevision else { return }
             if let failure = result.failureMessage {
-                self.errorMessage = "Failed to delete face data: \(failure)"
+                self.errorMessage = String(localized: "Failed to delete face data: \(failure)")
             } else if case .committed = result {
                 let deletedPath = folderURL.standardizedFileURL.path
                 self.warmFolderCache.removeValue(forKey: deletedPath)
@@ -2040,11 +2040,11 @@ final class FaceRecognitionViewModel {
                     // A failed reset must never authorize a fresh scan/save. Keep the snapshot
                     // available for inspection; resetPersistence retains its exact physical effects.
                     if case .anchored(let evidence) = deletion, !evidence.removedRelativePaths.isEmpty {
-                        self.errorMessage = "Face reset stopped after removing \(evidence.removedRelativePaths.count) saved entries. Review the folder before retrying."
+                        self.errorMessage = String(localized: "Face reset stopped after removing \(evidence.removedRelativePaths.count) saved entries. Review the folder before retrying.")
                     } else {
                         self.errorMessage = deletion.failureMessage.map {
-                            "Failed to remove previous face data: \($0)"
-                        } ?? "Face scan stopped before previous face data was removed."
+                            String(localized: "Failed to remove previous face data: \($0)")
+                        } ?? String(localized: "Face scan stopped before previous face data was removed.")
                     }
                     self.isScanning = false
                     self.isCancellingScan = false
@@ -2059,7 +2059,7 @@ final class FaceRecognitionViewModel {
                        evidence.failureMessage == nil {
                         resetOutcome = .cancelled
                     } else {
-                        resetOutcome = .refused(.resetFailed(self.errorMessage ?? "Face scan reset failed."))
+                        resetOutcome = .refused(.resetFailed(self.errorMessage ?? String(localized: "Face scan reset failed.")))
                     }
                     return FaceScanCompletion(
                         folderURL: folderURL.standardizedFileURL,
@@ -2621,7 +2621,7 @@ final class FaceRecognitionViewModel {
                             await reconcileCheckpointPersistence(persistence, deletingThumbnails, checkpointHadUserEdits)
                         }
                         if let failure = persistence.failureMessage {
-                            await reportSaveError("Failed to save face data: \(failure)")
+                            await reportSaveError(String(localized: "Failed to save face data: \(failure)"))
                         }
                         imagesSinceLastSave = 0
 
@@ -2635,7 +2635,9 @@ final class FaceRecognitionViewModel {
                     let current = processed
                     let total = toScan.count + thumbnailRepairURLs.count
                     let errors = detectionErrors
-                    let progress = errors > 0 ? "\(current)/\(total) (\(errors) failed)" : "\(current)/\(total)"
+                    let progress = errors > 0
+                        ? String(localized: "\(current)/\(total) (\(errors) failed)", comment: "Face scan progress with failed photo count")
+                        : "\(current)/\(total)"
                     await reportProgress(current, progress)
                 }
 
@@ -2888,7 +2890,7 @@ final class FaceRecognitionViewModel {
                 .compactMap { $0 }.joined(separator: "; ")
             let completionPersistenceError = persistenceError.isEmpty ? nil : persistenceError
             if let completionPersistenceError {
-                self.errorMessage = "Failed to save face scan results: \(completionPersistenceError)"
+                self.errorMessage = String(localized: "Failed to save face scan results: \(completionPersistenceError)")
             }
 
             reservation?.release()
@@ -2999,7 +3001,7 @@ final class FaceRecognitionViewModel {
 
     private func startJerseyPass(imageURLs: [URL], folderURL: URL) -> Bool {
         guard !isScanning else {
-            errorMessage = "Jersey numbers were not scanned because another scan started. Try again when it has finished."
+            errorMessage = String(localized: "Jersey numbers were not scanned because another scan started. Try again when it has finished.")
             return false
         }
         guard renameQuiescenceFolderURL != folderURL else {
@@ -3058,8 +3060,8 @@ final class FaceRecognitionViewModel {
         guard case .success(.complete(let evidence)) = loaded, let original = evidence.faceData else {
             let message: String
             if case .failure(let error) = loaded { message = error.localizedDescription }
-            else { message = "The folder's face data could not be read." }
-            errorMessage = "Jersey numbers were not scanned. \(message)"
+            else { message = String(localized: "The folder's face data could not be read.") }
+            errorMessage = String(localized: "Jersey numbers were not scanned. \(message)")
             finish()
             return FaceScanCompletion(folderURL: folderURL, outcome: .refused(.reservationFailed(message)))
         }
@@ -3171,9 +3173,11 @@ final class FaceRecognitionViewModel {
         }
         let final = liveScanFolderData ?? live
         if let persistenceError {
-            errorMessage = "Failed to save jersey numbers: \(persistenceError)"
+            errorMessage = String(localized: "Failed to save jersey numbers: \(persistenceError)")
         } else if failures > 0 {
-            errorMessage = "\(failures) photo\(failures == 1 ? "" : "s") couldn’t be read for jersey numbers."
+            errorMessage = failures == 1
+                ? String(localized: "1 photo couldn’t be read for jersey numbers.")
+                : String(localized: "\(failures) photos couldn’t be read for jersey numbers.")
         }
 
         warmFolderCache.removeValue(forKey: path)
@@ -3299,7 +3303,7 @@ final class FaceRecognitionViewModel {
     func cancelScan() {
         guard isScanning, !isCancellingScan else { return }
         isCancellingScan = true
-        scanProgress = "Cancelling…"
+        scanProgress = String(localized: "Cancelling…")
         activeScanTask?.cancel()
         activeScanWorkerTask?.cancel()
     }
@@ -4059,7 +4063,7 @@ final class FaceRecognitionViewModel {
             }
             data.numberDetections = detections
         }
-        commitFaceEdit(data, failurePrefix: "Failed to save face exclusion")
+        commitFaceEdit(data, failurePrefix: String(localized: "Failed to save face exclusion"))
     }
 
     func setRepresentativeFace(_ faceID: UUID, forGroup groupID: UUID) {
@@ -4138,7 +4142,7 @@ final class FaceRecognitionViewModel {
         } catch is CancellationError {
             return false
         } catch {
-            errorMessage = "The match setup for this folder couldn't be saved, so it will be gone when you reopen the folder. \(UserFacingErrorCause.sentence(for: error))"
+            errorMessage = String(localized: "The match setup for this folder couldn't be saved, so it will be gone when you reopen the folder. \(UserFacingErrorCause.sentence(for: error))")
             return false
         }
     }
@@ -4248,7 +4252,7 @@ final class FaceRecognitionViewModel {
         )
 
         data.numberDetections = result.numbers
-        guard commitFaceEdit(data, failurePrefix: "Failed to save sports resolution",
+        guard commitFaceEdit(data, failurePrefix: String(localized: "Failed to save sports resolution"),
                              reportsScanRefusal: false, isUserEdit: !isAutomatic) else { return }
         ambiguousNumberDetections = result.ambiguous
     }
@@ -4400,7 +4404,7 @@ final class FaceRecognitionViewModel {
             return [RosterNumberMatch(
                 number: number,
                 side: nil,
-                teamName: trimmedTeam.isEmpty ? "Startlist" : trimmedTeam,
+                teamName: trimmedTeam.isEmpty ? String(localized: "Startlist", comment: "Fallback name for an event startlist without a name") : trimmedTeam,
                 playerName: resolvedDisplayName(for: player)
             )]
         }
@@ -4410,7 +4414,7 @@ final class FaceRecognitionViewModel {
             guard let team = match.team(for: side),
                   let player = team.player(forNumber: number) else { continue }
             let trimmedTeam = team.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            let fallback = side == .home ? "Home" : "Away"
+            let fallback = side == .home ? String(localized: "Home", comment: "Fallback team names: home team / away team") : String(localized: "Away", comment: "Fallback team names: home team / away team")
             matches.append(RosterNumberMatch(
                 number: number,
                 side: side,
@@ -4524,7 +4528,7 @@ final class FaceRecognitionViewModel {
               let teamID = side == .home ? match.homeTeamID : match.awayTeamID,
               var team = RosterStore.shared.team(byID: teamID) ?? match.team(for: side) else { return false }
         if let wearer = team.roster.first(where: { $0.number == number }) {
-            errorMessage = "\(wearer.playerName) already wears #\(number) on \(team.name)'s team sheet."
+            errorMessage = String(localized: "\(wearer.playerName) already wears #\(number) on \(team.name)'s team sheet.")
             return false
         }
         let folder = match.folderURL.standardizedFileURL
@@ -4533,7 +4537,7 @@ final class FaceRecognitionViewModel {
         do {
             try await RosterStore.shared.upsert(team)
         } catch {
-            errorMessage = "\(trimmed) couldn't be added to \(team.name)'s team sheet. \(UserFacingErrorCause.sentence(for: error))"
+            errorMessage = String(localized: "\(trimmed) couldn't be added to \(team.name)'s team sheet. \(UserFacingErrorCause.sentence(for: error))")
             return false
         }
         // The folder may have changed while the team was saved.
@@ -4880,7 +4884,7 @@ final class FaceRecognitionViewModel {
             return true
         } catch {
             guard canPublish() else { return false }
-            errorMessage = "Failed to link player to Known People: \(error.localizedDescription)"
+            errorMessage = String(localized: "Failed to link player to Known People: \(error.localizedDescription)")
             return false
         }
     }
@@ -4891,7 +4895,7 @@ final class FaceRecognitionViewModel {
               let name = group.name, !name.isEmpty else { return }
         guard !refusePhotoFileMutationDuringScan(data.folderURL) else { return }
         guard !fieldMutationIsPaused(in: data.folderURL) else {
-            errorMessage = "Face metadata writing is paused while files in this folder are being renamed."
+            errorMessage = String(localized: "Face metadata writing is paused while files in this folder are being renamed.")
             return
         }
 
@@ -4934,7 +4938,7 @@ final class FaceRecognitionViewModel {
             return
         }
         guard !fieldMutationIsPaused(in: data.folderURL) else {
-            errorMessage = "Face metadata writing is paused while files in this folder are being renamed."
+            errorMessage = String(localized: "Face metadata writing is paused while files in this folder are being renamed.")
             onComplete?()
             return
         }
@@ -5003,7 +5007,7 @@ final class FaceRecognitionViewModel {
 
         let capturedFolder = folderURL ?? data.folderURL
         guard Self.fieldMutationFolderIdentity(capturedFolder) == Self.fieldMutationFolderIdentity(data.folderURL) else {
-            errorMessage = "The face folder changed; person names were not written."
+            errorMessage = String(localized: "The face folder changed; person names were not written.")
             onComplete?()
             return
         }
@@ -5091,7 +5095,7 @@ final class FaceRecognitionViewModel {
                     requestedMode: mode, mutation: mutation)
                 guard hasC2PA != nil else {
                     results.append(.failed(request: request,
-                        message: "Could not read this photo's metadata and content-credential status. Person names were not written."))
+                        message: String(localized: "Could not read this photo's metadata and content-credential status. Person names were not written.")))
                     continue
                 }
                 let factsBefore = await signatureService.fileFacts(for: url)
@@ -5208,7 +5212,7 @@ final class FaceRecognitionViewModel {
                 }
                 guard self.faceDataRevision == expectedRevision,
                       let failure = result.failureMessage else { return }
-                self.errorMessage = "Failed to save face data: \(failure)"
+                self.errorMessage = String(localized: "Failed to save face data: \(failure)")
             }
             return
         }
@@ -5284,11 +5288,11 @@ final class FaceRecognitionViewModel {
 
     /// User-facing refusal when a face edit arrives during an exclusive (retained-authority) scan.
     static let scanInProgressEditRefusal =
-        "Faces can't be changed while this folder is being scanned. Wait for the scan to finish, then make the change again."
+        String(localized: "Faces can't be changed while this folder is being scanned. Wait for the scan to finish, then make the change again.")
 
     /// User-facing refusal when writing Person Shown to photo files or trashing photos during a scan.
     static let scanInProgressFileWriteRefusal =
-        "Wait for the face scan to finish before writing names to photos or moving photos to Trash."
+        String(localized: "Wait for the face scan to finish before writing names to photos or moving photos to Trash.")
 
     /// Interactive scans publish live batches and reconcile user edits cleanly once the live seed
     /// is installed, so editing and naming remain enabled while scanning. Retained-authority (MCP)
@@ -5313,7 +5317,7 @@ final class FaceRecognitionViewModel {
     /// Every interactive face-data edit: live-reconciled during an interactive scan, refused only
     /// during retained-authority scans, otherwise published, persisted, and checked for Person Shown updates.
     @discardableResult
-    private func commitFaceEdit(_ data: FolderFaceData, failurePrefix: String = "Failed to save face data",
+    private func commitFaceEdit(_ data: FolderFaceData, failurePrefix: String = String(localized: "Failed to save face data"),
                                 reportsScanRefusal: Bool = true, isUserEdit: Bool = true) -> Bool {
         guard !refuseFaceEditDuringScan(data.folderURL, reports: reportsScanRefusal) else { return false }
         // A running scan naming the numbers it found: not an edit to save early, ask about, or
@@ -5436,7 +5440,7 @@ final class FaceRecognitionViewModel {
         }
         guard faceData.map({ Self.fieldMutationFolderIdentity($0.folderURL) })
                 == Self.fieldMutationFolderIdentity(proposal.folderURL) else {
-            errorMessage = "The face folder changed; Person Shown was not updated."
+            errorMessage = String(localized: "The face folder changed; Person Shown was not updated.")
             onComplete?()
             return
         }
@@ -5446,7 +5450,7 @@ final class FaceRecognitionViewModel {
             return
         }
         guard !fieldMutationIsPaused(in: proposal.folderURL) else {
-            errorMessage = "Face metadata writing is paused while files in this folder are being renamed."
+            errorMessage = String(localized: "Face metadata writing is paused while files in this folder are being renamed.")
             keepPending()
             onComplete?()
             return
@@ -6037,7 +6041,7 @@ final class FaceRecognitionViewModel {
             } catch {
                 guard !Task.isCancelled, self.faceDataLoadRequestID == requestID,
                       self.faceDataRevision == expectedRevision else { return }
-                self.errorMessage = "Failed to delete face data: \(error.localizedDescription)"
+                self.errorMessage = String(localized: "Failed to delete face data: \(error.localizedDescription)")
                 return
             }
             if case .committed = result.persistence {
@@ -6054,7 +6058,7 @@ final class FaceRecognitionViewModel {
             self.scanComplete = evidence.scanCompleteWithThumbnails
             self.installThumbnails(evidence.thumbnailData)
             if let failure = result.persistence?.failureMessage {
-                self.errorMessage = "Failed to delete face data: \(failure)"
+                self.errorMessage = String(localized: "Failed to delete face data: \(failure)")
             }
             if case .committed = result.persistence, let beforeDeletion, let after = evidence.faceData {
                 // A deleted false positive must not leave its applied name in the photo.
@@ -6188,14 +6192,14 @@ final class FaceRecognitionViewModel {
                     }
                 }
                 if case .failedBeforeCommit(_, let failure) = deletion.persistence {
-                    if faceDataRevision == revision { errorMessage = "Failed to delete face data: \(failure)" }
+                    if faceDataRevision == revision { errorMessage = String(localized: "Failed to delete face data: \(failure)") }
                     return result(.failed(failure))
                 }
                 if case .cancelledBeforeCommit = deletion.persistence {
-                    return result(.failed("Face-data deletion was cancelled. Reload the folder before retrying."))
+                    return result(.failed(String(localized: "Face-data deletion was cancelled. Reload the folder before retrying.")))
                 }
                 guard case .complete(let evidence) = deletion.load else {
-                    return result(.failed("Face-data deletion was cancelled. Reload the folder before retrying."))
+                    return result(.failed(String(localized: "Face-data deletion was cancelled. Reload the folder before retrying.")))
                 }
                 guard faceDataRevision == revision else { return result(.staleStatePreserved) }
                 stalePhotoDeletionFolders.remove(folderIdentity)
@@ -6208,13 +6212,13 @@ final class FaceRecognitionViewModel {
                     offerPersonShownUpdate(before: data, after: after, excluding: Set(trash.completedSourceURLs))
                 }
                 if let failure = deletion.persistence?.failureMessage {
-                    errorMessage = "Failed to delete face data: \(failure)"
+                    errorMessage = String(localized: "Failed to delete face data: \(failure)")
                     return result(.failed(failure))
                 }
                 return result(.applied)
             } catch {
                 if faceDataRevision == revision {
-                    errorMessage = "Failed to delete face data: \(error.localizedDescription)"
+                    errorMessage = String(localized: "Failed to delete face data: \(error.localizedDescription)")
                 }
                 return result(.failed(error.localizedDescription))
             }
@@ -6255,7 +6259,7 @@ final class FaceRecognitionViewModel {
         }
         let wasSports = activeLens == .sports
         guard commitFaceEdit(Self.removingJerseyData(from: data),
-                             failurePrefix: "Failed to delete jersey data") else { return }
+                             failurePrefix: String(localized: "Failed to delete jersey data")) else { return }
         ambiguousNumberDetections = []
         reviewSteps = []
         if wasSports { lensDidChange(to: .face) }
@@ -7010,20 +7014,20 @@ extension FaceRecognitionViewModel {
         switch item.kind {
         case .uncertainFace(let faceID, _, let doubt):
             if case .couldBe(let candidates) = doubt, let first = candidates.first {
-                recordingFaceReviewStep("Moved face to \(first.name)") {
+                recordingFaceReviewStep(String(localized: "Moved face to \(first.name)")) {
                     moveFaces([faceID], toGroup: first.groupID)
                 }
             } else {
-                recordingFaceReviewStep("Kept face in its group") { confirmMatches([faceID]) }
+                recordingFaceReviewStep(String(localized: "Kept face in its group")) { confirmMatches([faceID]) }
             }
         case .autoNamed(let groupID, let name):
-            recordingFaceReviewStep("Confirmed \(name)") { confirmAutoName(groupID) }
+            recordingFaceReviewStep(String(localized: "Confirmed \(name)")) { confirmAutoName(groupID) }
         case .knownPerson(let suggestion):
-            recordingFaceReviewStep("Confirmed \(suggestion.personName)") {
+            recordingFaceReviewStep(String(localized: "Confirmed \(suggestion.personName)")) {
                 acceptKnownPersonSuggestion(suggestion)
             }
         case .possibleMerge(let groupID, let otherGroupID, _):
-            recordingFaceReviewStep("Merged groups") {
+            recordingFaceReviewStep(String(localized: "Merged groups")) {
                 mergeGroups(sourceID: groupID, into: otherGroupID)
                 mergeSuggestions.removeAll {
                     Set([$0.group1ID, $0.group2ID]) == Set([groupID, otherGroupID])
@@ -7038,18 +7042,18 @@ extension FaceRecognitionViewModel {
         switch item.kind {
         case .uncertainFace(let faceID, let groupID, let doubt):
             if case .couldBe(let candidates) = doubt {
-                recordingFaceReviewStep("Left face unmatched") {
+                recordingFaceReviewStep(String(localized: "Left face unmatched")) {
                     rejectCandidates(candidates.map(\.groupID), forFace: faceID)
                 }
             } else {
-                recordingFaceReviewStep("Moved face to Unmatched") { rejectFaces([faceID], fromGroup: groupID) }
+                recordingFaceReviewStep(String(localized: "Moved face to Unmatched")) { rejectFaces([faceID], fromGroup: groupID) }
             }
         case .autoNamed(let groupID, let name):
-            recordingFaceReviewStep("Removed \(name)") { rejectAutoName(groupID) }
+            recordingFaceReviewStep(String(localized: "Removed \(name)")) { rejectAutoName(groupID) }
         case .knownPerson(let suggestion):
-            recordingFaceReviewStep("Not \(suggestion.personName)") { dismissKnownPersonSuggestion(suggestion) }
+            recordingFaceReviewStep(String(localized: "Not \(suggestion.personName)", comment: "Undo step: the face is not this person")) { dismissKnownPersonSuggestion(suggestion) }
         case .possibleMerge(let groupID, let otherGroupID, _):
-            recordingFaceReviewStep("Kept groups apart") { markNotSamePerson(groupID, otherGroupID) }
+            recordingFaceReviewStep(String(localized: "Kept groups apart")) { markNotSamePerson(groupID, otherGroupID) }
         }
     }
 
@@ -7061,9 +7065,9 @@ extension FaceRecognitionViewModel {
         case (_, .player):
             nameFaceReviewItem(item, name: alternative.name)
         case (.uncertainFace(let faceID, _, _), .group(let groupID)):
-            recordingFaceReviewStep("Moved face to \(alternative.name)") { moveFaces([faceID], toGroup: groupID) }
+            recordingFaceReviewStep(String(localized: "Moved face to \(alternative.name)")) { moveFaces([faceID], toGroup: groupID) }
         case (.knownPerson(let suggestion), .knownPerson(let other)):
-            recordingFaceReviewStep("Confirmed \(other.personName)") {
+            recordingFaceReviewStep(String(localized: "Confirmed \(other.personName)")) {
                 knownPersonSuggestions.removeAll { $0.id == suggestion.id }
                 acceptKnownPersonSuggestion(suggestion.suggestion(for: other))
             }
@@ -7081,7 +7085,7 @@ extension FaceRecognitionViewModel {
         case .closerTo(_, let groupID): [groupID]
         case .weakResemblance: []
         }
-        recordingFaceReviewStep("Made a new group for the face") {
+        recordingFaceReviewStep(String(localized: "Made a new group for the face")) {
             if !ruledOut.isEmpty { rejectCandidates(ruledOut, forFace: faceID) }
             // Taking the face out of a shared group also rules that group out.
             createNewGroup(withFaces: [faceID])
@@ -7147,17 +7151,17 @@ extension FaceRecognitionViewModel {
         switch item.kind {
         case .uncertainFace(let faceID, let groupID, let doubt):
             if let existing, existing.id == groupID {
-                recordingFaceReviewStep("Kept face in \(name)") { confirmMatches([faceID]) }
+                recordingFaceReviewStep(String(localized: "Kept face in \(name)")) { confirmMatches([faceID]) }
             } else if let existing, naming == .nameGroup {
                 // The card offered to name this face's group: the whole group joins the person.
-                recordingFaceReviewStep("Merged into \(name)") {
+                recordingFaceReviewStep(String(localized: "Merged into \(name)")) {
                     confirmMatches([faceID])
                     nameOrMerge(groupID, name: name, into: existing)
                 }
             } else if let existing {
-                recordingFaceReviewStep("Moved face to \(name)") { moveFaces([faceID], toGroup: existing.id) }
+                recordingFaceReviewStep(String(localized: "Moved face to \(name)")) { moveFaces([faceID], toGroup: existing.id) }
             } else if naming == .nameGroup {
-                recordingFaceReviewStep("Named \(name)") {
+                recordingFaceReviewStep(String(localized: "Named \(name)")) {
                     confirmMatches([faceID])
                     nameGroup(groupID, name: name)
                 }
@@ -7167,7 +7171,7 @@ extension FaceRecognitionViewModel {
                 case .closerTo(_, let other): [other]
                 case .weakResemblance: []
                 }
-                recordingFaceReviewStep("Named \(name)") {
+                recordingFaceReviewStep(String(localized: "Named \(name)")) {
                     if !ruledOut.isEmpty { rejectCandidates(ruledOut, forFace: faceID) }
                     createNewGroup(withFaces: [faceID])
                     if let newGroupID = faceData?.faces.first(where: { $0.id == faceID })?.groupID {
@@ -7178,7 +7182,7 @@ extension FaceRecognitionViewModel {
 
         case .autoNamed(let groupID, let autoName):
             if isNamed(autoName) { return acceptFaceReviewItem(item) }
-            recordingFaceReviewStep("Named \(name)") {
+            recordingFaceReviewStep(String(localized: "Named \(name)")) {
                 rejectAutoName(groupID)
                 nameOrMerge(groupID, name: name, into: existing)
             }
@@ -7189,14 +7193,14 @@ extension FaceRecognitionViewModel {
             if let alternative = item.alternatives.first(where: { isNamed($0.name) && $0.target != .player }) {
                 return chooseFaceReviewAlternative(alternative, for: item)
             }
-            recordingFaceReviewStep("Named \(name)") {
+            recordingFaceReviewStep(String(localized: "Named \(name)")) {
                 dismissKnownPersonSuggestion(suggestion)
                 nameOrMerge(suggestion.groupID, name: name, into: existing)
             }
 
         case .possibleMerge(let groupID, let otherGroupID, _):
             if naming == .mergeAndName {
-                recordingFaceReviewStep("Merged groups as \(name)") {
+                recordingFaceReviewStep(String(localized: "Merged groups as \(name)")) {
                     mergeGroups(sourceID: groupID, into: otherGroupID)
                     mergeSuggestions.removeAll { Set([$0.group1ID, $0.group2ID]) == Set([groupID, otherGroupID]) }
                     nameOrMerge(otherGroupID, name: name, into: existing)
@@ -7204,7 +7208,7 @@ extension FaceRecognitionViewModel {
             } else if let otherName = groupLookup[otherGroupID]?.name, isNamed(otherName) {
                 acceptFaceReviewItem(item)
             } else {
-                recordingFaceReviewStep("Named \(name)") {
+                recordingFaceReviewStep(String(localized: "Named \(name)")) {
                     markNotSamePerson(groupID, otherGroupID)
                     nameOrMerge(groupID, name: name, into: existing)
                 }

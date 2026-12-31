@@ -136,7 +136,7 @@ final class AnalysisRunner {
                 current.status = .failed
                 current.completedAt = Date()
                 current.errorMessage = error.localizedDescription.isEmpty
-                    ? "The analyzer could not complete."
+                    ? String(localized: "The analyzer could not complete.")
                     : error.localizedDescription
                 upsert(current, persist: true)
             }

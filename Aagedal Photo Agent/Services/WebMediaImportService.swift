@@ -30,17 +30,17 @@ final class WebMediaImportService {
         let provenance = batch.appendingPathComponent("Provenance", isDirectory: true)
         do {
             try await filesystem.prepare(batch: batch, inspection: inspection)
-            progress("Downloading \(selected.count) selected media items…")
+            progress(String(localized: "Downloading \(selected.count) selected media items…"))
             let result = try await download(inspection, selected, cookies, originals)
             try Task.checkCancellation()
             guard !result.files.isEmpty else {
-                throw WebDownloadRuntimeService.RuntimeError.failed("No media was downloaded. Try finding the media again before importing.")
+                throw WebDownloadRuntimeService.RuntimeError.failed(String(localized: "No media was downloaded. Try finding the media again before importing."))
             }
             let returnedIDs = Set(result.files.map { $0.item.id })
             guard returnedIDs == selected, result.files.count == selected.count,
                   selected.isSubset(of: Set(inspection.items.map(\.id))),
                   Set(result.files.map(\.filename)).count == result.files.count else {
-                throw WebDownloadRuntimeService.RuntimeError.failed("The downloaded media did not match your selection. Find the media again before importing.")
+                throw WebDownloadRuntimeService.RuntimeError.failed(String(localized: "The downloaded media did not match your selection. Find the media again before importing."))
             }
             guard result.files.allSatisfy({ file in
                 !file.filename.isEmpty
@@ -52,7 +52,7 @@ final class WebMediaImportService {
             try await filesystem.createWorkingDirectory(working)
             for (index, file) in result.files.enumerated() {
                 try Task.checkCancellation()
-                progress("Writing metadata \(index + 1) of \(result.files.count)…")
+                progress(String(localized: "Writing metadata \(index + 1) of \(result.files.count)…"))
                 let original = originals.appendingPathComponent(file.filename)
                 let copy = working.appendingPathComponent(file.filename)
                 let digest = try await filesystem.copyAndVerify(original: original, copy: copy)
@@ -77,7 +77,7 @@ final class WebMediaImportService {
                     guard readBack.description == metadata.description,
                           readBack.source == metadata.source,
                           readBack.instructions == metadata.instructions else {
-                        throw WebDownloadRuntimeService.RuntimeError.failed("Downloaded metadata could not be verified. The original is retained.")
+                        throw WebDownloadRuntimeService.RuntimeError.failed(String(localized: "Downloaded metadata could not be verified. The original is retained."))
                     }
                 }
                 if mode.writesXMPSidecar {
@@ -85,7 +85,7 @@ final class WebMediaImportService {
                     guard readBack?.description == metadata.description,
                           readBack?.source == metadata.source,
                           readBack?.instructions == metadata.instructions else {
-                        throw WebDownloadRuntimeService.RuntimeError.failed("Downloaded sidecar metadata could not be verified. The original is retained.")
+                        throw WebDownloadRuntimeService.RuntimeError.failed(String(localized: "Downloaded sidecar metadata could not be verified. The original is retained."))
                     }
                 }
                 let record = WebImportProvenance(schemaVersion: 1, postURL: inspection.url,

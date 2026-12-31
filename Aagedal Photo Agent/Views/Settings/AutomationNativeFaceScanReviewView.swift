@@ -110,8 +110,8 @@ struct AutomationNativeFaceScanReviewView: View {
     private func choose() {
         if let fixedFolder { prepare(fixedFolder); return }
         let panel = NSOpenPanel()
-        panel.title = "Prepare Native Face Scan"
-        panel.prompt = "Prepare"
+        panel.title = String(localized: "Prepare Native Face Scan")
+        panel.prompt = String(localized: "Prepare", comment: "Folder picker button: prepares a face scan")
         panel.canChooseFiles = false; panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let folder = panel.url else { return }

@@ -26,16 +26,16 @@ nonisolated struct PersonShownUpdateProposal: Identifiable, Sendable, Equatable 
         for replacement in replacementsByURL.keys.sorted(by: { $0.path < $1.path }).flatMap({ replacementsByURL[$0] ?? [] }) {
             let line: String
             switch (replacement.old, replacement.new) {
-            case (let old?, let new?) where replacement.keepsOld: line = "Add “\(new)” next to “\(old)”"
-            case (let old?, let new?): line = "Replace “\(old)” with “\(new)”"
-            case (let old?, nil): line = "Remove “\(old)”"
-            case (nil, let new?): line = "Add “\(new)”"
+            case (let old?, let new?) where replacement.keepsOld: line = String(localized: "Add “\(new)” next to “\(old)”")
+            case (let old?, let new?): line = String(localized: "Replace “\(old)” with “\(new)”")
+            case (let old?, nil): line = String(localized: "Remove “\(old)”")
+            case (nil, let new?): line = String(localized: "Add “\(new)”")
             case (nil, nil): continue
             }
             if seen.insert(line).inserted { lines.append(line) }
         }
         let shown = lines.prefix(4).joined(separator: "\n")
-        return lines.count > 4 ? shown + "\n…and \(lines.count - 4) more" : shown
+        return lines.count > 4 ? shown + "\n" + String(localized: "…and \(lines.count - 4) more") : shown
     }
 }
 

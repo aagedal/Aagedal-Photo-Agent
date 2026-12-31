@@ -13,13 +13,16 @@ struct PersonShownUpdatePromptModifier: ViewModifier {
             viewModel.filteredPendingProposal($0, knownURLs: images().map(\.url))
         }
         let count = proposal?.photoCount ?? 0
+        let title = count == 1
+            ? String(localized: "Update Person Shown on 1 photo?")
+            : String(localized: "Update Person Shown on \(count) photos?")
         content
             .onChange(of: viewModel.pendingPersonShownUpdate?.id) { _, _ in
                 guard isEnabled else { return }
                 viewModel.pruneMissingPhotosFromPendingProposal(knownURLs: images().map(\.url))
             }
             .alert(
-                "Update Person Shown on \(count) \(count == 1 ? "photo" : "photos")?",
+                title,
                 isPresented: Binding(
                     get: { isEnabled && proposal != nil },
                     set: { _ in }
@@ -34,7 +37,10 @@ struct PersonShownUpdatePromptModifier: ViewModifier {
             Button("Leave Photos Unchanged", role: .cancel) { viewModel.declinePersonShownUpdate() }
         } message: { proposal in
             let reoffer = proposal.isReoffer
-                ? "\(proposal.photoCount) \(proposal.photoCount == 1 ? "photo still shows" : "photos still show") the previous name from an earlier face edit that was not answered.\n\n"
+                ? (proposal.photoCount == 1
+                    ? String(localized: "1 photo still shows the previous name from an earlier face edit that was not answered.")
+                    : String(localized: "\(proposal.photoCount) photos still show the previous name from an earlier face edit that was not answered."))
+                    + "\n\n"
                 : ""
             Text("""
             \(reoffer)\(proposal.summary)

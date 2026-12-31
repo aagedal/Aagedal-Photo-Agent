@@ -559,13 +559,13 @@ struct CaptionVoiceMemoPlayerView: View {
         if let error = reassociationModel.errorMessage { return error }
         switch reassociationModel.result {
         case .reassociated:
-            return "The voice memo link was found and restored."
+            return String(localized: "The voice memo link was found and restored.")
         case .ambiguous(let count):
-            return "Found \(count) links for this photo. Choose a smaller folder that contains only one of them."
+            return String(localized: "Found \(count) links for this photo. Choose a smaller folder that contains only one of them.")
         case .sourceChanged:
-            return "The link found belongs to a changed copy of this photo, so it wasn't used."
+            return String(localized: "The link found belongs to a changed copy of this photo, so it wasn't used.")
         case .notFound:
-            return "No link for this photo and its voice memo was found in the selected folder."
+            return String(localized: "No link for this photo and its voice memo was found in the selected folder.")
         case nil:
             return nil
         }

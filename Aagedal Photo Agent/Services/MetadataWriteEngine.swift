@@ -182,16 +182,16 @@ nonisolated struct DevelopEmbedReport: Sendable, Equatable {
     var message: String? {
         var parts: [String] = []
         if !refusedForContentCredentials.isEmpty {
-            parts.append("Not written to \(refusedForContentCredentials.map(\.lastPathComponent).joined(separator: ", ")): "
-                + "the file has Content Credentials, which embedding Develop settings would break.")
+            let names = refusedForContentCredentials.map(\.lastPathComponent).joined(separator: ", ")
+            parts.append(String(localized: "Not written to \(names): the file has Content Credentials, which embedding Develop settings would break."))
         }
         if !refusedForMetadataSize.isEmpty {
-            parts.append("Not written to \(refusedForMetadataSize.map(\.lastPathComponent).joined(separator: ", ")): "
-                + "the Develop settings are too large for the file's metadata block.")
+            let names = refusedForMetadataSize.map(\.lastPathComponent).joined(separator: ", ")
+            parts.append(String(localized: "Not written to \(names): the Develop settings are too large for the file's metadata block."))
         }
         if !refusedForRoundTripMismatch.isEmpty {
-            parts.append("Not written to \(refusedForRoundTripMismatch.map(\.lastPathComponent).joined(separator: ", ")): "
-                + "the metadata did not read back exactly as written, so the save was refused and nothing was lost.")
+            let names = refusedForRoundTripMismatch.map(\.lastPathComponent).joined(separator: ", ")
+            parts.append(String(localized: "Not written to \(names): the metadata did not read back exactly as written, so the save was refused and nothing was lost."))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }

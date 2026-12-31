@@ -442,15 +442,15 @@ enum SourceImageRevisionError: Error, Equatable, LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .notAFileURL:
-            "The source must be a local file."
+            String(localized: "The source must be a local file.")
         case .notARegularFile:
-            "The source is not a regular file."
+            String(localized: "The source is not a regular file.")
         case .missingFileSize:
-            "The source file size could not be read."
+            String(localized: "The source file size could not be read.")
         case .missingModificationDate:
-            "The source modification date could not be read."
+            String(localized: "The source modification date could not be read.")
         case .sourceChangedDuringHash:
-            "The source changed while its revision was being captured. Try again when the file is stable."
+            String(localized: "The source changed while its revision was being captured. Try again when the file is stable.")
         }
     }
 }

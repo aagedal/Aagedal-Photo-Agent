@@ -205,8 +205,8 @@ struct WatermarksLibraryContent: View {
             if !failures.isEmpty {
                 // Report every failed file, not just the last one.
                 let heading = failures.count == 1
-                    ? "Could not import 1 file:"
-                    : "Could not import \(failures.count) files:"
+                    ? String(localized: "Could not import 1 file:")
+                    : String(localized: "Could not import \(failures.count) files:")
                 importErrorMessage = ([heading] + failures).joined(separator: "\n")
             }
         }
@@ -221,9 +221,9 @@ struct WatermarksLibraryContent: View {
     @ViewBuilder
     private var editor: some View {
         if let id = selection, let asset = store.asset(byID: id) {
-            WatermarkAssetEditorView(asset: asset, store: store) { change, error in
+            WatermarkAssetEditorView(asset: asset, store: store) { failureSentence, error in
                 guard !(error is CancellationError) else { return }
-                saveErrorMessage = "The watermark's \(change) couldn't be saved. \(UserFacingErrorCause.sentence(for: error))"
+                saveErrorMessage = "\(failureSentence) \(UserFacingErrorCause.sentence(for: error))"
             }
                 .id(id)
         } else {
@@ -249,7 +249,7 @@ private struct WatermarkAssetEditorView: View {
     @State private var marginUnit: WatermarkMarginUnit
     @State private var marginValue: Double
     @FocusState private var isNameFocused: Bool
-    /// Reports a failed save: what was being saved ("new name", "default placement") and why.
+    /// Reports a failed save: a localized sentence saying what couldn't be saved, and why.
     private let onSaveFailure: (String, Error) -> Void
 
     init(asset: WatermarkAsset, store: WatermarkStore, onSaveFailure: @escaping (String, Error) -> Void) {
@@ -348,7 +348,7 @@ private struct WatermarkAssetEditorView: View {
                 try await store.rename(asset.id, to: trimmed)
             } catch {
                 name = savedName
-                onSaveFailure("new name", error)
+                onSaveFailure(String(localized: "The watermark's new name couldn't be saved."), error)
             }
         }
     }
@@ -425,7 +425,7 @@ private struct WatermarkAssetEditorView: View {
                     marginValue: marginValue
                 )
             } catch {
-                onSaveFailure("default placement", error)
+                onSaveFailure(String(localized: "The watermark's default placement couldn't be saved."), error)
             }
         }
     }

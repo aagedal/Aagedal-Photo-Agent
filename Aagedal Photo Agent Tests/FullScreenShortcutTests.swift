@@ -126,7 +126,8 @@ struct FullScreenShortcutTests {
         #expect(labelOverlay.contains(".accessibilityLabel(\"\\(label.displayName) color label\")"))
         #expect(labelOverlay.contains(".accessibilityValue("))
         #expect(labelOverlay.contains(".accessibilityIdentifier(\"fullScreen.colorLabel.\\(label.rawValue)\")"))
-        #expect(labelOverlay.contains("picker \\(showLabelPicker ? \"expanded\" : \"collapsed\")"))
+        #expect(labelOverlay.contains("picker expanded"))
+        #expect(labelOverlay.contains("picker collapsed"))
     }
 
     @Test("Shared photo deletion alert auto-selects Move to Trash as default action and clears state on Cancel")

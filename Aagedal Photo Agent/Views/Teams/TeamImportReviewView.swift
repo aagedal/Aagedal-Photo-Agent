@@ -166,8 +166,8 @@ struct TeamImportReviewView: View {
                         description: Text("Teams and updates submitted by your AI client will appear here for review."))
                 }
             }
-            Text(cloudEnabled ? "Destination: iCloud Teams library. Accepted changes will sync to your devices."
-                              : "Destination: local Teams library.")
+            Text(cloudEnabled ? String(localized: "Destination: iCloud Teams library. Accepted changes will sync to your devices.")
+                              : String(localized: "Destination: local Teams library."))
                 .font(.callout)
             if let errorMessage { Text(errorMessage).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
@@ -175,7 +175,7 @@ struct TeamImportReviewView: View {
                 Spacer()
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Reject", role: .destructive) { decide(accepted: false) }.disabled(selected == nil)
-                Button(selected?.kind == .update ? "Apply Update" : "Add Team") { decide(accepted: true) }
+                Button(selected?.kind == .update ? String(localized: "Apply Update") : String(localized: "Add Team")) { decide(accepted: true) }
                     .buttonStyle(.borderedProminent)
                     .disabled(selected == nil || destination == nil || ICloudSyncCoordinator.shared.isTeamsRouting)
             }
@@ -198,12 +198,12 @@ struct TeamImportReviewView: View {
             return false
         }.count
         let summaryParts = [
-            existing.name != proposed.name ? "Name: \(existing.name) → \(proposed.name)" : nil,
-            existing.effectiveSport != proposed.effectiveSport ? "Sport: \(existing.effectiveSport.displayName) → \(proposed.effectiveSport.displayName)" : nil,
-            added > 0 ? "+\(added) added" : nil,
-            renamed > 0 ? "\(renamed) updated" : nil,
-            removed > 0 ? "−\(removed) removed" : nil,
-            changesStaff ? "Coaches & staff: \(existing.effectiveStaff.count) → \(proposed.effectiveStaff.count)" : nil,
+            existing.name != proposed.name ? String(localized: "Name: \(existing.name) → \(proposed.name)") : nil,
+            existing.effectiveSport != proposed.effectiveSport ? String(localized: "Sport: \(existing.effectiveSport.displayName) → \(proposed.effectiveSport.displayName)") : nil,
+            added > 0 ? String(localized: "+\(added) added") : nil,
+            renamed > 0 ? String(localized: "\(renamed) updated") : nil,
+            removed > 0 ? String(localized: "−\(removed) removed") : nil,
+            changesStaff ? String(localized: "Coaches & staff: \(existing.effectiveStaff.count) → \(proposed.effectiveStaff.count)") : nil,
         ].compactMap { $0 }
         if !summaryParts.isEmpty {
             Text(summaryParts.joined(separator: " · "))
@@ -248,7 +248,7 @@ struct TeamImportReviewView: View {
         }
     }
 
-    private func kit(_ label: String, _ color: TeamKitColor) -> some View {
+    private func kit(_ label: LocalizedStringKey, _ color: TeamKitColor) -> some View {
         HStack {
             Circle().fill(Color(red: color.r, green: color.g, blue: color.b)).frame(width: 16, height: 16)
             Text(label).font(.caption)
@@ -273,14 +273,14 @@ struct TeamImportReviewView: View {
             if !requests.contains(where: { $0.id == selectedID }) { selectedID = requests.first?.id }
             guard cloud == AppDefaults.store.bool(forKey: UserDefaultsKeys.teamsICloudEnabled),
                   !ICloudSyncCoordinator.shared.isTeamsRouting else {
-                errorMessage = "Teams storage is changing. Refresh after the change finishes."
+                errorMessage = String(localized: "Teams storage is changing. Refresh after the change finishes.")
                 return
             }
             destination = result.1
             if let destination {
                 await RosterStore.shared.refreshFromDisk(resolvedStorageURL: destination)
             }
-            if destination == nil { errorMessage = "iCloud is unavailable. Your request is still pending; try again when iCloud Drive is ready." }
+            if destination == nil { errorMessage = String(localized: "iCloud is unavailable. Your request is still pending; try again when iCloud Drive is ready.") }
         } catch { errorMessage = error.localizedDescription }
     }
 

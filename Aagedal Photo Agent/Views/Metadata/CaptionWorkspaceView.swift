@@ -395,7 +395,7 @@ struct CaptionWorkspaceView: View {
             guard let review = conflictReview, let failure else { return }
             if failure.id != review.failure.id || failure.affectedRequestCount != review.requestCount {
                 conflictExportReceipt = nil
-                conflictRecoveryError = "The queued edits changed. Cancel this review and open Review Queued Conflict again to export the current set."
+                conflictRecoveryError = String(localized: "The queued edits changed. Cancel this review and open Review Queued Conflict again to export the current set.")
             }
         }
         .onChange(of: commandRouter.latestDelivery) { _, delivery in
@@ -479,7 +479,7 @@ struct CaptionWorkspaceView: View {
                 }
             }
         } message: {
-            Text(errorMessage ?? "The transition was cancelled.")
+            Text(errorMessage ?? String(localized: "The transition was cancelled."))
         }
     }
 
@@ -527,7 +527,7 @@ struct CaptionWorkspaceView: View {
             if metadataViewModel.selectedURLs.count == 1,
                metadataViewModel.selectedURLs[0].resolvingSymlinksInPath().path == photo.resolvingSymlinksInPath().path {
                 guard try flushCoordinator.editorCompositionState(owner: captionEditorOwner) == .committed else {
-                    throw CaptionWorkspaceFlushError.persistenceFailed("Finish the active text composition before reviewing queued edits.")
+                    throw CaptionWorkspaceFlushError.persistenceFailed(String(localized: "Finish the active text composition before reviewing queued edits."))
                 }
                 try flushCoordinator.enqueueFlush(owner: captionEditorOwner)
             }
@@ -568,8 +568,8 @@ struct CaptionWorkspaceView: View {
         panel.allowedContentTypes = [.json]
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = "\(review.photoURL.lastPathComponent) Caption Recovery.json"
-        panel.title = "Export Queued Caption Recovery"
-        panel.message = "Save a local copy of the queued metadata and history before discarding these edits."
+        panel.title = String(localized: "Export Queued Caption Recovery")
+        panel.message = String(localized: "Save a local copy of the queued metadata and history before discarding these edits.")
         isConflictRecoveryBusy = true
         conflictRecoveryError = nil
         let completion: (NSApplication.ModalResponse) -> Void = { response in
@@ -609,11 +609,17 @@ struct CaptionWorkspaceView: View {
                 let reloaded = if let checkpoint = conflictCheckpoint, let image = conflictImage {
                     metadataViewModel.reloadAfterCaptionConflictRecovery(checkpoint, image: image)
                 } else { false }
-                let exportedPrefix = receipt != nil ? "exported " : ""
-                conflictRecoveryNotice = "Removed \(result.discardedCount) \(exportedPrefix)queued \(result.discardedCount == 1 ? "edit" : "edits"). Saved files were kept."
+                let discarded = result.discardedCount
+                let removedNotice: String = switch (receipt != nil, discarded == 1) {
+                case (true, true): String(localized: "Removed 1 exported queued edit. Saved files were kept.")
+                case (true, false): String(localized: "Removed \(discarded) exported queued edits. Saved files were kept.")
+                case (false, true): String(localized: "Removed 1 queued edit. Saved files were kept.")
+                case (false, false): String(localized: "Removed \(discarded) queued edits. Saved files were kept.")
+                }
+                conflictRecoveryNotice = removedNotice
                 if conflictCheckpoint != nil, !reloaded {
                     conflictRecoveryNotice = (conflictRecoveryNotice ?? "")
-                        + " The current editor was kept because it has unsaved changes or changed during review. Reopen the photo when you are ready to load its saved metadata."
+                        + " " + String(localized: "The current editor was kept because it has unsaved changes or changed during review. Reopen the photo when you are ready to load its saved metadata.")
                 }
                 browserViewModel.refreshPendingStatus()
                 conflictReview = nil
@@ -642,7 +648,7 @@ struct CaptionWorkspaceView: View {
 
     private func conflictReviewErrorDescription(_ error: any Error) -> String {
         if let recoveryError = error as? CaptionConflictRecoveryError, case .obsoleteReview = recoveryError {
-            return "The queued edits changed. Cancel this review and open Review Queued Conflict again to export the current set."
+            return String(localized: "The queued edits changed. Cancel this review and open Review Queued Conflict again to export the current set.")
         }
         return error.localizedDescription
     }
@@ -691,7 +697,7 @@ struct CaptionWorkspaceView: View {
             Image(systemName: "text.below.photo")
                 .foregroundStyle(.secondary)
 
-            Text(session.currentURL?.lastPathComponent ?? "Caption Workspace")
+            Text(session.currentURL?.lastPathComponent ?? String(localized: "Caption Workspace"))
                 .font(.headline)
                 .lineLimit(1)
                 .help(session.currentURL?.lastPathComponent ?? "")
@@ -736,21 +742,27 @@ struct CaptionWorkspaceView: View {
         let color: Color
         switch readiness {
         case .ready:
-            title = "Ready"
+            title = String(localized: "Ready", comment: "Caption readiness: no blocking issues")
             icon = "checkmark.circle.fill"
             color = .green
         case .warnings:
-            title = "Warnings"
+            title = String(localized: "Warnings")
             icon = "exclamationmark.triangle.fill"
             color = .orange
         case .blocked:
-            title = "Blocked"
+            title = String(localized: "Blocked")
             icon = "xmark.octagon.fill"
             color = .red
         }
+        let blockerText = validationReport.blockerCount == 1
+            ? String(localized: "1 blocker")
+            : String(localized: "\(validationReport.blockerCount) blockers")
+        let warningText = validationReport.warningCount == 1
+            ? String(localized: "1 warning")
+            : String(localized: "\(validationReport.warningCount) warnings")
         let summary = validationReport.issues.isEmpty
-            ? "No validation issues"
-            : "\(validationReport.blockerCount) \(validationReport.blockerCount == 1 ? "blocker" : "blockers"), \(validationReport.warningCount) \(validationReport.warningCount == 1 ? "warning" : "warnings")"
+            ? String(localized: "No validation issues")
+            : String(localized: "\(blockerText), \(warningText)", comment: "Blocker count, warning count")
         return Label(title, systemImage: icon)
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(color)
@@ -1034,7 +1046,7 @@ struct CaptionWorkspaceView: View {
     private func waitForEditor(describing target: URL) async -> Bool {
         if editorDescribesCurrentPhoto, session.currentURL == target { return true }
         guard !isAwaitingEditorLoad else {
-            inlineNotice = "The photo's metadata is still loading. Try again in a moment."
+            inlineNotice = String(localized: "The photo's metadata is still loading. Try again in a moment.")
             return false
         }
         isAwaitingEditorLoad = true
@@ -1045,7 +1057,7 @@ struct CaptionWorkspaceView: View {
         }
         await metadataViewModel.waitForMetadataLoad()
         guard session.currentURL == target, editorDescribesCurrentPhoto else {
-            inlineNotice = "The photo's metadata is still loading. Try again in a moment."
+            inlineNotice = String(localized: "The photo's metadata is still loading. Try again in a moment.")
             return false
         }
         return true
@@ -1156,7 +1168,7 @@ struct CaptionWorkspaceView: View {
     /// the editor must describe it. Refusals say so instead of silently doing nothing.
     private func editorAdmitsWrite(to target: URL) -> Bool {
         guard session.currentURL == target, editorDescribesCurrentPhoto else {
-            inlineNotice = "Not written: the photo's metadata is still loading. Try again in a moment."
+            inlineNotice = String(localized: "Not written: the photo's metadata is still loading. Try again in a moment.")
             return false
         }
         return true
@@ -1179,7 +1191,7 @@ struct CaptionWorkspaceView: View {
                 if announcesAdvance, !previous, !session.canGoNext {
                     // Save & Next on the last photo still saves; say why focus stays put.
                     guard session.currentURL != nil, !session.isTransitioning else { return }
-                    inlineNotice = try enqueueCurrentDraftPersistence() ? "Saved — last photo" : "Last photo"
+                    inlineNotice = try enqueueCurrentDraftPersistence() ? String(localized: "Saved — last photo") : String(localized: "Last photo")
                     return
                 }
                 let moved = if previous {
@@ -1260,7 +1272,7 @@ struct CaptionWorkspaceView: View {
                     try await session.prepare(for: .copyPrevious) { try await flushCoordinator.flushAsync(owner: captionEditorOwner) }
                     session.markCommitted()
                     guard let previousURL = session.previousURL else {
-                        errorMessage = "There is no previous photo in the current order."
+                        errorMessage = String(localized: "There is no previous photo in the current order.")
                         return
                     }
                     guard let currentLoad = session.beginLoad() else { return }
@@ -1271,7 +1283,7 @@ struct CaptionWorkspaceView: View {
                 }, operation: {
                     guard let previous = previousMetadata, let loadToken, session.accepts(load: loadToken) else { return }
                     guard editorDescribesCurrentPhoto else {
-                        inlineNotice = "Not copied: the photo's metadata is still loading. Try again in a moment."
+                        inlineNotice = String(localized: "Not copied: the photo's metadata is still loading. Try again in a moment.")
                         return
                     }
                     let configuration = CaptionCopyPreviousConfiguration(
@@ -1284,11 +1296,11 @@ struct CaptionWorkspaceView: View {
                         configuration: configuration
                     )
                     guard result.status == .completed, let updated = result.metadata else {
-                        errorMessage = "The previous photo's people could not be copied."
+                        errorMessage = String(localized: "The previous photo's people could not be copied.")
                         return
                     }
                     guard result.changed else {
-                        inlineNotice = "The previous photo has no additional people to copy."
+                        inlineNotice = String(localized: "The previous photo has no additional people to copy.")
                         return
                     }
                     metadataViewModel.editingMetadata = updated
@@ -1386,7 +1398,7 @@ struct CaptionWorkspaceView: View {
                     try await session.prepare(for: .copyPrevious) { try await flushCoordinator.flushAsync(owner: captionEditorOwner) }
                     session.markCommitted()
                     guard let previousURL = session.previousURL else {
-                        errorMessage = "There is no previous photo in the current order."
+                        errorMessage = String(localized: "There is no previous photo in the current order.")
                         return
                     }
                     guard let currentLoad = session.beginLoad() else { return }
@@ -1397,7 +1409,7 @@ struct CaptionWorkspaceView: View {
                 }, operation: {
                     guard let previous = previousMetadata, let loadToken, session.accepts(load: loadToken) else { return }
                     guard editorDescribesCurrentPhoto else {
-                        inlineNotice = "Not copied: the photo's metadata is still loading. Try again in a moment."
+                        inlineNotice = String(localized: "Not copied: the photo's metadata is still loading. Try again in a moment.")
                         return
                     }
                     let configuration = CaptionCopyPreviousConfiguration(defaultMode: mode)
@@ -1407,11 +1419,11 @@ struct CaptionWorkspaceView: View {
                         configuration: configuration
                     )
                     guard result.status == .completed, let updated = result.metadata else {
-                        errorMessage = "The previous photo's metadata could not be copied."
+                        errorMessage = String(localized: "The previous photo's metadata could not be copied.")
                         return
                     }
                     guard result.changed else {
-                        inlineNotice = "The previous photo has no different caption fields to copy."
+                        inlineNotice = String(localized: "The previous photo has no different caption fields to copy.")
                         return
                     }
                     metadataViewModel.editingMetadata = updated
@@ -1444,17 +1456,17 @@ struct CaptionWorkspaceView: View {
                 // the explicit command is safely post-flush and no longer depends on UI buffers.
                 let composition = try CaptionWorkspaceFlushCoordinator.shared.editorCompositionState(owner: captionEditorOwner)
                 guard composition == .committed else {
-                    errorMessage = "Finish the active text composition before applying code replacement."
+                    errorMessage = String(localized: "Finish the active text composition before applying code replacement.")
                     return
                 }
 
                 try await prepareAndPerform(.codeReplacement, settlesEditorLoad: true) {
                     guard let previewURL = session.currentURL, previewURL == target else {
-                        errorMessage = "The current photo is no longer available."
+                        errorMessage = String(localized: "The current photo is no longer available.")
                         return
                     }
                     guard editorDescribesCurrentPhoto else {
-                        inlineNotice = "The photo's metadata is still loading. Try again in a moment."
+                        inlineNotice = String(localized: "The photo's metadata is still loading. Try again in a moment.")
                         return
                     }
                     let inputMetadata = metadataViewModel.editingMetadata
@@ -1473,19 +1485,19 @@ struct CaptionWorkspaceView: View {
                         )
                         showingCodeReplacementPreview = true
                     case .unchanged:
-                        errorMessage = "No matching code-replacement tokens were found in the caption fields."
+                        errorMessage = String(localized: "No matching code-replacement tokens were found in the caption fields.")
                     case .disabled:
-                        errorMessage = "Code replacement is disabled."
+                        errorMessage = String(localized: "Code replacement is disabled.")
                     case .activeComposition:
-                        errorMessage = "Finish the active text composition before applying code replacement."
+                        errorMessage = String(localized: "Finish the active text composition before applying code replacement.")
                     case .invalidConfiguration:
-                        errorMessage = "Both code-replacement delimiters must be nonempty."
+                        errorMessage = String(localized: "Both code-replacement delimiters must be nonempty.")
                     case .invalidSource:
-                        errorMessage = "Resolve the code-replacement source errors before applying."
+                        errorMessage = String(localized: "Resolve the code-replacement source errors before applying.")
                     case .ambiguousOccurrence:
-                        errorMessage = "An ambiguous code occurs in the caption fields. Resolve the conflicting source definitions first."
+                        errorMessage = String(localized: "An ambiguous code occurs in the caption fields. Resolve the conflicting source definitions first.")
                     case .unrepresentableCode:
-                        errorMessage = "A code containing a configured delimiter occurs in the caption fields and cannot be expanded safely."
+                        errorMessage = String(localized: "A code containing a configured delimiter occurs in the caption fields and cannot be expanded safely.")
                     }
                 }
             } catch {
@@ -1503,7 +1515,7 @@ struct CaptionWorkspaceView: View {
         ) else {
             self.pendingCodeReplacement = nil
             showingCodeReplacementPreview = false
-            errorMessage = "The current photo or caption changed after this preview was created. Preview code replacement again."
+            errorMessage = String(localized: "The current photo or caption changed after this preview was created. Preview code replacement again.")
             return
         }
         metadataViewModel.editingMetadata = updated
@@ -1629,8 +1641,8 @@ struct CaptionWorkspaceView: View {
     }
 
     private func shortcutHelp(for command: CaptionAdvanceShortcutCommand) -> String {
-        captionAdvanceShortcuts.chord(for: command).map { "Shortcut: \($0.displayName)" }
-            ?? "No shortcut assigned"
+        captionAdvanceShortcuts.chord(for: command).map { String(localized: "Shortcut: \($0.displayName)") }
+            ?? String(localized: "No shortcut assigned")
     }
 
     private func installCaptionShortcutMonitor() {
@@ -2128,9 +2140,9 @@ private struct CaptionPriorityFieldNavigator: View {
 
     private var readinessTitle: String {
         switch summary.readiness {
-        case .ready: "Ready"
-        case .warnings: "Warnings"
-        case .blocked: "Blocked"
+        case .ready: String(localized: "Ready", comment: "Caption readiness: no blocking issues")
+        case .warnings: String(localized: "Warnings")
+        case .blocked: String(localized: "Blocked")
         }
     }
 
@@ -2153,15 +2165,19 @@ private struct CaptionPriorityFieldNavigator: View {
     private var countSummary: String {
         var parts: [String] = []
         if summary.blockerCount > 0 {
-            parts.append("\(summary.blockerCount) blocker\(summary.blockerCount == 1 ? "" : "s")")
+            parts.append(summary.blockerCount == 1
+                ? String(localized: "1 blocker")
+                : String(localized: "\(summary.blockerCount) blockers"))
         }
         if summary.warningCount > 0 {
-            parts.append("\(summary.warningCount) warning\(summary.warningCount == 1 ? "" : "s")")
+            parts.append(summary.warningCount == 1
+                ? String(localized: "1 warning")
+                : String(localized: "\(summary.warningCount) warnings"))
         }
         if summary.informationCount > 0 {
-            parts.append("\(summary.informationCount) info")
+            parts.append(String(localized: "\(summary.informationCount) info", comment: "Count of informational validation notes"))
         }
-        return parts.isEmpty ? "No issues" : parts.joined(separator: " · ")
+        return parts.isEmpty ? String(localized: "No issues") : parts.joined(separator: " · ")
     }
 
     private func color(for severity: MetadataValidationSeverity) -> Color {
@@ -2261,7 +2277,7 @@ private struct CaptionFilmstripItem: View {
         .buttonStyle(.plain)
         .help("\(image.filename)\n\(voiceMemoStatus.accessibilityDescription)")
         .accessibilityLabel(image.filename)
-        .accessibilityValue("\(isSelected ? "Selected" : "Not selected"), \(voiceMemoStatus.accessibilityDescription)")
+        .accessibilityValue("\(isSelected ? String(localized: "Selected") : String(localized: "Not selected")), \(voiceMemoStatus.accessibilityDescription)")
         .accessibilityHint("Select this photo for caption editing")
         .onReceive(NotificationCenter.default.publisher(for: MetadataSidecarService.voiceMemoTranscriptDidChange)
             .receive(on: DispatchQueue.main)) { notification in

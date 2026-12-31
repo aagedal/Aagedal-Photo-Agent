@@ -21,11 +21,11 @@ nonisolated enum CaptionVoiceMemoTranscriptionStatus: Equatable, Sendable {
 
     var accessibilityDescription: String {
         switch self {
-        case .none: "No voice memo"
-        case .missing: "Voice memo missing"
-        case .needsTranscription: "Voice memo available, not transcribed"
-        case .transcribed: "Voice memo and transcript available"
-        case .unavailable: "Voice memo status unavailable"
+        case .none: String(localized: "No voice memo")
+        case .missing: String(localized: "Voice memo missing")
+        case .needsTranscription: String(localized: "Voice memo available, not transcribed")
+        case .transcribed: String(localized: "Voice memo and transcript available")
+        case .unavailable: String(localized: "Voice memo status unavailable")
         }
     }
 }
@@ -298,7 +298,7 @@ actor CaptionVoiceMemoPlaybackService {
             case .available(let found):
                 guard !Task.isCancelled else { return nil }
                 guard found.memoURL.pathExtension.lowercased() == "wav" else {
-                    return .unavailable("The associated audio format is not supported. A WAV voice memo is required.")
+                    return .unavailable(String(localized: "The associated audio format is not supported. A WAV voice memo is required."))
                 }
                 let imageBefore = try readRevision(found.imageURL)
                 let memoBefore = try readRevision(found.memoURL)
@@ -306,13 +306,13 @@ actor CaptionVoiceMemoPlaybackService {
                 guard !Task.isCancelled else { prepared.stop(); return nil }
                 guard prepared.duration.isFinite, prepared.duration > 0 else {
                     prepared.stop()
-                    return .unavailable("The linked WAV has no playable audio.")
+                    return .unavailable(String(localized: "The linked WAV has no playable audio."))
                 }
                 guard try readRevision(found.imageURL) == imageBefore,
                       try readRevision(found.memoURL) == memoBefore,
                       try lookup(imageURL) == .available(found) else {
                     prepared.stop()
-                    return .unavailable("The photo or voice memo changed while loading. Refresh the voice memo.")
+                    return .unavailable(String(localized: "The photo or voice memo changed while loading. Refresh the voice memo."))
                 }
                 guard !Task.isCancelled else { prepared.stop(); return nil }
                 association = found
@@ -324,7 +324,7 @@ actor CaptionVoiceMemoPlaybackService {
         } catch let error as VoiceMemoCompanionRepository.RepositoryError {
             return .unavailable(error.localizedDescription)
         } catch {
-            return .unavailable("The voice memo couldn't be opened. Check that the WAV is still in the photo's folder and that Photo Agent can access the folder, then refresh.")
+            return .unavailable(String(localized: "The voice memo couldn't be opened. Check that the WAV is still in the photo's folder and that Photo Agent can access the folder, then refresh."))
         }
     }
 
@@ -339,18 +339,18 @@ actor CaptionVoiceMemoPlaybackService {
                       try readRevision(association.imageURL) == imageRevision,
                       try readRevision(association.memoURL) == memoRevision else {
                     releasePlayer()
-                    return .unavailable("The photo or voice memo changed. Refresh before playing it again.")
+                    return .unavailable(String(localized: "The photo or voice memo changed. Refresh before playing it again."))
                 }
                 guard !Task.isCancelled else { return nil }
                 if player.currentTime >= player.duration { player.currentTime = 0 }
                 guard player.play() else {
                     releasePlayer()
-                    return .unavailable("Audio playback could not start. Check the audio output and refresh the voice memo.")
+                    return .unavailable(String(localized: "Audio playback could not start. Check the audio output and refresh the voice memo."))
                 }
                 if Task.isCancelled { player.pause(); return snapshot() }
             } catch {
                 releasePlayer()
-                return .unavailable("The photo or voice memo is no longer accessible. Restore access and refresh.")
+                return .unavailable(String(localized: "The photo or voice memo is no longer accessible. Restore access and refresh."))
             }
         }
         return snapshot()
@@ -364,14 +364,14 @@ actor CaptionVoiceMemoPlaybackService {
                   try readRevision(association.imageURL) == imageRevision,
                   try readRevision(association.memoURL) == memoRevision else {
                 releasePlayer()
-                return .unavailable("The photo or voice memo changed. Refresh before seeking.")
+                return .unavailable(String(localized: "The photo or voice memo changed. Refresh before seeking."))
             }
             guard !Task.isCancelled else { return nil }
             player.currentTime = max(0, min(position, player.duration))
             return snapshot()
         } catch {
             releasePlayer()
-            return .unavailable("The photo or voice memo is no longer accessible. Restore access and refresh.")
+            return .unavailable(String(localized: "The photo or voice memo is no longer accessible. Restore access and refresh."))
         }
     }
 

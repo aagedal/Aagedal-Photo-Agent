@@ -15,8 +15,9 @@ nonisolated protocol C2PAIdentityImporting: Sendable {
 }
 
 nonisolated struct SecurityPKCS12IdentityImporter: C2PAIdentityImporting {
-    static let unusableCertificateMessage =
-        "Couldn't import the certificate. Make sure it's a .p12 or .pem file with its private key."
+    static var unusableCertificateMessage: String {
+        String(localized: "Couldn't import the certificate. Make sure it's a .p12 or .pem file with its private key.")
+    }
 
     func importIdentity(from url: URL, password: String) throws -> C2PAImportedIdentity {
         let data = try Data(contentsOf: url)
@@ -30,7 +31,7 @@ nonisolated struct SecurityPKCS12IdentityImporter: C2PAIdentityImporting {
             let passwordRejected = status == errSecAuthFailed || status == errSecPkcs12VerifyFailure
                 || status == errSecPassphraseRequired
             throw C2PASigningError.processFailed(passwordRejected
-                ? "Couldn't import the certificate. Check the password and try again."
+                ? String(localized: "Couldn't import the certificate. Check the password and try again.")
                 : Self.unusableCertificateMessage)
         }
         guard let identityValue = first[kSecImportItemIdentity as String],

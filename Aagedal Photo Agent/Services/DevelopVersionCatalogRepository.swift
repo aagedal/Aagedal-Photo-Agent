@@ -10,7 +10,7 @@ nonisolated enum DevelopVersionCatalogStorage: String, Equatable, Sendable {
         case .folderLocal:
             nil
         case .applicationSupport:
-            "Named versions are stored in Application Support because Photo Agent cannot write to this photo folder. They will not automatically travel with the folder."
+            String(localized: "Named versions are stored in Application Support because Photo Agent cannot write to this photo folder. They will not automatically travel with the folder.")
         }
     }
 }

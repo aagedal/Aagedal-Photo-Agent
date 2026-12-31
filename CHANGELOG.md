@@ -4,6 +4,8 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+- The app is now available in Norwegian (Bokmål), German, French, Spanish and Simplified Chinese, in addition to English. It follows your macOS language order by default. Choose another language in Settings › General › Language (restart required), or per app in System Settings › General › Language & Region. Only the interface changes; metadata written to photos, keyword lists, Person Names and file names are never translated.
+
 ## 3.0.0-rc.3 — 2026-12-30
 
 This third release candidate for 3.0.0 reworks face review around a new review queue, links Person Names with Known People and team sheets, and makes the app smaller by downloading the face model on first use. See [known limitations](docs/limitations-3.0.md). Back up application data and test with copies of photos: this release candidate replaces the stable app and shares its data locations, and older versions may not understand data written by 3.0.

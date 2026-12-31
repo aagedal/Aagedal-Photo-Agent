@@ -17,13 +17,13 @@ nonisolated enum AnalysisMapImageryAvailability: Equatable, Sendable {
         case .checking, .available:
             nil
         case .offline:
-            "Map is offline"
+            String(localized: "Map is offline")
         case .networkFailure:
-            "Map network request failed"
+            String(localized: "Map network request failed")
         case .unavailable:
-            "Map content unavailable"
+            String(localized: "Map content unavailable")
         case .tileServerFailure:
-            "OpenStreetMap tiles are not loading"
+            String(localized: "OpenStreetMap tiles are not loading")
         }
     }
 
@@ -32,13 +32,13 @@ nonisolated enum AnalysisMapImageryAvailability: Equatable, Sendable {
         case .checking, .available:
             nil
         case .offline:
-            "MapKit imagery and place search require a network connection. Coordinates and saved map annotations remain available."
+            String(localized: "MapKit imagery and place search require a network connection. Coordinates and saved map annotations remain available.")
         case .networkFailure(let detail):
-            "The network is connected, but MapKit could not complete the imagery request. \(detail)"
+            String(localized: "The network is connected, but MapKit could not complete the imagery request. \(detail)")
         case .unavailable(let detail):
-            "MapKit did not return content for this view. Try a different scale, style, or location. \(detail)"
+            String(localized: "MapKit did not return content for this view. Try a different scale, style, or location. \(detail)")
         case .tileServerFailure(let detail):
-            "The network is connected, but OpenStreetMap did not return map tiles (\(detail)). Its servers may be limiting requests; try again later or choose an Apple map style. Coordinates and saved annotations are unaffected."
+            String(localized: "The network is connected, but OpenStreetMap did not return map tiles (\(detail)). Its servers may be limiting requests; try again later or choose an Apple map style. Coordinates and saved annotations are unaffected.")
         }
     }
 
@@ -62,7 +62,7 @@ nonisolated enum AnalysisMapImageryAvailability: Equatable, Sendable {
     static func failure(for error: Error, networkAvailable: Bool) -> Self {
         guard networkAvailable else { return .offline }
         let detail = error.localizedDescription.isEmpty
-            ? "No additional error detail was provided."
+            ? String(localized: "No additional error detail was provided.")
             : error.localizedDescription
 
         if let urlError = error as? URLError {
@@ -116,7 +116,7 @@ final class AnalysisMapAvailabilityMonitor {
             object: nil,
             queue: .main
         ) { [weak self] notification in
-            let detail = notification.userInfo?["detail"] as? String ?? "unknown error"
+            let detail = notification.userInfo?["detail"] as? String ?? String(localized: "unknown error")
             Task { @MainActor [weak self] in
                 self?.receiveOpenStreetMapTileFailure(detail)
             }

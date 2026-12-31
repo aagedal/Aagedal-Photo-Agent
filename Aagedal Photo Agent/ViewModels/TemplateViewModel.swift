@@ -11,13 +11,16 @@ nonisolated struct TemplateSaveError: Error, Equatable, LocalizedError, Sendable
     var isSnapshotConflict: Bool = false
 
     var errorDescription: String? {
-        "\(templateKind.rawValue) template wasn’t saved: \(reason)"
+        switch templateKind {
+        case .metadata: String(localized: "Metadata template wasn’t saved: \(reason)")
+        case .develop: String(localized: "Develop template wasn’t saved: \(reason)")
+        }
     }
 
     var recoverySuggestion: String? {
         isSnapshotConflict
-            ? "This template changed or is no longer available. Save a new copy, or reopen the latest template and reapply your changes. Your edits are still here."
-            : "Your edits are still here. Retry the save or save a new copy."
+            ? String(localized: "This template changed or is no longer available. Save a new copy, or reopen the latest template and reapply your changes. Your edits are still here.")
+            : String(localized: "Your edits are still here. Retry the save or save a new copy.")
     }
 }
 
@@ -157,14 +160,14 @@ final class TemplateViewModel {
             mutationRequestID = nil
             guard case .committed(let commit) = result,
                   commit.requestedTemplateCommitted else {
-                return recordSaveFailure(reason: "Save was cancelled.", kind: .metadata)
+                return recordSaveFailure(reason: String(localized: "Save was cancelled."), kind: .metadata)
             }
             templates = commit.refreshedTemplates
             inventoryDirectoryURL = commit.directoryURL
             inventoryAuthorities = commit.authorities
             hasInventoryProvenance = commit.inventoryWasRead
             if let reason = commit.inventoryRefreshFailureReason {
-                errorMessage = "Template was saved, but the list could not be refreshed: \(reason)"
+                errorMessage = String(localized: "Template was saved, but the list could not be refreshed: \(reason)")
             } else {
                 errorMessage = nil
             }
@@ -192,7 +195,7 @@ final class TemplateViewModel {
 
     func deleteTemplate(_ template: MetadataTemplate) {
         guard hasInventoryProvenance, inventoryDirectoryURL == nil || inventoryAuthorities[template.id] != nil else {
-            errorMessage = "Reload the template list before deleting."
+            errorMessage = String(localized: "Reload the template list before deleting.")
             return
         }
         let expectedDirectoryURL = inventoryDirectoryURL
@@ -252,7 +255,7 @@ final class TemplateViewModel {
     func saveEditingTemplate() async -> Result<MetadataTemplate, TemplateSaveError> {
         guard editingBaseline == nil || (editingHasInventoryProvenance && (editingDirectoryURL == nil || editingAuthority != nil)) else {
             return recordSaveFailure(
-                reason: "Reopen this template from the loaded template list before saving, or save a new copy.", kind: .metadata,
+                reason: String(localized: "Reopen this template from the loaded template list before saving, or save a new copy."), kind: .metadata,
                 isSnapshotConflict: true
             )
         }
@@ -451,7 +454,7 @@ final class TemplateViewModel {
     }
 
     private func supersededSaveError(kind: TemplateSaveError.TemplateKind) -> TemplateSaveError {
-        TemplateSaveError(templateKind: kind, reason: "A newer template operation replaced this save.")
+        TemplateSaveError(templateKind: kind, reason: String(localized: "A newer template operation replaced this save."))
     }
 
     private func invalidatePendingLoad() {
@@ -492,7 +495,7 @@ final class TemplateViewModel {
                       !Task.isCancelled else { return }
                 self.importPreviewTask = nil
                 self.importPreviewRequestID = nil
-                self.errorMessage = "Could not read bundle: \(error.localizedDescription)"
+                self.errorMessage = String(localized: "Could not read bundle: \(error.localizedDescription)")
             }
         }
     }

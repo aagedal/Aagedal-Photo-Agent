@@ -15,8 +15,8 @@ nonisolated enum AutoDevelopDraftMode: String, Equatable, Sendable, CaseIterable
 
     var displayName: String {
         switch self {
-        case .fast: return "Fast"
-        case .advanced: return "Advanced"
+        case .fast: return String(localized: "Fast")
+        case .advanced: return String(localized: "Advanced")
         }
     }
 }
@@ -52,17 +52,17 @@ nonisolated struct AutoDevelopDraftOptions: Equatable, Sendable {
         let base: String
         switch (adjustWhiteBalance, adjustTone, adjustColor) {
         case (true, true, true):
-            base = "Auto Draft"
+            base = String(localized: "Auto Draft")
         case (false, true, false):
-            base = "Auto Tone"
+            base = String(localized: "Auto Tone")
         case (true, false, false):
-            base = "Auto White Balance"
+            base = String(localized: "Auto White Balance")
         case (false, false, true):
-            base = "Auto Color"
+            base = String(localized: "Auto Color")
         default:
-            base = "Auto Draft"
+            base = String(localized: "Auto Draft")
         }
-        return mode == .advanced ? "\(base) (Advanced)" : base
+        return mode == .advanced ? String(localized: "\(base) (Advanced)") : base
     }
 }
 
@@ -124,25 +124,26 @@ nonisolated struct AutoDevelopDiagnostics: Equatable, Sendable {
     var summaryNotice: String {
         var parts: [String] = []
         if mode == .advanced {
-            parts.append(usedVLMGuidance ? "Advanced + AI" : "Advanced")
+            parts.append(usedVLMGuidance ? String(localized: "Advanced + AI") : String(localized: "Advanced"))
         }
         if usedFaceExposure, let after = faceLumaAfter, after.isFinite {
             let pct = Int((min(max(after, 0), 10) * 100).rounded())
-            let label = primaryFaceCount == 1 ? "1 face" : "\(primaryFaceCount) faces"
-            parts.append("\(label) · \(pct)%")
+            parts.append(primaryFaceCount == 1
+                ? String(localized: "1 face · \(pct)%")
+                : String(localized: "\(primaryFaceCount) faces · \(pct)%"))
         } else if usedForegroundMask {
-            parts.append("subject mask")
+            parts.append(String(localized: "subject mask"))
         } else if usedSaliencyFallback {
-            parts.append("subject tone")
+            parts.append(String(localized: "subject tone"))
         } else {
-            parts.append("scene tone")
+            parts.append(String(localized: "scene tone"))
         }
         let safeBlack = blackPointAfter.isFinite ? min(max(blackPointAfter, 0), 10) : 0
         let safeWhite = whitePointAfter.isFinite ? min(max(whitePointAfter, 0), 10) : 0
         let bPct = Int((safeBlack * 100).rounded())
         let wPct = Int((safeWhite * 100).rounded())
         parts.append("\(bPct)–\(wPct)%")
-        return "Auto draft (\(parts.joined(separator: ", ")))"
+        return String(localized: "Auto draft (\(parts.joined(separator: ", ")))")
     }
 }
 
@@ -1305,7 +1306,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
         if wbHadConflict || wbHitBoundary
             || vlmGuidance?.lighting == .mixed
             || vlmGuidance?.lighting == .coloredStage {
-            reasons.append("Mixed or strong color lighting — check white balance")
+            reasons.append(String(localized: "Mixed or strong color lighting — check white balance"))
         }
 
         if let outcome = toneOutcome {
@@ -1314,8 +1315,8 @@ nonisolated struct AutoDevelopDraftService: Sendable {
                let afterFace = diagnostics.faceLumaAfter,
                abs(afterFace - target) > 0.09 {
                 let msg = afterFace < target
-                    ? "Face still dark at highlight limit — check exposure"
-                    : "Face bright — check exposure"
+                    ? String(localized: "Face still dark at highlight limit — check exposure")
+                    : String(localized: "Face bright — check exposure")
                 reasons.append(msg)
             }
 
@@ -1325,7 +1326,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
                let ratio = outcome.faceToSceneRatio,
                ratio < 0.38,
                outcome.initialP95 >= 0.55 {
-                reasons.append("Ambiguous subject lighting — verify skin brightness")
+                reasons.append(String(localized: "Ambiguous subject lighting — verify skin brightness"))
             }
 
             let sortedAfter = afterToneLumas.sorted()
@@ -1334,7 +1335,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
                 && outcome.params.highlights <= -40
                 && afterP98 > 0.975
                 && outcome.clippedFraction > 0.06 {
-                reasons.append("Heavy highlight clipping — verify exposure")
+                reasons.append(String(localized: "Heavy highlight clipping — verify exposure"))
             }
         }
 
@@ -1343,7 +1344,7 @@ nonisolated struct AutoDevelopDraftService: Sendable {
             if let note, !note.isEmpty {
                 reasons.append(note)
             } else if reasons.isEmpty {
-                reasons.append("Tricky lighting or contrast — quick manual check recommended")
+                reasons.append(String(localized: "Tricky lighting or contrast — quick manual check recommended"))
             }
         }
 

@@ -29,39 +29,39 @@ nonisolated enum DeliveryStagingProductionError: Error, Equatable, LocalizedErro
     var errorDescription: String? {
         switch self {
         case .invalidPlan:
-            "The frozen delivery plan is invalid or has been modified."
+            String(localized: "The frozen delivery plan is invalid or has been modified.")
         case .originalsNotSupported:
-            "Delivery refuses to write or render over original files. Use staged copies."
+            String(localized: "Delivery refuses to write or render over original files. Use staged copies.")
         case .sidecarsNotSupported:
-            "Delivery requires staged copies; an XMP-sidecar-only plan cannot produce upload bytes."
+            String(localized: "Delivery requires staged copies; an XMP-sidecar-only plan cannot produce upload bytes.")
         case let .unsupportedSDRFormat(format):
-            "The staged delivery metadata contract is not yet supported for SDR \(format.rawValue)."
+            String(localized: "The staged delivery metadata contract is not yet supported for SDR \(format.rawValue).")
         case let .unsupportedHDRFormat(format):
-            "The staged delivery metadata contract is not yet supported for HDR \(format.rawValue)."
+            String(localized: "The staged delivery metadata contract is not yet supported for HDR \(format.rawValue).")
         case let .unsupportedHDRGamut(gamut):
-            "The HDR renderer cannot encode the frozen \(gamut.rawValue) gamut without substitution."
+            String(localized: "The HDR renderer cannot encode the frozen \(gamut.rawValue) gamut without substitution.")
         case .unsafeDestination:
-            "The staged destination is not a safe local output file."
+            String(localized: "The staged destination is not a safe local output file.")
         case .outputAlreadyExists:
-            "The staged output already exists."
+            String(localized: "The staged output already exists.")
         case .rendererReturnedUnsafeURL:
-            "The renderer returned an output outside its isolated staging directory."
+            String(localized: "The renderer returned an output outside its isolated staging directory.")
         case .rendererReturnedWrongFormat:
-            "The renderer output does not match the frozen delivery format."
+            String(localized: "The renderer output does not match the frozen delivery format.")
         case .rendererReturnedWrongBitDepth:
-            "The renderer output bit depth does not match the frozen delivery format."
+            String(localized: "The renderer output bit depth does not match the frozen delivery format.")
         case .rendererReturnedWrongColorSpace:
-            "The renderer output color profile does not match the frozen delivery gamut."
+            String(localized: "The renderer output color profile does not match the frozen delivery gamut.")
         case .rendererReturnedNonHDR:
-            "The renderer output does not contain the frozen HDR representation."
+            String(localized: "The renderer output does not contain the frozen HDR representation.")
         case .renderedDimensionsUnavailable:
-            "The completed rendered output has no readable pixel dimensions."
+            String(localized: "The completed rendered output has no readable pixel dimensions.")
         case .sourceChangedDuringRender:
-            "The source changed while the staged rendition was being produced."
+            String(localized: "The source changed while the staged rendition was being produced.")
         case let .stagingEstimateUnavailable(index):
-            "A renderer-aware staging estimate could not be calculated for item \(index)."
+            String(localized: "A renderer-aware staging estimate could not be calculated for item \(index).")
         case .stagingEstimateOverflow:
-            "The renderer-aware staging estimate is too large to represent safely."
+            String(localized: "The renderer-aware staging estimate is too large to represent safely.")
         }
     }
 }

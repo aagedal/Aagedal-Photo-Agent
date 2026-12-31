@@ -116,39 +116,39 @@ nonisolated struct TemplateField: Codable, Identifiable, Sendable, Hashable {
     }
 
     static let availableFields: [(key: String, label: String)] = [
-        ("title", "Headline"),
-        ("description", "Description"),
-        ("extendedDescription", "Extended Description"),
-        ("keywords", "Keywords"),
-        ("personShown", "Person Shown"),
-        ("organisationShownName", "Organisation Shown Name"),
-        ("organisationShownCode", "Organisation Shown Code"),
-        ("digitalSourceType", "Digital Source Type"),
-        ("urgency", "Urgency"),
-        ("sceneCode", "Scene Code"),
-        ("subjectCode", "Subject Code"),
-        ("mediaTopic", "Media Topic"),
-        ("genre", "Genre"),
-        ("creator", "Creator"),
-        ("creatorJobTitle", "Creator Job Title"),
-        ("descriptionWriter", "Description Writer"),
-        ("credit", "Credit"),
-        ("copyright", "Copyright"),
-        ("rightsUsageTerms", "Rights Usage Terms"),
-        ("webStatementOfRights", "Web Statement of Rights"),
-        ("digitalImageGUID", "Digital Image GUID"),
-        ("imageSupplierImageID", "Image Supplier Image ID"),
-        ("imageSupplier", "Image Supplier"),
-        ("jobId", "Job ID"),
-        ("dateCreated", "Date Created"),
-        ("city", "City"),
-        ("sublocation", "Sublocation"),
-        ("provinceState", "State / Province"),
-        ("country", "Country"),
-        ("countryCode", "Country Code"),
-        ("event", "Event"),
-        ("instructions", "Instructions"),
-        ("source", "Source"),
+        ("title", String(localized: "Headline")),
+        ("description", String(localized: "Description")),
+        ("extendedDescription", String(localized: "Extended Description")),
+        ("keywords", String(localized: "Keywords")),
+        ("personShown", String(localized: "Person Shown")),
+        ("organisationShownName", String(localized: "Organisation Shown Name")),
+        ("organisationShownCode", String(localized: "Organisation Shown Code")),
+        ("digitalSourceType", String(localized: "Digital Source Type")),
+        ("urgency", String(localized: "Urgency")),
+        ("sceneCode", String(localized: "Scene Code")),
+        ("subjectCode", String(localized: "Subject Code")),
+        ("mediaTopic", String(localized: "Media Topic")),
+        ("genre", String(localized: "Genre")),
+        ("creator", String(localized: "Creator")),
+        ("creatorJobTitle", String(localized: "Creator Job Title")),
+        ("descriptionWriter", String(localized: "Description Writer")),
+        ("credit", String(localized: "Credit")),
+        ("copyright", String(localized: "Copyright")),
+        ("rightsUsageTerms", String(localized: "Rights Usage Terms")),
+        ("webStatementOfRights", String(localized: "Web Statement of Rights")),
+        ("digitalImageGUID", String(localized: "Digital Image GUID")),
+        ("imageSupplierImageID", String(localized: "Image Supplier Image ID")),
+        ("imageSupplier", String(localized: "Image Supplier")),
+        ("jobId", String(localized: "Job ID")),
+        ("dateCreated", String(localized: "Date Created")),
+        ("city", String(localized: "City")),
+        ("sublocation", String(localized: "Sublocation")),
+        ("provinceState", String(localized: "State / Province")),
+        ("country", String(localized: "Country")),
+        ("countryCode", String(localized: "Country Code")),
+        ("event", String(localized: "Event")),
+        ("instructions", String(localized: "Instructions")),
+        ("source", String(localized: "Source")),
     ]
 
     static func label(for key: String) -> String {
@@ -177,9 +177,9 @@ nonisolated enum TemplateApplyMode: Sendable, Equatable {
 
     var displayName: String {
         switch self {
-        case .replace: "Replace"
-        case .fillEmpty: "Fill Empty Fields"
-        case .append: "Append"
+        case .replace: String(localized: "Replace")
+        case .fillEmpty: String(localized: "Fill Empty Fields")
+        case .append: String(localized: "Append")
         }
     }
 }

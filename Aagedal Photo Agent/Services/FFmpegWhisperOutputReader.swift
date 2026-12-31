@@ -11,11 +11,11 @@ nonisolated enum FFmpegWhisperOutputError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .producerNotSuccessful:
-            return "Transcription failed. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible."
+            return String(localized: "Transcription failed. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible.")
         case .unsafePath, .unsafeFile, .readFailed:
-            return "Transcription didn't produce a readable transcript. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible."
+            return String(localized: "Transcription didn't produce a readable transcript. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible.")
         case .fileChanged:
-            return "The transcript changed while it was being checked, so it wasn't used. Try again."
+            return String(localized: "The transcript changed while it was being checked, so it wasn't used. Try again.")
         }
     }
 }

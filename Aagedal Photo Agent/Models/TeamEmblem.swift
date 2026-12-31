@@ -22,33 +22,33 @@ nonisolated struct TeamEmblem: Codable, Equatable, Sendable {
 
         var displayName: String {
             switch self {
-            case .solid: "Solid"
-            case .horizontalBicolor: "Two bands"
-            case .verticalBicolor: "Two vertical bands"
-            case .horizontalTriband: "Three bands"
-            case .horizontalTribandWideCenter: "Three bands, wide middle"
-            case .verticalTriband: "Three vertical bands"
-            case .nordicCross: "Nordic cross"
-            case .borderedNordicCross: "Nordic cross with border"
-            case .cross: "Cross"
-            case .saltire: "Diagonal cross"
-            case .disc: "Disc"
-            case .diagonal: "Diagonal split"
+            case .solid: String(localized: "Solid")
+            case .horizontalBicolor: String(localized: "Two bands")
+            case .verticalBicolor: String(localized: "Two vertical bands")
+            case .horizontalTriband: String(localized: "Three bands")
+            case .horizontalTribandWideCenter: String(localized: "Three bands, wide middle")
+            case .verticalTriband: String(localized: "Three vertical bands")
+            case .nordicCross: String(localized: "Nordic cross")
+            case .borderedNordicCross: String(localized: "Nordic cross with border")
+            case .cross: String(localized: "Cross")
+            case .saltire: String(localized: "Diagonal cross")
+            case .disc: String(localized: "Disc")
+            case .diagonal: String(localized: "Diagonal split")
             }
         }
 
         /// What each colour paints, in order; their count is how many colours the layout uses.
         var colorRoles: [String] {
             switch self {
-            case .solid: ["Colour"]
-            case .horizontalBicolor: ["Top", "Bottom"]
-            case .verticalBicolor: ["Left", "Right"]
-            case .horizontalTriband, .horizontalTribandWideCenter: ["Top", "Middle", "Bottom"]
-            case .verticalTriband: ["Left", "Middle", "Right"]
-            case .nordicCross, .cross, .saltire: ["Field", "Cross"]
-            case .borderedNordicCross: ["Field", "Border", "Cross"]
-            case .disc: ["Field", "Disc"]
-            case .diagonal: ["Upper", "Lower"]
+            case .solid: [String(localized: "Colour")]
+            case .horizontalBicolor: [String(localized: "Top"), String(localized: "Bottom")]
+            case .verticalBicolor: [String(localized: "Left"), String(localized: "Right")]
+            case .horizontalTriband, .horizontalTribandWideCenter: [String(localized: "Top"), String(localized: "Middle"), String(localized: "Bottom")]
+            case .verticalTriband: [String(localized: "Left"), String(localized: "Middle"), String(localized: "Right")]
+            case .nordicCross, .cross, .saltire: [String(localized: "Field", comment: "Team emblem colour role: the background of a flag"), String(localized: "Cross")]
+            case .borderedNordicCross: [String(localized: "Field", comment: "Team emblem colour role: the background of a flag"), String(localized: "Border"), String(localized: "Cross")]
+            case .disc: [String(localized: "Field", comment: "Team emblem colour role: the background of a flag"), String(localized: "Disc")]
+            case .diagonal: [String(localized: "Upper"), String(localized: "Lower")]
             }
         }
 

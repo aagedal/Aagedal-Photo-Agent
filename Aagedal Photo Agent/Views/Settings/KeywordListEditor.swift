@@ -96,7 +96,7 @@ struct KeywordListEditor: View {
         HStack(spacing: 8) {
             Text(title).font(.headline)
             Spacer()
-            Text("\(entries.count) \(entries.count == 1 ? "entry" : "entries")")
+            Text(entries.count == 1 ? "1 entry" : "\(entries.count) entries")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -217,7 +217,7 @@ struct KeywordListEditor: View {
                 guard loadRequestID == requestID, !Task.isCancelled else { return }
                 loadTask = nil
                 loadRequestID = nil
-                feedback = "Load failed: \(error.localizedDescription)"
+                feedback = String(localized: "Load failed: \(error.localizedDescription)")
             }
         }
     }
@@ -283,7 +283,7 @@ struct KeywordListEditor: View {
                     persistenceTask = nil
                     persistenceRequestID = nil
                     loadEntries()
-                    feedback = "List storage changed. Apply the edit again."
+                    feedback = String(localized: "List storage changed. Apply the edit again.")
                     return
                 }
                 let result = try await KeywordListEditorPersistenceService.shared.saveEntries(
@@ -311,19 +311,19 @@ struct KeywordListEditor: View {
                     guard persistenceRequestID == requestID else { return }
                     persistenceTask = nil
                     persistenceRequestID = nil
-                    feedback = "Save cancelled"
+                    feedback = String(localized: "Save cancelled")
                 }
             } catch is KeywordListBaselineConflictError {
                 guard persistenceRequestID == requestID else { return }
                 persistenceTask = nil
                 persistenceRequestID = nil
-                feedback = "Not saved: the list changed elsewhere"
+                feedback = String(localized: "Not saved: the list changed elsewhere")
                 showingSaveConflict = true
             } catch {
                 guard persistenceRequestID == requestID else { return }
                 persistenceTask = nil
                 persistenceRequestID = nil
-                feedback = "Save failed: \(error.localizedDescription)"
+                feedback = String(localized: "Save failed: \(error.localizedDescription)")
             }
         }
     }
@@ -335,13 +335,13 @@ struct KeywordListEditor: View {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.plainText, .commaSeparatedText]
-        panel.message = "Choose a list file (.txt or .csv)"
+        panel.message = String(localized: "Choose a list file (.txt or .csv)")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         importTask?.cancel()
         let requestID = UUID()
         let destinationURL = KeywordListsStore.shared.currentURL(for: storeKey)
         importRequestID = requestID
-        feedback = "Importing \(url.lastPathComponent)…"
+        feedback = String(localized: "Importing \(url.lastPathComponent)…")
         importTask = Task {
             // Preserve the existing managed entries if the initial load is still in flight.
             await loadTask?.value
@@ -355,7 +355,7 @@ struct KeywordListEditor: View {
                 guard loadedDestinationURL == destinationURL,
                       KeywordListsStore.shared.currentURL(for: storeKey) == destinationURL else {
                     loadEntries()
-                    feedback = "List storage changed. Import the file again."
+                    feedback = String(localized: "List storage changed. Import the file again.")
                     return
                 }
                 var seen = Set(entries.map { $0.lowercased() })
@@ -365,12 +365,12 @@ struct KeywordListEditor: View {
                     added += 1
                 }
                 if added > 0 { persist() }
-                feedback = "Imported \(added) new \(added == 1 ? "entry" : "entries")"
+                feedback = added == 1 ? String(localized: "Imported 1 new entry") : String(localized: "Imported \(added) new entries")
             } catch {
                 guard importRequestID == requestID, !Task.isCancelled else { return }
                 importTask = nil
                 importRequestID = nil
-                feedback = "Import failed: \(error.localizedDescription)"
+                feedback = String(localized: "Import failed: \(error.localizedDescription)")
             }
         }
     }
@@ -380,14 +380,14 @@ struct KeywordListEditor: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
         panel.nameFieldStringValue = defaultExportFilename()
-        panel.message = "Export this list as a text file"
+        panel.message = String(localized: "Export this list as a text file")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let text = entries.joined(separator: "\n") + (entries.isEmpty ? "" : "\n")
         let entryCount = entries.count
         exportTask?.cancel()
         let requestID = UUID()
         exportRequestID = requestID
-        feedback = "Exporting \(url.lastPathComponent)…"
+        feedback = String(localized: "Exporting \(url.lastPathComponent)…")
         exportTask = Task {
             do {
                 let result = try await TextFileExportService.shared.writeText(
@@ -400,15 +400,15 @@ struct KeywordListEditor: View {
                 exportRequestID = nil
                 switch result {
                 case .committed:
-                    feedback = "Exported \(entryCount) \(entryCount == 1 ? "entry" : "entries")"
+                    feedback = entryCount == 1 ? String(localized: "Exported 1 entry") : String(localized: "Exported \(entryCount) entries")
                 case .cancelledBeforeWrite:
-                    feedback = "Export cancelled"
+                    feedback = String(localized: "Export cancelled")
                 }
             } catch {
                 guard exportRequestID == requestID else { return }
                 exportTask = nil
                 exportRequestID = nil
-                feedback = "Export failed: \(error.localizedDescription)"
+                feedback = String(localized: "Export failed: \(error.localizedDescription)")
             }
         }
     }

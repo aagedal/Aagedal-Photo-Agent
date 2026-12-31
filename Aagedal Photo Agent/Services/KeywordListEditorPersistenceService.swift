@@ -155,7 +155,7 @@ nonisolated enum QuickListDeletionResult: Equatable, Sendable {
 /// written; the editor offers Reload, or Overwrite to save its version deliberately.
 nonisolated struct KeywordListBaselineConflictError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
-        "This list was changed elsewhere after you opened it (for example on another Mac)."
+        String(localized: "This list was changed elsewhere after you opened it (for example on another Mac).")
     }
 }
 

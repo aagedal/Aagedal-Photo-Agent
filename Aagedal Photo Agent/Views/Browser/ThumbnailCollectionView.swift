@@ -591,19 +591,19 @@ final class ThumbnailCollectionView: NSCollectionView {
         menu.autoenablesItems = false
 
         // Open in Default App
-        let openDefaultItem = NSMenuItem(title: "Open in Default App", action: #selector(contextOpenInDefaultApp(_:)), keyEquivalent: "")
+        let openDefaultItem = NSMenuItem(title: String(localized: "Open in Default App"), action: #selector(contextOpenInDefaultApp(_:)), keyEquivalent: "")
         openDefaultItem.target = self
         menu.addItem(openDefaultItem)
 
         // Reveal in Finder
-        let revealItem = NSMenuItem(title: "Reveal in Finder", action: #selector(contextRevealInFinder(_:)), keyEquivalent: "")
+        let revealItem = NSMenuItem(title: String(localized: "Reveal in Finder"), action: #selector(contextRevealInFinder(_:)), keyEquivalent: "")
         revealItem.target = self
         menu.addItem(revealItem)
 
         if let indexPath = indexPathForItem(at: location), indexPath.item < viewModel.visibleImages.count {
             let file = viewModel.visibleImages[indexPath.item]
             if BrowserFileVisibility.isVideo(file.url) {
-                let extractItem = NSMenuItem(title: "Extract still(s) from video…", action: #selector(contextExtractVideoStills(_:)), keyEquivalent: "")
+                let extractItem = NSMenuItem(title: String(localized: "Extract still(s) from video…"), action: #selector(contextExtractVideoStills(_:)), keyEquivalent: "")
                 extractItem.target = self
                 extractItem.representedObject = file.url
                 extractItem.isEnabled = onExtractVideoStills != nil && !file.isICloudDownloadPending
@@ -614,18 +614,18 @@ final class ThumbnailCollectionView: NSCollectionView {
         // Open in External Editor
         if let editorPath = AppDefaults.store.string(forKey: UserDefaultsKeys.defaultExternalEditor),
            !editorPath.isEmpty {
-            let editorItem = NSMenuItem(title: "Open in External Editor", action: #selector(contextOpenInExternalEditor(_:)), keyEquivalent: "")
+            let editorItem = NSMenuItem(title: String(localized: "Open in External Editor"), action: #selector(contextOpenInExternalEditor(_:)), keyEquivalent: "")
             editorItem.target = self
             menu.addItem(editorItem)
         }
 
-        let transcriptionItem = NSMenuItem(title: "Transcribe Voice Memos…", action: #selector(contextTranscribeVoiceMemos(_:)), keyEquivalent: "")
+        let transcriptionItem = NSMenuItem(title: String(localized: "Transcribe Voice Memos…"), action: #selector(contextTranscribeVoiceMemos(_:)), keyEquivalent: "")
         transcriptionItem.target = self
         transcriptionItem.isEnabled = (1...AutomationVoiceTranscriptionBatchService.maximumPhotos).contains(viewModel.selectedImages.count)
             && viewModel.selectedImages.allSatisfy(\.isImageFile)
         menu.addItem(transcriptionItem)
 
-        let descriptionItem = NSMenuItem(title: "Improve Descriptions with AI…", action: #selector(contextImproveDescriptions(_:)), keyEquivalent: "")
+        let descriptionItem = NSMenuItem(title: String(localized: "Improve Descriptions with AI…"), action: #selector(contextImproveDescriptions(_:)), keyEquivalent: "")
         descriptionItem.target = self
         descriptionItem.isEnabled = onImproveDescriptions != nil
             && !viewModel.selectedImages.isEmpty
@@ -637,26 +637,26 @@ final class ThumbnailCollectionView: NSCollectionView {
         let autoDraftTitle: String
         if isQueueRunning {
             if autoDraftEligibleCount > 1 {
-                autoDraftTitle = "Add \(autoDraftEligibleCount) Photos to Auto Draft Queue"
+                autoDraftTitle = String(localized: "Add \(autoDraftEligibleCount) Photos to Auto Draft Queue")
             } else if autoDraftEligibleCount == 1 {
-                autoDraftTitle = "Add to Auto Draft Queue"
+                autoDraftTitle = String(localized: "Add to Auto Draft Queue")
             } else {
-                autoDraftTitle = "Auto Draft (Already Queued)"
+                autoDraftTitle = String(localized: "Auto Draft (Already Queued)")
             }
         } else if autoDraftEligibleCount > 1 {
-            autoDraftTitle = "Auto Draft — \(autoDraftEligibleCount) Photos"
+            autoDraftTitle = String(localized: "Auto Draft — \(autoDraftEligibleCount) Photos")
         } else {
-            autoDraftTitle = "Auto Draft"
+            autoDraftTitle = String(localized: "Auto Draft")
         }
 
         let autoDraftItem = NSMenuItem(title: autoDraftTitle, action: #selector(contextAutoDraft(_:)), keyEquivalent: "")
         autoDraftItem.target = self
         autoDraftItem.isEnabled = autoDraftEligibleCount > 0
-        autoDraftItem.toolTip = "Face-aware Auto Draft in the background. You can queue more photos while it runs."
+        autoDraftItem.toolTip = String(localized: "Face-aware Auto Draft in the background. You can queue more photos while it runs.")
         menu.addItem(autoDraftItem)
 
         // Copy File Path(s)
-        let copyItem = NSMenuItem(title: "Copy File Path(s)", action: #selector(contextCopyFilePaths(_:)), keyEquivalent: "")
+        let copyItem = NSMenuItem(title: String(localized: "Copy File Path(s)"), action: #selector(contextCopyFilePaths(_:)), keyEquivalent: "")
         copyItem.target = self
         menu.addItem(copyItem)
 
@@ -664,11 +664,11 @@ final class ThumbnailCollectionView: NSCollectionView {
 
         // Add to Subfolder / Move to Folder
         if viewModel.currentFolderURL != nil {
-            let subfolderItem = NSMenuItem(title: "Add to Subfolder...", action: #selector(contextAddToSubfolder(_:)), keyEquivalent: "")
+            let subfolderItem = NSMenuItem(title: String(localized: "Add to Subfolder..."), action: #selector(contextAddToSubfolder(_:)), keyEquivalent: "")
             subfolderItem.target = self
             menu.addItem(subfolderItem)
 
-            let moveToFolderItem = NSMenuItem(title: "Move to Folder...", action: #selector(contextMoveToFolder(_:)), keyEquivalent: "")
+            let moveToFolderItem = NSMenuItem(title: String(localized: "Move to Folder..."), action: #selector(contextMoveToFolder(_:)), keyEquivalent: "")
             moveToFolderItem.target = self
             menu.addItem(moveToFolderItem)
 
@@ -679,13 +679,13 @@ final class ThumbnailCollectionView: NSCollectionView {
         let ratingMenu = NSMenu()
         ratingMenu.autoenablesItems = false
         for rating in StarRating.allCases {
-            let title = rating == .none ? "No Rating" : rating.displayString
+            let title = rating == .none ? String(localized: "No Rating") : rating.displayString
             let ratingItem = NSMenuItem(title: title, action: #selector(contextSetRating(_:)), keyEquivalent: "")
             ratingItem.target = self
             ratingItem.representedObject = rating
             ratingMenu.addItem(ratingItem)
         }
-        let ratingSubmenu = NSMenuItem(title: "Rating", action: nil, keyEquivalent: "")
+        let ratingSubmenu = NSMenuItem(title: String(localized: "Rating"), action: nil, keyEquivalent: "")
         ratingSubmenu.submenu = ratingMenu
         menu.addItem(ratingSubmenu)
 
@@ -698,25 +698,25 @@ final class ThumbnailCollectionView: NSCollectionView {
             labelItem.representedObject = label
             labelMenu.addItem(labelItem)
         }
-        let labelSubmenu = NSMenuItem(title: "Label", action: nil, keyEquivalent: "")
+        let labelSubmenu = NSMenuItem(title: String(localized: "Label", comment: "Context menu: colour label submenu"), action: nil, keyEquivalent: "")
         labelSubmenu.submenu = labelMenu
         menu.addItem(labelSubmenu)
 
         if viewModel.hasPendingOrientationInSelection {
-            let writeRotation = NSMenuItem(title: "Write Pending Rotation", action: #selector(contextWritePendingRotation(_:)), keyEquivalent: "")
+            let writeRotation = NSMenuItem(title: String(localized: "Write Pending Rotation"), action: #selector(contextWritePendingRotation(_:)), keyEquivalent: "")
             writeRotation.target = self
-            writeRotation.toolTip = "Apply the displayed pending rotation using the current metadata write mode."
+            writeRotation.toolTip = String(localized: "Apply the displayed pending rotation using the current metadata write mode.")
             menu.addItem(writeRotation)
         }
 
         menu.addItem(NSMenuItem.separator())
 
         // Save As
-        let saveJPEGItem = NSMenuItem(title: "Save as JPEG", action: #selector(contextSaveAsJPEG(_:)), keyEquivalent: "")
+        let saveJPEGItem = NSMenuItem(title: String(localized: "Save as JPEG"), action: #selector(contextSaveAsJPEG(_:)), keyEquivalent: "")
         saveJPEGItem.target = self
         menu.addItem(saveJPEGItem)
 
-        let savePNGItem = NSMenuItem(title: "Save as PNG", action: #selector(contextSaveAsPNG(_:)), keyEquivalent: "")
+        let savePNGItem = NSMenuItem(title: String(localized: "Save as PNG"), action: #selector(contextSaveAsPNG(_:)), keyEquivalent: "")
         savePNGItem.target = self
         menu.addItem(savePNGItem)
 
@@ -739,7 +739,7 @@ final class ThumbnailCollectionView: NSCollectionView {
                 let unavailableDNG = format.requiresAdobeDNGConverter
                     && !dngConverterInstalled
                 let title = unavailableDNG
-                    ? "\(format.displayName) — Requires Adobe DNG Converter"
+                    ? String(localized: "\(format.displayName) — Requires Adobe DNG Converter")
                     : format.displayName
                 let item = NSMenuItem(
                     title: title,
@@ -750,7 +750,7 @@ final class ThumbnailCollectionView: NSCollectionView {
                 item.representedObject = format
                 item.isEnabled = !unavailableDNG
                 if unavailableDNG {
-                    item.toolTip = "Install the free Adobe DNG Converter to enable DNG archiving."
+                    item.toolTip = String(localized: "Install the free Adobe DNG Converter to enable DNG archiving.")
                 }
                 archiveMenu.addItem(item)
             }
@@ -758,7 +758,7 @@ final class ThumbnailCollectionView: NSCollectionView {
             if !dngConverterInstalled {
                 archiveMenu.addItem(.separator())
                 let installItem = NSMenuItem(
-                    title: "How to Enable DNG Archiving…",
+                    title: String(localized: "How to Enable DNG Archiving…"),
                     action: #selector(contextShowDNGConverterInstructions(_:)),
                     keyEquivalent: ""
                 )
@@ -767,8 +767,8 @@ final class ThumbnailCollectionView: NSCollectionView {
             }
 
             let archiveTitle = rawSelectionCount == 1
-                ? "Archive RAW as…"
-                : "Archive \(rawSelectionCount) RAW Files as…"
+                ? String(localized: "Archive RAW as…")
+                : String(localized: "Archive \(rawSelectionCount) RAW Files as…")
             let archiveItem = NSMenuItem(
                 title: archiveTitle,
                 action: nil,
@@ -781,29 +781,29 @@ final class ThumbnailCollectionView: NSCollectionView {
         menu.addItem(NSMenuItem.separator())
 
         // Rename / Duplicate
-        let renameItem = NSMenuItem(title: "Rename...", action: #selector(contextRename(_:)), keyEquivalent: "")
+        let renameItem = NSMenuItem(title: String(localized: "Rename..."), action: #selector(contextRename(_:)), keyEquivalent: "")
         renameItem.target = self
         menu.addItem(renameItem)
 
-        let duplicateItem = NSMenuItem(title: "Duplicate", action: #selector(contextDuplicate(_:)), keyEquivalent: "")
+        let duplicateItem = NSMenuItem(title: String(localized: "Duplicate"), action: #selector(contextDuplicate(_:)), keyEquivalent: "")
         duplicateItem.target = self
         menu.addItem(duplicateItem)
 
         menu.addItem(NSMenuItem.separator())
 
         // Reset / Remove
-        let resetItem = NSMenuItem(title: "Reset All Edits", action: #selector(contextResetAllEdits(_:)), keyEquivalent: "")
+        let resetItem = NSMenuItem(title: String(localized: "Reset All Edits"), action: #selector(contextResetAllEdits(_:)), keyEquivalent: "")
         resetItem.target = self
         menu.addItem(resetItem)
 
-        let removeIPTCItem = NSMenuItem(title: "Remove All IPTC Metadata", action: #selector(contextRemoveAllIPTC(_:)), keyEquivalent: "")
+        let removeIPTCItem = NSMenuItem(title: String(localized: "Remove All IPTC Metadata"), action: #selector(contextRemoveAllIPTC(_:)), keyEquivalent: "")
         removeIPTCItem.target = self
         menu.addItem(removeIPTCItem)
 
         menu.addItem(NSMenuItem.separator())
 
         // Delete
-        let deleteItem = NSMenuItem(title: "Move to Trash", action: #selector(contextDelete(_:)), keyEquivalent: "")
+        let deleteItem = NSMenuItem(title: String(localized: "Move to Trash"), action: #selector(contextDelete(_:)), keyEquivalent: "")
         deleteItem.target = self
         menu.addItem(deleteItem)
 
@@ -910,15 +910,15 @@ final class ThumbnailCollectionView: NSCollectionView {
 
     @objc private func contextShowDNGConverterInstructions(_ sender: Any?) {
         let alert = NSAlert()
-        alert.messageText = "Enable DNG Archiving"
-        alert.informativeText = """
+        alert.messageText = String(localized: "Enable DNG Archiving")
+        alert.informativeText = String(localized: """
         Lossless and lossy DNG archiving requires the free Adobe DNG Converter.
 
         Download it from Adobe, run the installer, then reopen this menu. Photoshop and a Creative Cloud subscription are not required.
-        """
+        """)
         alert.alertStyle = .informational
-        alert.addButton(withTitle: "Open Adobe Download Page")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "Open Adobe Download Page"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         if alert.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.open(AdobeDNGConverterService.downloadURL)
         }

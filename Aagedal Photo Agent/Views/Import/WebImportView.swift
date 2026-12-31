@@ -33,7 +33,9 @@ struct WebImportView: View {
                 Button("Find Media", action: inspect).disabled(!canInspect)
             }
             HStack {
-                Button(cookies == nil ? "Choose Cookies File…" : "Cookies: \(cookies!.lastPathComponent)") {
+                Button(cookies == nil
+                       ? String(localized: "Choose Cookies File…")
+                       : String(localized: "Cookies: \(cookies!.lastPathComponent)")) {
                     let panel = NSOpenPanel()
                     panel.canChooseDirectories = false
                     if panel.runModal() == .OK { cookies = panel.url; resetInspection() }
@@ -57,7 +59,7 @@ struct WebImportView: View {
                     })) {
                         HStack {
                             Image(systemName: item.kind == "video" ? "film" : "photo")
-                            Text("\(item.position). \(item.kind.capitalized)")
+                            Text("\(item.position). \(Self.kindLabel(item.kind))")
                             Spacer()
                             Text(item.resolution).foregroundStyle(.secondary)
                         }
@@ -85,7 +87,7 @@ struct WebImportView: View {
                         RAWArchiveService.saveBookmark(for: url, key: UserDefaultsKeys.webImportDestinationBookmark)
                     }
                 }.disabled(task != nil)
-                Text(destination?.path ?? "No destination selected").font(.caption).lineLimit(1).truncationMode(.middle)
+                Text(destination?.path ?? String(localized: "No destination selected")).font(.caption).lineLimit(1).truncationMode(.middle)
             }
             Text("Each import creates Originals, Working and Provenance folders. Working copies follow your metadata write preset (Settings \u{2192} Metadata); videos and other formats that can't be embedded receive XMP sidecars.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -97,14 +99,16 @@ struct WebImportView: View {
             }
             if !status.isEmpty { HStack { if task != nil { ProgressView().controlSize(.small) }; Text(status) } }
             HStack {
-                Button(task == nil ? "Close" : "Cancel") {
+                Button(task == nil ? String(localized: "Close") : String(localized: "Cancel")) {
                     if let task { task.cancel() } else { dismiss() }
                 }.keyboardShortcut(.cancelAction)
                 Spacer()
                 if let folder = completedFolder {
                     Button("Open Working Folder") { onImported(folder); dismiss() }.buttonStyle(.borderedProminent)
                 } else {
-                    Button(selected.isEmpty ? "Download & Import" : "Download & Import (\(selected.count))", action: importSelected)
+                    Button(selected.isEmpty
+                           ? String(localized: "Download & Import")
+                           : String(localized: "Download & Import (\(selected.count))"), action: importSelected)
                         .buttonStyle(.borderedProminent)
                         .disabled(task != nil || inspection == nil || selected.isEmpty || destination == nil)
                 }
@@ -121,6 +125,16 @@ struct WebImportView: View {
             }
         }
         .onDisappear { task?.cancel() }
+    }
+
+    /// Localized label for the runtime's media kind token ("image"/"video"); unknown kinds
+    /// fall back to the capitalized token.
+    private static func kindLabel(_ kind: String) -> String {
+        switch kind.lowercased() {
+        case "video": String(localized: "Video")
+        case "image", "photo": String(localized: "Image")
+        default: kind.capitalized
+        }
     }
 
     private var canInspect: Bool {
@@ -140,7 +154,7 @@ struct WebImportView: View {
     private func inspect() {
         guard canInspect else { return }
         resetInspection()
-        status = "Reading post…"
+        status = String(localized: "Reading post…")
         task = Task { @MainActor in
             defer { task = nil }
             do {
@@ -148,8 +162,8 @@ struct WebImportView: View {
                 inspection = result
                 selected = Set(result.items.map(\.id))
                 caption = result.items.first?.description ?? ""
-                status = "Found \(result.items.count) media items."
-            } catch is CancellationError { status = "Cancelled." }
+                status = String(localized: "Found \(result.items.count) media items.")
+            } catch is CancellationError { status = String(localized: "Cancelled.") }
             catch { self.error = error.localizedDescription; status = "" }
         }
     }
@@ -169,14 +183,14 @@ struct WebImportView: View {
                     inspection: inspection, selected: selected, cookies: cookies,
                     destination: destination, caption: caption,
                     onRetainedBatch: { retainedFolder = $0 }, progress: { status = $0 })
-                status = "Import complete. Originals are preserved unchanged."
+                status = String(localized: "Import complete. Originals are preserved unchanged.")
             } catch is CancellationError {
-                status = retainedFolder == nil ? "Cancelled. No files were retained."
-                    : "Cancelled. Downloaded and partial originals are retained."
+                status = retainedFolder == nil ? String(localized: "Cancelled. No files were retained.")
+                    : String(localized: "Cancelled. Downloaded and partial originals are retained.")
             } catch {
                 self.error = error.localizedDescription
-                status = retainedFolder == nil ? "Import stopped. No files were retained."
-                    : "Import stopped. Downloaded and partial originals are retained."
+                status = retainedFolder == nil ? String(localized: "Import stopped. No files were retained.")
+                    : String(localized: "Import stopped. Downloaded and partial originals are retained.")
             }
         }
     }

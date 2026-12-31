@@ -211,7 +211,7 @@ enum MetadataBatchOverlapGate {
         let folder = browser.currentFolderURL
         let selection = browser.selectedImageIDs
         let notice = MetadataPanelNotice(
-            title: "Waiting for \(kind.displayName) to finish before \(action)…",
+            title: String(localized: "Waiting for \(kind.displayName) to finish before \(action)…"),
             detail: [], severity: .info)
         metadata.notice = notice
         Task { @MainActor in
@@ -349,6 +349,17 @@ enum PrimaryWorkspaceTab: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var displayName: String {
+        switch self {
+        case .planning: String(localized: "Planning", comment: "Primary workspace tab")
+        case .organize: String(localized: "Organize", comment: "Primary workspace tab")
+        case .develop: String(localized: "Develop", comment: "Primary workspace tab")
+        case .review: String(localized: "Review", comment: "Primary workspace tab")
+        case .deliver: String(localized: "Deliver", comment: "Primary workspace tab")
+        case .analysis: String(localized: "Analysis", comment: "Primary workspace tab")
+        }
+    }
+
     nonisolated static func loadLastOpened(from store: UserDefaults = AppDefaults.store) -> PrimaryWorkspaceTab {
         guard let raw = store.string(forKey: UserDefaultsKeys.lastPrimaryWorkspaceTab),
               let tab = PrimaryWorkspaceTab(rawValue: raw) else {
@@ -456,7 +467,7 @@ private struct SafetyAndCullingHandlers: ViewModifier {
                     performAfterMetadataFlush {
                         MetadataBatchOverlapGate.perform(metadata: metadataViewModel, browser: browserViewModel,
                             targets: browserViewModel.visibleImages.filter { $0.colorLabel == .trash }.map(\.url),
-                            action: "moving rejected photos") { browserViewModel.moveRejectedToFolder() }
+                            action: String(localized: "moving rejected photos")) { browserViewModel.moveRejectedToFolder() }
                     }
                 case .openFolder, .openRecentFolder, .setRating, .setLabel,
                      .renderSelected, .advancedExportSelected, .renderAll,
@@ -778,7 +789,7 @@ struct ContentView: View {
                 Text("These lists came back empty, but local backups are available:\n\n\(listRecoveryAffectedNames.joined(separator: "\n"))\n\nYou can restore an earlier version.")
             }
             .alert(
-                migrationRecoveryNotices.notice?.title ?? "Some data still needs updating",
+                migrationRecoveryNotices.notice?.title ?? String(localized: "Some data still needs updating"),
                 isPresented: Binding(
                     get: { migrationRecoveryNotices.notice != nil },
                     set: { if !$0 { migrationRecoveryNotices.dismiss() } }
@@ -1167,8 +1178,11 @@ struct ContentView: View {
                 }
             } message: {
                 let count = pendingWriteAllC2PACount
-                let suffix = count == 1 ? "image has" : "images have"
-                Text("\(count) pending \(suffix) C2PA content credentials in this folder. Writing metadata will invalidate the authenticity chain.")
+                if count == 1 {
+                    Text("1 pending image has C2PA content credentials in this folder. Writing metadata will invalidate the authenticity chain.")
+                } else {
+                    Text("\(count) pending images have C2PA content credentials in this folder. Writing metadata will invalidate the authenticity chain.")
+                }
             }
             .imageDeletionConfirmation(
                 viewModel: browserViewModel,
@@ -1217,7 +1231,11 @@ struct ContentView: View {
                 }
             } message: {
                 let count = browserViewModel.selectedImageIDs.count
-                Text("Reset camera raw edits and crop on \(count) \(count == 1 ? "image" : "images")? This cannot be undone.")
+                if count == 1 {
+                    Text("Reset camera raw edits and crop on 1 image? This cannot be undone.")
+                } else {
+                    Text("Reset camera raw edits and crop on \(count) images? This cannot be undone.")
+                }
             }
             .alert("Remove All IPTC Metadata", isPresented: Bindable(browserViewModel).showRemoveIPTCConfirmation) {
                 Button("Cancel", role: .cancel) { }
@@ -1228,7 +1246,11 @@ struct ContentView: View {
                 }
             } message: {
                 let count = browserViewModel.removeIPTCSelectedURLs.count
-                Text("Remove all IPTC and XMP metadata from \(count) \(count == 1 ? "image" : "images")? This writes directly to the files and cannot be undone.")
+                if count == 1 {
+                    Text("Remove all IPTC and XMP metadata from 1 image? This writes directly to the files and cannot be undone.")
+                } else {
+                    Text("Remove all IPTC and XMP metadata from \(count) images? This writes directly to the files and cannot be undone.")
+                }
             }
             .confirmationDialog(
                 "Remove All IPTC Metadata",
@@ -1253,7 +1275,11 @@ struct ContentView: View {
                 Button("Cancel", role: .cancel) { }
             } message: {
                 let count = browserViewModel.removeIPTCSelectedURLs.count
-                Text("Some of the \(count) selected \(count == 1 ? "image has" : "images have") an XMP sidecar file. Where do you want to remove metadata from?")
+                if count == 1 {
+                    Text("Some of the 1 selected image has an XMP sidecar file. Where do you want to remove metadata from?")
+                } else {
+                    Text("Some of the \(count) selected images have an XMP sidecar file. Where do you want to remove metadata from?")
+                }
             }
     }
 
@@ -1386,7 +1412,7 @@ struct ContentView: View {
                             ftpUploadItem = FTPUploadItem(urls: urls)
                         } else {
                             browserViewModel.fileOperationNotice = FileOperationNotice(
-                                message: "Select the photos to upload first.", systemImage: "info.circle")
+                                message: String(localized: "Select the photos to upload first."), systemImage: "info.circle")
                         }
                     }
                 case .uploadAll:
@@ -1396,7 +1422,7 @@ struct ContentView: View {
                             ftpUploadItem = FTPUploadItem(urls: urls)
                         } else {
                             browserViewModel.fileOperationNotice = FileOperationNotice(
-                                message: "Open a folder with photos to upload.", systemImage: "info.circle")
+                                message: String(localized: "Open a folder with photos to upload."), systemImage: "info.circle")
                         }
                     }
                 case .browserTab(let tabCommand):
@@ -1506,15 +1532,15 @@ struct ContentView: View {
                             templateViewModel.withLoadedTemplates { templates in
                                 guard let templates else {
                                     metadataViewModel.notice = MetadataPanelNotice(
-                                        title: "Templates couldn’t be loaded",
-                                        detail: [templateViewModel.errorMessage ?? "Template shortcut \(slot) was not applied."],
+                                        title: String(localized: "Templates couldn’t be loaded"),
+                                        detail: [templateViewModel.errorMessage ?? String(localized: "Template shortcut \(slot) was not applied.")],
                                         severity: .warning)
                                     return
                                 }
                                 guard let template = templates.first(where: { $0.shortcutSlot == slot }) else {
                                     metadataViewModel.notice = MetadataPanelNotice(
-                                        title: "No template is assigned to shortcut \(slot)",
-                                        detail: ["Assign a shortcut in the template editor."],
+                                        title: String(localized: "No template is assigned to shortcut \(slot)"),
+                                        detail: [String(localized: "Assign a shortcut in the template editor.")],
                                         severity: .info)
                                     return
                                 }
@@ -1784,10 +1810,10 @@ struct ContentView: View {
             }
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "Background Work Still Running"
+            alert.messageText = String(localized: "Background Work Still Running")
             alert.informativeText = BackgroundOperationMonitor.windowCloseWarningText(for: activeNow)
-            alert.addButton(withTitle: "Keep Open")
-            alert.addButton(withTitle: "Close Window")
+            alert.addButton(withTitle: String(localized: "Keep Open"))
+            alert.addButton(withTitle: String(localized: "Close Window"))
             if alert.runModal() == .alertSecondButtonReturn {
                 window.performClose(nil)
             }
@@ -2169,8 +2195,8 @@ struct ContentView: View {
             guard let model else { return [] }
             var parts: [String] = []
             if let batch = model.runningBatchDescription { parts.append(batch) }
-            if faces?.hasPendingFieldMutationWrites == true { parts.append("Person Shown names") }
-            if model.isSaving || model.hasUnpersistedEditorChanges { parts.append("metadata panel edits") }
+            if faces?.hasPendingFieldMutationWrites == true { parts.append(String(localized: "Person Shown names")) }
+            if model.isSaving || model.hasUnpersistedEditorChanges { parts.append(String(localized: "metadata panel edits")) }
             return parts
         }
     }
@@ -2178,7 +2204,7 @@ struct ContentView: View {
     /// Rename moves files a running folder batch may be writing; wait for that batch first.
     private func renameSelectedAfterOverlappingBatch() {
         MetadataBatchOverlapGate.perform(metadata: metadataViewModel, browser: browserViewModel,
-            targets: Array(browserViewModel.selectedImageIDs), action: "renaming") {
+            targets: Array(browserViewModel.selectedImageIDs), action: String(localized: "renaming")) {
             browserViewModel.renameSelected()
         }
     }
@@ -2195,12 +2221,12 @@ struct ContentView: View {
         let paneCoordinator = panes
         BackgroundOperationMonitor.shared.registerSource("mainWindow") {
             var running: [String] = []
-            if metadata.isProcessingFolder { running.append("a metadata batch write") }
-            if faces.hasPendingFieldMutationWrites { running.append("a Person Shown write") }
-            if voiceMemos.isRunning { running.append("a voice memo transcription batch") }
-            if faces.isScanning { running.append("a face scan") }
+            if metadata.isProcessingFolder { running.append(String(localized: "a metadata batch write")) }
+            if faces.hasPendingFieldMutationWrites { running.append(String(localized: "a Person Shown write")) }
+            if voiceMemos.isRunning { running.append(String(localized: "a voice memo transcription batch")) }
+            if faces.isScanning { running.append(String(localized: "a face scan")) }
             if paneCoordinator.panes.contains(where: \.isRunningAutoDevelopBatch) {
-                running.append("an Auto Draft batch")
+                running.append(String(localized: "an Auto Draft batch"))
             }
             return running
         }
@@ -2337,10 +2363,10 @@ struct ContentView: View {
     private func confirmDiscardAfterFailedSave(_ message: String) -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Metadata Edits Not Saved"
+        alert.messageText = String(localized: "Metadata Edits Not Saved")
         alert.informativeText = message
-        alert.addButton(withTitle: "Stay")
-        alert.addButton(withTitle: "Discard Edits and Continue")
+        alert.addButton(withTitle: String(localized: "Stay"))
+        alert.addButton(withTitle: String(localized: "Discard Edits and Continue"))
         alert.buttons.last?.hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn
     }
@@ -2470,13 +2496,13 @@ struct ContentView: View {
                 provider = WhisperTranscriptionLanguage.isValid(selectedLanguage) ? ManagedWhisperSetupModel.shared.provider(language: selectedLanguage,
                     useGPU: setup.useGPU, translate: setup.translate, useVAD: setup.useVAD).map { .whisper($0) } : nil
                 providerReadyForAssociation = provider != nil
-                languageTitle = WhisperTranscriptionLanguage.title(for: selectedLanguage) + (setup.translate ? " · Translate into English" : " · Original language")
+                languageTitle = WhisperTranscriptionLanguage.title(for: selectedLanguage) + " · " + (setup.translate ? String(localized: "Translate into English") : String(localized: "Original language"))
             case .customWhisper:
                 selectedLanguage = languageIdentifier ?? setup.language
                 languages = WhisperTranscriptionLanguage.options
                 provider = WhisperTranscriptionLanguage.isValid(selectedLanguage) ? setup.provider(language: selectedLanguage).map { .whisper($0) } : nil
                 providerReadyForAssociation = provider != nil
-                languageTitle = WhisperTranscriptionLanguage.title(for: selectedLanguage) + (setup.translate ? " · Translate into English" : " · Original language")
+                languageTitle = WhisperTranscriptionLanguage.title(for: selectedLanguage) + " · " + (setup.translate ? String(localized: "Translate into English") : String(localized: "Original language"))
             }
             if !reviewBusy, !providerBusy, providerReadyForAssociation,
                (1...AutomationVoiceTranscriptionBatchService.maximumPhotos).contains(urls.count) {
@@ -2522,14 +2548,14 @@ struct ContentView: View {
                     missionPlanStore.recordIngestedFolder(folderURL, for: mission.id)
                     browserViewModel.refreshFolderMissionContext()
                     browserViewModel.fileOperationNotice = FileOperationNotice(
-                        message: "Linked mission \"\(mission.title)\" to \(folderURL.lastPathComponent).",
+                        message: String(localized: "Linked mission \"\(mission.title)\" to \(folderURL.lastPathComponent)."),
                         systemImage: "calendar.badge.checkmark"
                     )
                 }
             } catch {
                 await MainActor.run {
                     browserViewModel.fileOperationNotice = FileOperationNotice(
-                        message: "Could not link mission to \(folderURL.lastPathComponent): \(error.localizedDescription)",
+                        message: String(localized: "Could not link mission to \(folderURL.lastPathComponent): \(error.localizedDescription)"),
                         systemImage: "exclamationmark.triangle"
                     )
                 }
@@ -3272,7 +3298,7 @@ struct ContentView: View {
                     do {
                         try metadataViewModel.showPrimaryDevelopReview()
                     } catch {
-                        OperationIssueDetailsPresenter.present(title: "Develop Recovery", message: error.localizedDescription)
+                        OperationIssueDetailsPresenter.present(title: String(localized: "Develop Recovery"), message: error.localizedDescription)
                     }
                 } label: {
                     Label("Review Develop Conflicts", systemImage: "doc.text.magnifyingglass")
@@ -3285,7 +3311,7 @@ struct ContentView: View {
                     Task { @MainActor in
                         do { try await metadataViewModel.retryPrimaryDevelopWrites() }
                         catch {
-                            OperationIssueDetailsPresenter.present(title: "Develop Save Failed", message: error.localizedDescription)
+                            OperationIssueDetailsPresenter.present(title: String(localized: "Develop Save Failed"), message: error.localizedDescription)
                         }
                     }
                 } label: {
@@ -3469,7 +3495,7 @@ struct ContentView: View {
                 if skippedCount > 0 {
                     let openedCount = uniqueFolders.count - skippedCount
                     firstPane.fileOperationNotice = FileOperationNotice(
-                        message: "Opened \(openedCount) of \(uniqueFolders.count) imported folders in tabs (tab limit reached). Open remaining folders from Activity.",
+                        message: String(localized: "Opened \(openedCount) of \(uniqueFolders.count) imported folders in tabs (tab limit reached). Open remaining folders from Activity."),
                         systemImage: "rectangle.stack.badge.plus"
                     )
                 }
@@ -3754,7 +3780,7 @@ struct ContentView: View {
 
     // MARK: - Sidebar
 
-    private func sidebarSectionHeader(_ title: String) -> some View {
+    private func sidebarSectionHeader(_ title: LocalizedStringKey) -> some View {
         Text(title)
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.secondary)
@@ -4110,8 +4136,8 @@ struct ContentView: View {
         ).filter(\.isImageFile)
         guard !orderedImages.isEmpty else {
             browserViewModel.errorMessage = targetIDs.isEmpty
-                ? "No images selected"
-                : "The selection has no photos that can be exported"
+                ? String(localized: "No images selected")
+                : String(localized: "The selection has no photos that can be exported")
             return
         }
 
@@ -4174,7 +4200,7 @@ struct ContentView: View {
     @MainActor
     private func resolveExportDestination(
         for locationMode: ExportLocationMode,
-        message: String = "Choose a destination folder for exported files"
+        message: String = String(localized: "Choose a destination folder for exported files")
     ) -> ExportDestinationPrompt.Outcome {
         ExportDestinationPrompt.resolve(
             for: locationMode,
@@ -4207,7 +4233,7 @@ struct ContentView: View {
 
     private func renderAndSignSelectedAfterMetadataFlush(explicitURLs: [URL]? = nil) {
         guard C2PASigningService.isAvailable else {
-            browserViewModel.errorMessage = "Content Credentials aren't available in this copy of the app. Reinstall Photo Agent."
+            browserViewModel.errorMessage = String(localized: "Content Credentials aren't available in this copy of the app. Reinstall Photo Agent.")
             return
         }
         guard !isRenderingEditedFolder else { return }
@@ -4216,10 +4242,10 @@ struct ContentView: View {
         let usesTestCertificate = settingsViewModel.c2paUseTestCertificate
         guard settingsViewModel.c2paHasCertificate else {
             let alert = NSAlert()
-            alert.messageText = "No Signing Certificate"
-            alert.informativeText = "Render and Sign needs a C2PA signing certificate. In Settings → Signing, choose Import Certificate…, or Enable Test Signing (Untrusted) to try it out."
-            alert.addButton(withTitle: "Open Signing Settings")
-            alert.addButton(withTitle: "Cancel")
+            alert.messageText = String(localized: "No Signing Certificate")
+            alert.informativeText = String(localized: "Render and Sign needs a C2PA signing certificate. In Settings → Signing, choose Import Certificate…, or Enable Test Signing (Untrusted) to try it out.")
+            alert.addButton(withTitle: String(localized: "Open Signing Settings"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
             if alert.runModal() == .alertFirstButtonReturn {
                 settingsViewModel.requestedDestination = .signing
                 openSettings()
@@ -4235,13 +4261,13 @@ struct ContentView: View {
             selected = browserViewModel.selectedImages
         }
         guard !selected.isEmpty else {
-            browserViewModel.errorMessage = "No images selected"
+            browserViewModel.errorMessage = String(localized: "No images selected")
             return
         }
 
         let privateKeyPEM = usesTestCertificate ? "" : KeychainService.load(forKey: "c2pa_private_key")
         guard let privateKeyPEM else {
-            browserViewModel.errorMessage = "No private key found in Keychain for C2PA signing."
+            browserViewModel.errorMessage = String(localized: "No private key found in Keychain for C2PA signing.")
             return
         }
 
@@ -4286,7 +4312,7 @@ struct ContentView: View {
                 return
             } catch {
                 isRenderingEditedFolder = false
-                browserViewModel.errorMessage = "Failed to read metadata: \(error.localizedDescription)"
+                browserViewModel.errorMessage = String(localized: "Failed to read metadata: \(error.localizedDescription)")
                 return
             }
 
@@ -4389,7 +4415,7 @@ struct ContentView: View {
                                 error: NSError(
                                     domain: "RenderAndSignCleanup",
                                     code: 1,
-                                    userInfo: [NSLocalizedDescriptionKey: "Signing failed and the unsigned file could not be removed from \(outputFolder.lastPathComponent): \(error.localizedDescription)"]
+                                    userInfo: [NSLocalizedDescriptionKey: String(localized: "Signing failed and the unsigned file could not be removed from \(outputFolder.lastPathComponent): \(error.localizedDescription)")]
                                 )
                             ))
                         }
@@ -4424,7 +4450,7 @@ struct ContentView: View {
             }
             isBatchResultExpanded = false
             lastBatchResult = BatchOperationResult(
-                title: "Sign",
+                title: String(localized: "Sign"),
                 outcome: outcome,
                 successCount: successCount,
                 totalCount: selected.count,
@@ -4447,7 +4473,7 @@ struct ContentView: View {
 
     private func copyIPTCMetadataAfterMetadataFlush() {
         guard browserViewModel.selectedImages.count == 1 else {
-            browserViewModel.errorMessage = "Select a single image to copy IPTC metadata from."
+            browserViewModel.errorMessage = String(localized: "Select a single image to copy IPTC metadata from.")
             return
         }
 
@@ -4460,7 +4486,7 @@ struct ContentView: View {
             // buffer still holds the previously selected photo's metadata.
             guard let selectedURL, metadataViewModel.selectedURLs == [selectedURL],
                   !metadataViewModel.isLoading, metadataViewModel.metadata != nil else {
-                browserViewModel.errorMessage = "The selected photo's metadata is still loading. Try Copy IPTC again."
+                browserViewModel.errorMessage = String(localized: "The selected photo's metadata is still loading. Try Copy IPTC again.")
                 return
             }
             source = metadataViewModel.editingMetadata
@@ -4474,13 +4500,13 @@ struct ContentView: View {
 
     private func pasteIPTCMetadataAfterMetadataFlush() {
         guard let copied = browserViewModel.copiedIPTCMetadata else {
-            browserViewModel.errorMessage = "No IPTC metadata copied."
+            browserViewModel.errorMessage = String(localized: "No IPTC metadata copied.")
             return
         }
 
         let selected = browserViewModel.selectedImages
         guard !selected.isEmpty else {
-            browserViewModel.errorMessage = "No images selected."
+            browserViewModel.errorMessage = String(localized: "No images selected.")
             return
         }
 
@@ -4571,8 +4597,8 @@ struct ContentView: View {
                   Set(browserViewModel.selectedImages.map(\.url)) == targetURLs,
                   !metadataViewModel.isLoading, !metadataViewModel.isLoadingBatchMetadata else {
                 metadataViewModel.notice = MetadataPanelNotice(
-                    title: "Template “\(template.name)” was not applied",
-                    detail: ["The selection changed before its metadata finished loading. Apply the template again."],
+                    title: String(localized: "Template “\(template.name)” was not applied"),
+                    detail: [String(localized: "The selection changed before its metadata finished loading. Apply the template again.")],
                     severity: .warning)
                 return
             }
@@ -4865,12 +4891,12 @@ struct ContentView: View {
             if result.hasFailures || result.hasWarnings {
                 DisclosureGroup(isExpanded: $isBatchResultExpanded) {
                     VStack(alignment: .leading, spacing: 2) {
-                        bannerItemFailureSection(label: "Failed", failures: result.failures, folder: result.sourceFolderURL)
-                        bannerFailureSection(label: "Metadata copy failed", names: result.copyFailureFilenames, folder: result.sourceFolderURL)
-                        bannerFailureSection(label: "Caption and keywords not added", names: result.overlayFailureFilenames, folder: result.sourceFolderURL)
-                        bannerPathFailureSection(label: "Temporary files couldn't be removed", paths: result.cleanupFailurePaths)
-                        bannerFailureSection(label: "Used the file's own metadata (XMP file was out of date)", names: result.staleSidecarFilenames, folder: result.sourceFolderURL)
-                        bannerFailureSection(label: "Exported without watermark (image missing)", names: result.missingWatermarkFilenames, folder: result.sourceFolderURL)
+                        bannerItemFailureSection(label: String(localized: "Failed"), failures: result.failures, folder: result.sourceFolderURL)
+                        bannerFailureSection(label: String(localized: "Metadata copy failed"), names: result.copyFailureFilenames, folder: result.sourceFolderURL)
+                        bannerFailureSection(label: String(localized: "Caption and keywords not added"), names: result.overlayFailureFilenames, folder: result.sourceFolderURL)
+                        bannerPathFailureSection(label: String(localized: "Temporary files couldn't be removed"), paths: result.cleanupFailurePaths)
+                        bannerFailureSection(label: String(localized: "Used the file's own metadata (XMP file was out of date)"), names: result.staleSidecarFilenames, folder: result.sourceFolderURL)
+                        bannerFailureSection(label: String(localized: "Exported without watermark (image missing)"), names: result.missingWatermarkFilenames, folder: result.sourceFolderURL)
                     }
                     .padding(.top, 4)
                 } label: {
@@ -5055,7 +5081,7 @@ struct ContentView: View {
                 return
             } catch {
                 isRenderingEditedFolder = false
-                browser.errorMessage = "Failed to read metadata: \(error.localizedDescription)"
+                browser.errorMessage = String(localized: "Failed to read metadata: \(error.localizedDescription)")
                 return
             }
 
@@ -5158,7 +5184,7 @@ struct ContentView: View {
             }
             isBatchResultExpanded = false
             lastBatchResult = BatchOperationResult(
-                title: "Save As",
+                title: String(localized: "Save As"),
                 outcome: outcome,
                 successCount: savedURLsInOrder.count,
                 totalCount: urls.count,
@@ -5211,7 +5237,7 @@ struct ContentView: View {
         if locationMode == .askEveryTime {
             guard let chosen = ExportDestinationPrompt.chooseFolder(
                 startingAt: browserViewModel.currentFolderURL,
-                message: "Choose a destination folder for this RAW archive batch"
+                message: String(localized: "Choose a destination folder for this RAW archive batch")
             ) else { return }
             askedFolder = chosen
         }
@@ -5261,7 +5287,7 @@ struct ContentView: View {
                 }
                 guard case .complete(let installedURL?) = discovery else {
                     isRenderingEditedFolder = false
-                    browser.errorMessage = "Adobe DNG Converter is required for DNG archiving. Install the free converter from Adobe, then try again."
+                    browser.errorMessage = String(localized: "Adobe DNG Converter is required for DNG archiving. Install the free converter from Adobe, then try again.")
                     return
                 }
                 dngConverterURL = installedURL
@@ -5459,33 +5485,37 @@ struct ContentView: View {
     @MainActor
     private func confirmUnsignedC2PAArchive(count: Int) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Archive Files Will Be Unsigned"
-        let noun = count == 1 ? "RAW file contains" : "RAW files contain"
-        alert.informativeText = """
-        \(count) selected \(noun) C2PA Content Credentials. Creating an archive produces a new file, so the original signature cannot simply be copied.
+        alert.messageText = String(localized: "Archive Files Will Be Unsigned")
+        let firstSentence = count == 1
+            ? String(localized: "1 selected RAW file contains C2PA Content Credentials.")
+            : String(localized: "\(count) selected RAW files contain C2PA Content Credentials.")
+        alert.informativeText = firstSentence + " " + String(localized: """
+        Creating an archive produces a new file, so the original signature cannot simply be copied.
 
         No usable signing identity is configured. The archive file will be unsigned and will not carry the original provenance chain. The source RAW remains unchanged.
 
         Configure a certificate or test signature in Settings → Signing to sign archives and link each source as its parent ingredient.
-        """
+        """)
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Archive Unsigned")
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Archive Unsigned"))
         return alert.runModal() == .alertSecondButtonReturn
     }
 
     private func confirmUnredactedRAWArchive(count: Int) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Archive Contains Unredacted Originals"
-        let noun = count == 1 ? "RAW file has" : "RAW files have"
-        alert.informativeText = """
-        \(count) selected \(noun) Anonymizer redactions. This archive contains the unredacted original. Face blurs are kept only as editable settings in the copied XMP.
+        alert.messageText = String(localized: "Archive Contains Unredacted Originals")
+        let firstSentence = count == 1
+            ? String(localized: "1 selected RAW file has Anonymizer redactions.")
+            : String(localized: "\(count) selected RAW files have Anonymizer redactions.")
+        alert.informativeText = firstSentence + " " + String(localized: """
+        This archive contains the unredacted original. Face blurs are kept only as editable settings in the copied XMP.
 
         Don't publish the archive file. Use Export or Save As for a redacted copy.
-        """
+        """)
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Archive Anyway")
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Archive Anyway"))
         return alert.runModal() == .alertSecondButtonReturn
     }
 
@@ -5517,10 +5547,12 @@ struct ContentView: View {
 
         var askedFolders: [Int: URL] = [:]
         for (index, configuration) in exportConfigurations.enumerated() {
-            let exportName = index == 0 ? "primary" : "secondary"
+            let prompt = index == 0
+                ? String(localized: "Choose a destination folder for the primary export")
+                : String(localized: "Choose a destination folder for the secondary export")
             guard case .folder(let chosen) = resolveExportDestination(
                 for: configuration?.locationMode ?? EditedImageRenderer.currentLocationMode,
-                message: "Choose a destination folder for the \(exportName) export"
+                message: prompt
             ) else { return }
             askedFolders[index] = chosen
         }
@@ -5554,7 +5586,7 @@ struct ContentView: View {
                 }
                 if case .failed(let message) = flushOutcome {
                     isRenderingEditedFolder = false
-                    browserViewModel.errorMessage = "Could not save Develop changes before export: \(message)"
+                    browserViewModel.errorMessage = String(localized: "Could not save Develop changes before export: \(message)")
                     return
                 }
             }
@@ -5585,7 +5617,7 @@ struct ContentView: View {
                 return
             } catch {
                 isRenderingEditedFolder = false
-                browserViewModel.errorMessage = "Failed to read metadata for export: \(error.localizedDescription)"
+                browserViewModel.errorMessage = String(localized: "Failed to read metadata for export: \(error.localizedDescription)")
                 return
             }
 
@@ -5621,7 +5653,7 @@ struct ContentView: View {
                 var failureDisplayName: String {
                     var parts: [String] = []
                     if let versionName { parts.append(versionName) }
-                    if isSecondary { parts.append("Secondary") }
+                    if isSecondary { parts.append(String(localized: "Secondary", comment: "Secondary export configuration")) }
                     guard !parts.isEmpty else { return url.lastPathComponent }
                     return "\(url.lastPathComponent) (\(parts.joined(separator: ", ")))"
                 }
@@ -5668,7 +5700,7 @@ struct ContentView: View {
                     _ = try await ExportDirectoryService.shared.ensureDirectory(at: job.outputFolder)
                     createdOutputFolders.append(job.outputFolder)
                 } catch {
-                    browserViewModel.errorMessage = "Failed to create \(job.outputFolder.lastPathComponent) folder: \(error.localizedDescription)"
+                    browserViewModel.errorMessage = String(localized: "Failed to create \(job.outputFolder.lastPathComponent) folder: \(error.localizedDescription)")
                     folderErrors[job.outputFolder.path] = error
                 }
             }
@@ -5776,7 +5808,7 @@ struct ContentView: View {
             }
             isBatchResultExpanded = false
             lastBatchResult = BatchOperationResult(
-                title: "Export",
+                title: String(localized: "Export"),
                 outcome: outcome,
                 successCount: successCount,
                 totalCount: jobs.count,
@@ -6032,7 +6064,7 @@ struct ContentViewModifiers: ViewModifier {
                 browserViewModel.refreshPendingStatusBatch(for: [photoURL])
                 guard metadataViewModel.selectedURLs.contains(photoURL) else { return }
                 guard !metadataViewModel.hasUnpersistedEditorChanges, !metadataViewModel.isSaving else {
-                    metadataViewModel.saveError = "An automation draft was saved for this photo. Your current editor changes remain open; reload and reconcile the pending draft before publishing."
+                    metadataViewModel.saveError = String(localized: "An automation draft was saved for this photo. Your current editor changes remain open; reload and reconcile the pending draft before publishing.")
                     return
                 }
                 metadataViewModel.loadMetadata(for: browserViewModel.selectedImages,
@@ -6098,11 +6130,11 @@ struct ContentViewModifiers: ViewModifier {
                     OperationIssueDetailsPresenter.present(
                         title: attention.title,
                         message: attention.message,
-                        primaryAction: .init(title: "Retry Variable Writes") {
+                        primaryAction: .init(title: String(localized: "Retry Variable Writes")) {
                             metadataViewModel.retryVariableWrites()
                         },
                         secondaryActions: [
-                            .init(title: "Discard Retained", isDestructive: true) {
+                            .init(title: String(localized: "Discard Retained"), isDestructive: true) {
                                 metadataViewModel.discardRetainedVariableWrites(
                                     for: failedURLs.isEmpty ? nil : failedURLs
                                 )
@@ -6189,13 +6221,13 @@ struct ContentViewModifiers: ViewModifier {
         guard !urls.isEmpty else { return }
         let editorPath = AppDefaults.store.string(forKey: UserDefaultsKeys.defaultExternalEditor) ?? ""
         guard !editorPath.isEmpty else {
-            offerExternalEditorSettings("No external editor is set.")
+            offerExternalEditorSettings(String(localized: "No external editor is set."))
             return
         }
         let editorURL = URL(fileURLWithPath: editorPath)
         let editorName = editorURL.deletingPathExtension().lastPathComponent
         guard FileManager.default.fileExists(atPath: editorPath) else {
-            offerExternalEditorSettings("The external editor “\(editorName)” is no longer at \(editorPath).")
+            offerExternalEditorSettings(String(localized: "The external editor “\(editorName)” is no longer at \(editorPath)."))
             return
         }
         guard RedactionPrivacyPrompt.confirmExternalEditor(for: images) else { return }
@@ -6207,7 +6239,7 @@ struct ContentViewModifiers: ViewModifier {
                     configuration: NSWorkspace.OpenConfiguration()
                 )
             } catch {
-                offerExternalEditorSettings("“\(editorName)” could not open the selected photos: \(error.localizedDescription)")
+                offerExternalEditorSettings(String(localized: "“\(editorName)” could not open the selected photos: \(error.localizedDescription)"))
             }
         }
     }
@@ -6217,11 +6249,11 @@ struct ContentViewModifiers: ViewModifier {
     @MainActor
     private func offerExternalEditorSettings(_ message: String) {
         let alert = NSAlert()
-        alert.messageText = "Can’t Open in External Editor"
-        alert.informativeText = message + "\n\nChoose an external editor in Settings."
+        alert.messageText = String(localized: "Can’t Open in External Editor")
+        alert.informativeText = message + "\n\n" + String(localized: "Choose an external editor in Settings.")
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "Open Settings")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "Open Settings"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         if alert.runModal() == .alertFirstButtonReturn {
             // The editor choice lives in General; don't land on whichever tab was last open.
             settingsViewModel.requestedDestination = .general
@@ -6580,11 +6612,11 @@ private struct PrimaryWorkspaceSwitcherView: View {
         let isSelected = activeTab == tab
         return Button(action: action) {
             // Reserve semibold metrics so selecting a tab never shifts sibling labels horizontally.
-            Text(tab.rawValue)
+            Text(tab.displayName)
                 .font(.callout.weight(.semibold))
                 .hidden()
                 .overlay {
-                    Text(tab.rawValue)
+                    Text(tab.displayName)
                         .font(.callout.weight(isSelected ? .semibold : .regular))
                         .foregroundStyle(isSelected ? Color.white : (isDisabled ? Color.secondary.opacity(0.5) : Color.primary))
                 }

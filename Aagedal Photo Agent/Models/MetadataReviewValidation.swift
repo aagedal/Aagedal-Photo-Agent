@@ -19,9 +19,9 @@ nonisolated struct MetadataReviewFieldFailure: Equatable, Sendable, Identifiable
 
     var severityName: String {
         switch severity {
-        case .blocker: "Blocker"
-        case .warning: "Warning"
-        case .information: "Information"
+        case .blocker: String(localized: "Blocker", comment: "Validation severity")
+        case .warning: String(localized: "Warning", comment: "Validation severity")
+        case .information: String(localized: "Information", comment: "Validation severity")
         }
     }
 
@@ -36,7 +36,7 @@ nonisolated struct MetadataReviewFieldFailure: Equatable, Sendable, Identifiable
     /// Used for both persistent on-screen text and the VoiceOver description.
     var accessibleDescription: String {
         let reason = technicalDetail.map { "\(message) \($0)" } ?? message
-        return "\(severityName): \(reason)"
+        return String(localized: "\(severityName): \(reason)", comment: "Validation failure: severity name, then the reason")
     }
 }
 

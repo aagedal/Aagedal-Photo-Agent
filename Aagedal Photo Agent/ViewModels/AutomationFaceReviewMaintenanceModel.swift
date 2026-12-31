@@ -63,10 +63,10 @@ final class AutomationFaceReviewMaintenanceModel {
             let value = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
             guard request == generation, !Task.isCancelled else { return }
             review = value
-            if value.epoch == nil { message = "No face review request archive is retained." }
+            if value.epoch == nil { message = String(localized: "No face review request archive is retained.") }
         } catch {
             guard request == generation, !Task.isCancelled else { return }
-            message = "Face review capacity could not be verified. Retained evidence is unchanged."
+            message = String(localized: "Face review capacity could not be verified. Retained evidence is unchanged.")
         }
     }
 
@@ -89,11 +89,11 @@ final class AutomationFaceReviewMaintenanceModel {
             _ = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
             guard request == generation else { return }
             review = nil
-            message = "Cancelled face review requests removed. The request epoch rotated; awaiting review evidence is retained. Inspect capacity again before another cleanup."
+            message = String(localized: "Cancelled face review requests removed. The request epoch rotated; awaiting review evidence is retained. Inspect capacity again before another cleanup.")
         } catch {
             guard request == generation else { return }
             review = nil
-            message = "Cleanup was not confirmed. Inspect capacity again; changed, stale, or unverifiable evidence is retained."
+            message = String(localized: "Cleanup was not confirmed. Inspect capacity again; changed, stale, or unverifiable evidence is retained.")
         }
     }
 

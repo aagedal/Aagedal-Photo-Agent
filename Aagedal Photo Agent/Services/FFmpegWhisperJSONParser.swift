@@ -52,13 +52,13 @@ nonisolated enum FFmpegWhisperJSONError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .outputTooLarge, .segmentTooLarge, .tooManySegments, .textTooLarge:
-            return "The transcript was too long to use. Try a shorter voice memo."
+            return String(localized: "The transcript was too long to use. Try a shorter voice memo.")
         case .malformedSegment:
-            return "Transcription returned a result the app couldn't read. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible."
+            return String(localized: "Transcription returned a result the app couldn't read. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible.")
         case .invalidTiming:
-            return "Transcription returned a result the app couldn't read. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible."
+            return String(localized: "Transcription returned a result the app couldn't read. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible.")
         case .noSpeech:
-            return "Whisper recognized no speech. Check the voice memo with playback before trying again."
+            return String(localized: "Whisper recognized no speech. Check the voice memo with playback before trying again.")
         }
     }
 }

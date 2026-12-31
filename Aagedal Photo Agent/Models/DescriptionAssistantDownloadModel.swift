@@ -13,20 +13,20 @@ nonisolated enum DescriptionAssistantDownloadModel: String, CaseIterable, Identi
 
     var title: String {
         switch self {
-        case .gemma4_12B: "Gemma 4 12B — Recommended"
-        case .gemma4_E4B: "Gemma 4 E4B — Lightweight"
+        case .gemma4_12B: String(localized: "Gemma 4 12B — Recommended")
+        case .gemma4_E4B: String(localized: "Gemma 4 E4B — Lightweight")
         case .qwen35_9B: "Qwen3.5 9B"
-        case .inkling2Mini: "Inkling-2-Mini — Fast MoE"
-        case .museGlimmer15_30B: "Muse Glimmer 1.5 30B — High quality"
+        case .inkling2Mini: String(localized: "Inkling-2-Mini — Fast MoE")
+        case .museGlimmer15_30B: String(localized: "Muse Glimmer 1.5 30B — High quality")
         }
     }
     var purpose: String {
         switch self {
-        case .gemma4_12B: "Recommended balance of multilingual writing quality and memory use."
-        case .gemma4_E4B: "Lighter Gemma 4 option for Macs with less memory. Writing quality may be lower than 12B."
-        case .qwen35_9B: "A smaller multilingual alternative for grammar and wording assistance."
-        case .inkling2Mini: "Fast 26.4B mixture-of-experts model (3.4B active parameters per token). Needs 32 GB RAM to hold all weights."
-        case .museGlimmer15_30B: "High-quality 30B dense model for polished writing and reasoning. Needs substantially more RAM."
+        case .gemma4_12B: String(localized: "Recommended balance of multilingual writing quality and memory use.")
+        case .gemma4_E4B: String(localized: "Lighter Gemma 4 option for Macs with less memory. Writing quality may be lower than 12B.")
+        case .qwen35_9B: String(localized: "A smaller multilingual alternative for grammar and wording assistance.")
+        case .inkling2Mini: String(localized: "Fast 26.4B mixture-of-experts model (3.4B active parameters per token). Needs 32 GB RAM to hold all weights.")
+        case .museGlimmer15_30B: String(localized: "High-quality 30B dense model for polished writing and reasoning. Needs substantially more RAM.")
         }
     }
 
@@ -40,7 +40,7 @@ nonisolated enum DescriptionAssistantDownloadModel: String, CaseIterable, Identi
         }
     }
     var memoryGuidance: String {
-        "Recommended Mac RAM: \(recommendedMemoryGB) GB or more. Download size is not total memory use."
+        String(localized: "Recommended Mac RAM: \(recommendedMemoryGB) GB or more. Download size is not total memory use.")
     }
     func hasMemoryWarning(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Bool {
         physicalMemory < UInt64(recommendedMemoryGB) * 1_073_741_824

@@ -18,13 +18,13 @@ nonisolated enum FaceMatchDoubt: Equatable, Sendable {
     var explanation: String {
         switch self {
         case .weakResemblance:
-            "Uncertain match: this face only loosely resembles the others in the group."
+            String(localized: "Uncertain match: this face only loosely resembles the others in the group.")
         case .closerTo(let name, _):
-            "Uncertain match: this face looks more like \(name)."
+            String(localized: "Uncertain match: this face looks more like \(name).")
         case .couldBe(let candidates):
             switch candidates.count {
-            case 1: "Unmatched face that looks like \(candidates[0].name)."
-            default: "Unmatched face that looks like \(candidates.map(\.name).joined(separator: " or "))."
+            case 1: String(localized: "Unmatched face that looks like \(candidates[0].name).")
+            default: String(localized: "Unmatched face that looks like \(candidates.map(\.name).formatted(.list(type: .or))).")
             }
         }
     }

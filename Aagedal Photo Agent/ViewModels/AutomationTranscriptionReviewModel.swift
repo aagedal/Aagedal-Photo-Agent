@@ -46,8 +46,8 @@ nonisolated struct AutomationTranscriptionReview: Sendable {
         switch provider {
         case "appleSpeech": "Apple Speech"
         case "whisper": "Whisper"
-        case "customWhisper": "Custom Whisper"
-        default: "Unavailable"
+        case "customWhisper": String(localized: "Custom Whisper")
+        default: String(localized: "Unavailable", comment: "Transcription provider is unavailable")
         }
     }
 }
@@ -332,7 +332,7 @@ final class AutomationTranscriptionReviewModel {
         currentSelectionIdentity = selectionIdentity
         let selectedIdentity = selectionIdentity()
         guard let provider else {
-            executionMessage = "The selected Settings provider is not ready. Complete its setup in Transcription Settings, then review again. No consent was granted."
+            executionMessage = String(localized: "The selected Settings provider is not ready. Complete its setup in Transcription Settings, then review again. No consent was granted.")
             return
         }
         isPreparingExecution = true
@@ -350,7 +350,7 @@ final class AutomationTranscriptionReviewModel {
                 self.isPreparingExecution = false; self.preparationTask = nil
             } catch {
                 guard let self, self.executionGeneration == expected, !Task.isCancelled else { return }
-                self.executionMessage = "Provider review was refused. The current Settings provider, language and options must exactly match this intent and be ready. Photos, authorization or existing reviews may also have changed. No consent was granted. " + error.localizedDescription
+                self.executionMessage = String(localized: "Provider review was refused. The current Settings provider, language and options must exactly match this intent and be ready. Photos, authorization or existing reviews may also have changed. No consent was granted. \(error.localizedDescription)")
                 self.isPreparingExecution = false; self.preparationTask = nil
             }
         }
@@ -383,7 +383,7 @@ final class AutomationTranscriptionReviewModel {
         guard executionConsent, !isRunning, !isPreparingExecution, !isRefreshingEvidence,
               message == nil, let prepared = executionReview, selectedRequest == prepared.request else { return false }
         guard beginExecution() else {
-            executionMessage = "Finish the current transcription before starting this request."
+            executionMessage = String(localized: "Finish the current transcription before starting this request.")
             return false
         }
         invalidateExecutionReview()
@@ -419,21 +419,21 @@ final class AutomationTranscriptionReviewModel {
                         guard terminal.isTerminal else { throw AutomationOperationRegistry.Failure.invalidTransition }
                         polling.cancel(); await polling.value
                         operation = terminal
-                        executionMessage = "Transcription finished: \(terminal.outcome?.rawValue ?? "unknown"). Review saved transcript drafts in Caption; photo metadata requires separate approval."
+                        executionMessage = String(localized: "Transcription finished: \(terminal.outcome?.rawValue ?? "unknown"). Review saved transcript drafts in Caption; photo metadata requires separate approval.")
                         finishExecution(); refreshRequestEvidence(); return
                     } catch {
                         failedWaits += 1
                         if failedWaits >= CaptionVoiceMemoBatchTranscriptionModel.maximumWaitAttempts {
                             polling.cancel(); await polling.value
-                            executionMessage = "Transcription stopped, but its final status could not be read. Check saved transcript drafts in Caption before preparing new work. " + error.localizedDescription
+                            executionMessage = String(localized: "Transcription stopped, but its final status could not be read. Check saved transcript drafts in Caption before preparing new work. \(error.localizedDescription)")
                             finishExecution(); refreshRequestEvidence(); return
                         }
-                        executionMessage = "Transcription status could not be confirmed. Waiting for the provider to stop safely. " + error.localizedDescription
+                        executionMessage = String(localized: "Transcription status could not be confirmed. Waiting for the provider to stop safely. \(error.localizedDescription)")
                         try? await Task.sleep(for: .milliseconds(min(300 << min(failedWaits, 4), 5_000)))
                     }
                 }
             } catch {
-                executionMessage = "Transcription admission could not be confirmed. Inspect retained request and operation evidence before preparing new work. " + error.localizedDescription
+                executionMessage = String(localized: "Transcription admission could not be confirmed. Inspect retained request and operation evidence before preparing new work. \(error.localizedDescription)")
                 finishExecution(); refreshRequestEvidence()
             }
         }
@@ -458,7 +458,7 @@ final class AutomationTranscriptionReviewModel {
         do { try await service.cancelExecution(prepared) }
         catch {
             isRequestingCancellation = false
-            executionMessage = "Cancellation could not be saved. Work is not confirmed stopped. " + error.localizedDescription
+            executionMessage = String(localized: "Cancellation could not be saved. Work is not confirmed stopped. \(error.localizedDescription)")
         }
     }
     private func finishExecution() {
@@ -488,7 +488,7 @@ final class AutomationTranscriptionReviewModel {
                 self.finish()
             } catch {
                 guard let self, self.generation == expected, !Task.isCancelled else { return }
-                self.message = "Transcription requests could not be refreshed. Displayed request statuses may be out of date. Refresh before reviewing or cancelling."
+                self.message = String(localized: "Transcription requests could not be refreshed. Displayed request statuses may be out of date. Refresh before reviewing or cancelling.")
                 self.finish()
             }
         }
@@ -510,7 +510,7 @@ final class AutomationTranscriptionReviewModel {
                 self.finish()
             } catch {
                 guard let self, self.generation == expected, !Task.isCancelled else { return }
-                self.message = "This transcription intent cannot be reviewed. It may be cancelled, expired or changed. Refresh requests and prepare a new preview if needed. No consent was granted."
+                self.message = String(localized: "This transcription intent cannot be reviewed. It may be cancelled, expired or changed. Refresh requests and prepare a new preview if needed. No consent was granted.")
                 self.finish()
             }
         }
@@ -543,7 +543,7 @@ final class AutomationTranscriptionReviewModel {
                 self.finish()
             } catch {
                 guard let self, self.generation == expected, !Task.isCancelled else { return }
-                self.message = "The requested transcription intent cannot be reviewed. It may be cancelled, expired or changed. No consent was granted."
+                self.message = String(localized: "The requested transcription intent cannot be reviewed. It may be cancelled, expired or changed. No consent was granted.")
                 self.finish()
             }
         }
@@ -564,12 +564,12 @@ final class AutomationTranscriptionReviewModel {
                 guard let self, self.generation == expected, !Task.isCancelled else { return }
                 self.requests = requests
                 if cancellationFailed {
-                    self.message = "Cancellation could not be confirmed. Request statuses were refreshed; inspect the retained evidence before retrying."
+                    self.message = String(localized: "Cancellation could not be confirmed. Request statuses were refreshed; inspect the retained evidence before retrying.")
                 }
                 self.finish()
             } catch {
                 guard let self, self.generation == expected, !Task.isCancelled else { return }
-                self.message = "Cancellation and current request status could not be confirmed. Displayed request statuses may be out of date. Refresh before retrying."
+                self.message = String(localized: "Cancellation and current request status could not be confirmed. Displayed request statuses may be out of date. Refresh before retrying.")
                 self.finish()
             }
         }
@@ -587,11 +587,11 @@ final class AutomationTranscriptionReviewModel {
                 let records = try await service.requests()
                 guard let self, self.generation == expected, !Task.isCancelled else { return }
                 self.requests = records
-                if let failure { self.message = "Cancellation could not be confirmed. Retained evidence remains available. " + failure.localizedDescription }
+                if let failure { self.message = String(localized: "Cancellation could not be confirmed. Retained evidence remains available. \(failure.localizedDescription)") }
                 self.finish()
             } catch {
                 guard let self, self.generation == expected, !Task.isCancelled else { return }
-                self.message = "Cancellation and current request status could not be confirmed. Displayed request statuses may be out of date. Refresh before retrying."
+                self.message = String(localized: "Cancellation and current request status could not be confirmed. Displayed request statuses may be out of date. Refresh before retrying.")
                 self.finish()
             }
         }
@@ -619,7 +619,7 @@ final class AutomationTranscriptionReviewModel {
             } catch {
                 guard let self, self.evidenceGeneration == expected, !Task.isCancelled else { return }
                 self.invalidateReview(clearingExecutionMessage: false)
-                self.message = "Transcription requests could not be refreshed. Displayed request statuses may be out of date. Refresh before reviewing or cancelling."
+                self.message = String(localized: "Transcription requests could not be refreshed. Displayed request statuses may be out of date. Refresh before reviewing or cancelling.")
                 self.isRefreshingEvidence = false; self.evidenceTask = nil
             }
         }
@@ -637,7 +637,7 @@ final class AutomationTranscriptionReviewModel {
                 self.isInspectingCapacity = false; self.capacityTask = nil
             } catch {
                 guard let self, self.capacityGeneration == expected, !Task.isCancelled else { return }
-                self.capacityMessage = "Transcription request capacity could not be inspected. " + error.localizedDescription
+                self.capacityMessage = String(localized: "Transcription request capacity could not be inspected. \(error.localizedDescription)")
                 self.isInspectingCapacity = false; self.capacityTask = nil
             }
         }
@@ -654,13 +654,13 @@ final class AutomationTranscriptionReviewModel {
             do {
                 _ = try await service.recoverCancelledCapacity(expectedEpoch: expectedEpoch)
                 guard let self, self.capacityGeneration == expected, !Task.isCancelled else { return }
-                self.capacityMessage = "Removed transcription requests cancelled before admission. Removed requests cannot be retried. New intents need a new request ID and current epoch; retained requests keep their original epoch. No consent was granted."
+                self.capacityMessage = String(localized: "Removed transcription requests cancelled before admission. Removed requests cannot be retried. New intents need a new request ID and current epoch; retained requests keep their original epoch. No consent was granted.")
                 self.isRecoveringCapacity = false; self.capacityTask = nil
                 self.refreshRequestEvidence()
                 self.inspectRequestCapacityPreservingMessage()
             } catch {
                 guard let self, self.capacityGeneration == expected, !Task.isCancelled else { return }
-                self.capacityMessage = "Cleanup could not be confirmed. Review transcription request capacity again before retrying. " + error.localizedDescription
+                self.capacityMessage = String(localized: "Cleanup could not be confirmed. Review transcription request capacity again before retrying. \(error.localizedDescription)")
                 self.isRecoveringCapacity = false; self.capacityTask = nil
                 self.refreshRequestEvidence()
             }
@@ -698,13 +698,13 @@ final class AutomationTranscriptionReviewModel {
 
     nonisolated static func status(_ record: MCPVoiceTranscriptionReviewRequestStore.Record) -> String {
         if record.cancellationRequestedAt != nil && (record.state == .admitted || record.state == .linked) {
-            return "Cancellation requested after admission. Work is not confirmed stopped or completed. Admission and operation evidence remains retained; this request cannot be replayed or removed. Inspect retained operation history."
+            return String(localized: "Cancellation requested after admission. Work is not confirmed stopped or completed. Admission and operation evidence remains retained; this request cannot be replayed or removed. Inspect retained operation history.")
         }
         return switch record.state {
-        case .awaitingReview: "Awaiting native intent and provider review. Explicit native consent is required before transcription can start."
-        case .cancelled: "Cancelled before provider admission. No transcription was started by this request."
-        case .admitted: "Admission evidence is retained, but an operation link is unconfirmed. Work is not confirmed stopped or completed. This request cannot be replayed or removed; inspect retained operation history."
-        case .linked: "Operation linkage is retained. A link does not confirm execution, completion or success. This request cannot be replayed or removed; inspect retained operation history."
+        case .awaitingReview: String(localized: "Awaiting native intent and provider review. Explicit native consent is required before transcription can start.")
+        case .cancelled: String(localized: "Cancelled before provider admission. No transcription was started by this request.")
+        case .admitted: String(localized: "Admission evidence is retained, but an operation link is unconfirmed. Work is not confirmed stopped or completed. This request cannot be replayed or removed; inspect retained operation history.")
+        case .linked: String(localized: "Operation linkage is retained. A link does not confirm execution, completion or success. This request cannot be replayed or removed; inspect retained operation history.")
         }
     }
 }

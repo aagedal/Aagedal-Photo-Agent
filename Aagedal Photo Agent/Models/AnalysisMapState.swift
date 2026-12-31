@@ -9,10 +9,10 @@ nonisolated enum AnalysisMapStyle: String, Codable, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .standard: "Standard"
-        case .muted: "Muted"
-        case .hybrid: "Hybrid"
-        case .satellite: "Satellite"
+        case .standard: String(localized: "Standard")
+        case .muted: String(localized: "Muted")
+        case .hybrid: String(localized: "Hybrid")
+        case .satellite: String(localized: "Satellite")
         case .openStreetMap: "OpenStreetMap"
         }
     }
@@ -128,10 +128,10 @@ nonisolated enum AnalysisLocationEvidenceSource: String, Codable, CaseIterable, 
 
     var displayName: String {
         switch self {
-        case .embeddedGPS: "Embedded GPS"
-        case .manualCoordinates: "Entered coordinates"
-        case .placeSearch: "Place search"
-        case .mapCenter: "Selected on map"
+        case .embeddedGPS: String(localized: "Embedded GPS")
+        case .manualCoordinates: String(localized: "Entered coordinates")
+        case .placeSearch: String(localized: "Place search")
+        case .mapCenter: String(localized: "Selected on map")
         }
     }
 }
@@ -142,8 +142,8 @@ nonisolated enum AnalysisPlaceNameSource: String, Codable, Sendable {
 
     var displayName: String {
         switch self {
-        case .placeSearch: "Place-search result"
-        case .reverseGeocoded: "Reverse-geocoded name"
+        case .placeSearch: String(localized: "Place-search result")
+        case .reverseGeocoded: String(localized: "Reverse-geocoded name")
         }
     }
 }
@@ -198,11 +198,11 @@ nonisolated enum AnalysisMapAnnotationKind: String, Codable, CaseIterable, Senda
 
     var displayName: String {
         switch self {
-        case .marker: "Marker"
-        case .line: "Line"
-        case .shape: "Shape"
-        case .distance: "Distance"
-        case .label: "Label"
+        case .marker: String(localized: "Marker")
+        case .line: String(localized: "Line")
+        case .shape: String(localized: "Shape")
+        case .distance: String(localized: "Distance")
+        case .label: String(localized: "Label", comment: "Map annotation kind: a text label placed on the map")
         }
     }
 }

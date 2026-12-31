@@ -28,9 +28,9 @@ nonisolated struct DevelopTemplateRootedWriteService: Sendable {
         case unsupported, changedEvidence, verification
         var errorDescription: String? {
             switch self {
-            case .unsupported: "This Develop request requires a different physical admission boundary."
-            case .changedEvidence: "The original rooted Develop carriers changed."
-            case .verification: "The rooted Develop publication could not be verified."
+            case .unsupported: String(localized: "This Develop request requires a different physical admission boundary.")
+            case .changedEvidence: String(localized: "The original rooted Develop carriers changed.")
+            case .verification: String(localized: "The rooted Develop publication could not be verified.")
             }
         }
     }

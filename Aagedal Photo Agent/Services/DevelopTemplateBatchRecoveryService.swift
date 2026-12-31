@@ -80,21 +80,26 @@ actor DevelopTemplateBatchRecoveryService {
     private func rootedPhysicalEvidence(_ records: [DevelopTemplateRootedMutationStore.Record]) -> [String] {
         records.flatMap { record in
             record.mutations.map { mutation in
-                let carrier = mutation.carrier == .xmp ? "XMP" : "App metadata"
-                return mutation.installedRevision == nil
-                    ? "\(carrier) prepared; publication may have occurred"
-                    : "\(carrier) installation journal retained; batch verification remains separate"
+                let isXMP = mutation.carrier == .xmp
+                if mutation.installedRevision == nil {
+                    return isXMP
+                        ? String(localized: "XMP prepared; publication may have occurred")
+                        : String(localized: "App metadata prepared; publication may have occurred")
+                }
+                return isXMP
+                    ? String(localized: "XMP installation journal retained; batch verification remains separate")
+                    : String(localized: "App metadata installation journal retained; batch verification remains separate")
             }
         }
     }
 
     private func physicalEvidence(_ photo: [String: Any]) -> [String] {
         var evidence: [String] = []
-        if photo["wroteEmbedded"] as? Bool == true { evidence.append("Embedded metadata written") }
-        if photo["embeddedMayHaveBeenWritten"] as? Bool == true { evidence.append("Embedded metadata may have been written") }
-        if photo["wroteXMP"] as? Bool == true { evidence.append("XMP written") }
-        if photo["committedButUnverifiedJSON"] != nil { evidence.append("App metadata committed; verification incomplete") }
-        if photo["installedRecord"] != nil { evidence.append("Verified app metadata receipt retained") }
+        if photo["wroteEmbedded"] as? Bool == true { evidence.append(String(localized: "Embedded metadata written")) }
+        if photo["embeddedMayHaveBeenWritten"] as? Bool == true { evidence.append(String(localized: "Embedded metadata may have been written")) }
+        if photo["wroteXMP"] as? Bool == true { evidence.append(String(localized: "XMP written")) }
+        if photo["committedButUnverifiedJSON"] != nil { evidence.append(String(localized: "App metadata committed; verification incomplete")) }
+        if photo["installedRecord"] != nil { evidence.append(String(localized: "Verified app metadata receipt retained")) }
         return evidence
     }
 }

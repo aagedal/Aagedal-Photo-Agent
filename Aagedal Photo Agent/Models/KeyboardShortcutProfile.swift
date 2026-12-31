@@ -120,7 +120,7 @@ nonisolated struct KeyboardShortcutChord: Codable, Hashable, Sendable {
 
     var keyLabel: String {
         [
-            "return": "↩", "delete": "⌫", "forwarddelete": "⌦", "escape": "⎋", "space": "Space", "tab": "⇥",
+            "return": "↩", "delete": "⌫", "forwarddelete": "⌦", "escape": "⎋", "space": String(localized: "Space", comment: "Space bar key name"), "tab": "⇥",
             "left": "←", "right": "→", "up": "↑", "down": "↓", "home": "↖", "end": "↘", "pageup": "⇞", "pagedown": "⇟",
         ][key] ?? key.uppercased()
     }
@@ -214,76 +214,76 @@ nonisolated enum KeyboardShortcutCommand: String, CaseIterable, Codable, Sendabl
 
     var displayName: String {
         switch self {
-        case .clearRating: "Clear rating"
-        case .rateOne: "Rate 1 star"
-        case .rateTwo: "Rate 2 stars"
-        case .rateThree: "Rate 3 stars"
-        case .rateFour: "Rate 4 stars"
-        case .rateFive: "Rate 5 stars"
-        case .clearLabel: "Clear color label"
-        case .labelRed: "Set red label"
-        case .labelYellow: "Set yellow label"
-        case .labelGreen: "Set green label"
-        case .labelBlue: "Set blue label"
-        case .labelPurple: "Set purple label"
-        case .labelWhite: "Set white label"
-        case .labelBlack: "Set black label"
-        case .labelTrash: "Set trash label"
-        case .openFolder: "Open Folder"
-        case .showImport: "Import Photos"
-        case .showWebImport: "Import from Web URL"
-        case .backupEditedFiles: "Back Up Edited Files"
-        case .renderSelected: "Render Selected"
-        case .advancedExportSelected: "Advanced Export Selected"
-        case .renderAll: "Render All"
-        case .saveAsJPEG: "Save as JPEG"
-        case .saveAsPNG: "Save as PNG"
-        case .renameSelected: "Rename"
-        case .duplicateSelected: "Duplicate"
-        case .openInEditor: "Open in Editor"
-        case .deleteSelected: "Move to Trash"
-        case .moveRejectedToFolder: "Move Rejected to Folder"
-        case .rotateClockwise: "Rotate Right"
-        case .rotateCounterclockwise: "Rotate Left"
-        case .addNewMask: "Add New Mask"
-        case .removeOrResetSelectedEditLayer: "Remove or Reset Selected Edit Layer"
-        case .autoDraft: "Auto Draft"
-        case .resetAllEdits: "Reset All Edits"
-        case .removeAllIPTC: "Remove All IPTC Metadata"
-        case .processVariablesSelected: "Process Variables"
-        case .processVariablesAll: "Process Variables in All Images"
-        case .writeAllPendingMetadata: "Write All Pending Metadata"
-        case .showTemplatePalette: "Apply Template"
-        case .showVariableReference: "Variable Reference"
-        case .showRawMetadata: "Show Raw Metadata"
-        case .showStructuredKeywords: "Structured Keywords"
-        case .renderAndSignSelected: "Render and Sign Selected"
-        case .copyIPTCMetadata: "Copy IPTC Metadata"
-        case .pasteIPTCMetadata: "Paste IPTC Metadata"
-        case .openCaptionWorkspace: "Caption Workspace"
-        case .selectPreviousImage: "Previous Image"
-        case .selectNextImage: "Next Image"
-        case .toggleHDR: "Toggle HDR"
-        case .scopeWaveform: "Waveform"
-        case .scopeParade: "Parade"
-        case .scopeVectorscope: "Vectorscope"
-        case .scopeGamut: "Gamut"
-        case .toggleGamutClipping: "Toggle Gamut Clipping"
-        case .toggleCleanFeed: "Toggle Clean Feed"
-        case .uploadSelected: "Upload Selected"
-        case .uploadAll: "Upload All"
-        case .newBrowserTab: "New Tab"
-        case .showNextBrowserTab: "Show Next Tab"
-        case .showPreviousBrowserTab: "Show Previous Tab"
-        case .templateOne: "Apply Template 1"
-        case .templateTwo: "Apply Template 2"
-        case .templateThree: "Apply Template 3"
-        case .templateFour: "Apply Template 4"
-        case .templateFive: "Apply Template 5"
-        case .templateSix: "Apply Template 6"
-        case .templateSeven: "Apply Template 7"
-        case .templateEight: "Apply Template 8"
-        case .templateNine: "Apply Template 9"
+        case .clearRating: String(localized: "Clear rating")
+        case .rateOne: String(localized: "Rate 1 star")
+        case .rateTwo: String(localized: "Rate 2 stars")
+        case .rateThree: String(localized: "Rate 3 stars")
+        case .rateFour: String(localized: "Rate 4 stars")
+        case .rateFive: String(localized: "Rate 5 stars")
+        case .clearLabel: String(localized: "Clear color label")
+        case .labelRed: String(localized: "Set red label")
+        case .labelYellow: String(localized: "Set yellow label")
+        case .labelGreen: String(localized: "Set green label")
+        case .labelBlue: String(localized: "Set blue label")
+        case .labelPurple: String(localized: "Set purple label")
+        case .labelWhite: String(localized: "Set white label")
+        case .labelBlack: String(localized: "Set black label")
+        case .labelTrash: String(localized: "Set trash label")
+        case .openFolder: String(localized: "Open Folder")
+        case .showImport: String(localized: "Import Photos")
+        case .showWebImport: String(localized: "Import from Web URL")
+        case .backupEditedFiles: String(localized: "Back Up Edited Files")
+        case .renderSelected: String(localized: "Render Selected")
+        case .advancedExportSelected: String(localized: "Advanced Export Selected")
+        case .renderAll: String(localized: "Render All")
+        case .saveAsJPEG: String(localized: "Save as JPEG")
+        case .saveAsPNG: String(localized: "Save as PNG")
+        case .renameSelected: String(localized: "Rename")
+        case .duplicateSelected: String(localized: "Duplicate")
+        case .openInEditor: String(localized: "Open in Editor")
+        case .deleteSelected: String(localized: "Move to Trash")
+        case .moveRejectedToFolder: String(localized: "Move Rejected to Folder")
+        case .rotateClockwise: String(localized: "Rotate Right")
+        case .rotateCounterclockwise: String(localized: "Rotate Left")
+        case .addNewMask: String(localized: "Add New Mask")
+        case .removeOrResetSelectedEditLayer: String(localized: "Remove or Reset Selected Edit Layer")
+        case .autoDraft: String(localized: "Auto Draft")
+        case .resetAllEdits: String(localized: "Reset All Edits")
+        case .removeAllIPTC: String(localized: "Remove All IPTC Metadata")
+        case .processVariablesSelected: String(localized: "Process Variables")
+        case .processVariablesAll: String(localized: "Process Variables in All Images")
+        case .writeAllPendingMetadata: String(localized: "Write All Pending Metadata")
+        case .showTemplatePalette: String(localized: "Apply Template")
+        case .showVariableReference: String(localized: "Variable Reference")
+        case .showRawMetadata: String(localized: "Show Raw Metadata")
+        case .showStructuredKeywords: String(localized: "Structured Keywords")
+        case .renderAndSignSelected: String(localized: "Render and Sign Selected")
+        case .copyIPTCMetadata: String(localized: "Copy IPTC Metadata")
+        case .pasteIPTCMetadata: String(localized: "Paste IPTC Metadata")
+        case .openCaptionWorkspace: String(localized: "Caption Workspace")
+        case .selectPreviousImage: String(localized: "Previous Image")
+        case .selectNextImage: String(localized: "Next Image")
+        case .toggleHDR: String(localized: "Toggle HDR")
+        case .scopeWaveform: String(localized: "Waveform")
+        case .scopeParade: String(localized: "Parade")
+        case .scopeVectorscope: String(localized: "Vectorscope")
+        case .scopeGamut: String(localized: "Gamut")
+        case .toggleGamutClipping: String(localized: "Toggle Gamut Clipping")
+        case .toggleCleanFeed: String(localized: "Toggle Clean Feed")
+        case .uploadSelected: String(localized: "Upload Selected")
+        case .uploadAll: String(localized: "Upload All")
+        case .newBrowserTab: String(localized: "New Tab")
+        case .showNextBrowserTab: String(localized: "Show Next Tab")
+        case .showPreviousBrowserTab: String(localized: "Show Previous Tab")
+        case .templateOne: String(localized: "Apply Template 1")
+        case .templateTwo: String(localized: "Apply Template 2")
+        case .templateThree: String(localized: "Apply Template 3")
+        case .templateFour: String(localized: "Apply Template 4")
+        case .templateFive: String(localized: "Apply Template 5")
+        case .templateSix: String(localized: "Apply Template 6")
+        case .templateSeven: String(localized: "Apply Template 7")
+        case .templateEight: String(localized: "Apply Template 8")
+        case .templateNine: String(localized: "Apply Template 9")
         }
     }
 
@@ -374,76 +374,76 @@ nonisolated enum KeyboardShortcutCommand: String, CaseIterable, Codable, Sendabl
     /// A few words that fit on a key of the shortcut editor's keyboard.
     var shortTitle: String {
         switch self {
-        case .clearRating: "No Stars"
+        case .clearRating: String(localized: "No Stars", comment: "Short keycap label in the shortcut editor")
         case .rateOne: "★"
         case .rateTwo: "★★"
         case .rateThree: "★★★"
         case .rateFour: "★★★★"
         case .rateFive: "★★★★★"
-        case .clearLabel: "No Label"
-        case .labelRed: "Red"
-        case .labelYellow: "Yellow"
-        case .labelGreen: "Green"
-        case .labelBlue: "Blue"
-        case .labelPurple: "Purple"
-        case .labelWhite: "White"
-        case .labelBlack: "Black"
-        case .labelTrash: "Trash Label"
-        case .openFolder: "Open"
-        case .showImport: "Import"
-        case .showWebImport: "Web Import"
-        case .backupEditedFiles: "Back Up"
-        case .renderSelected: "Render"
-        case .advancedExportSelected: "Adv. Export"
-        case .renderAll: "Render All"
+        case .clearLabel: String(localized: "No Label", comment: "Short keycap label in the shortcut editor")
+        case .labelRed: String(localized: "Red", comment: "Short keycap label in the shortcut editor")
+        case .labelYellow: String(localized: "Yellow", comment: "Short keycap label in the shortcut editor")
+        case .labelGreen: String(localized: "Green", comment: "Short keycap label in the shortcut editor")
+        case .labelBlue: String(localized: "Blue", comment: "Short keycap label in the shortcut editor")
+        case .labelPurple: String(localized: "Purple", comment: "Short keycap label in the shortcut editor")
+        case .labelWhite: String(localized: "White", comment: "Short keycap label in the shortcut editor")
+        case .labelBlack: String(localized: "Black", comment: "Short keycap label in the shortcut editor")
+        case .labelTrash: String(localized: "Trash Label", comment: "Short keycap label in the shortcut editor")
+        case .openFolder: String(localized: "Open", comment: "Short keycap label in the shortcut editor")
+        case .showImport: String(localized: "Import", comment: "Short keycap label in the shortcut editor")
+        case .showWebImport: String(localized: "Web Import", comment: "Short keycap label in the shortcut editor")
+        case .backupEditedFiles: String(localized: "Back Up", comment: "Short keycap label in the shortcut editor")
+        case .renderSelected: String(localized: "Render", comment: "Short keycap label in the shortcut editor")
+        case .advancedExportSelected: String(localized: "Adv. Export", comment: "Short keycap label in the shortcut editor")
+        case .renderAll: String(localized: "Render All", comment: "Short keycap label in the shortcut editor")
         case .saveAsJPEG: "JPEG"
         case .saveAsPNG: "PNG"
-        case .renameSelected: "Rename"
-        case .duplicateSelected: "Duplicate"
-        case .openInEditor: "Editor"
-        case .deleteSelected: "Trash"
-        case .moveRejectedToFolder: "Move Rejects"
-        case .rotateClockwise: "Rotate ↻"
-        case .rotateCounterclockwise: "Rotate ↺"
-        case .addNewMask: "New Mask"
-        case .removeOrResetSelectedEditLayer: "Remove Layer"
-        case .autoDraft: "Auto Draft"
-        case .resetAllEdits: "Reset Edits"
-        case .removeAllIPTC: "Strip IPTC"
-        case .processVariablesSelected: "Variables"
-        case .processVariablesAll: "Variables All"
-        case .writeAllPendingMetadata: "Write Pending"
-        case .showTemplatePalette: "Templates"
-        case .showVariableReference: "Var. Reference"
-        case .showRawMetadata: "Raw Metadata"
-        case .showStructuredKeywords: "Keywords"
-        case .renderAndSignSelected: "Render & Sign"
-        case .copyIPTCMetadata: "Copy IPTC"
-        case .pasteIPTCMetadata: "Paste IPTC"
-        case .openCaptionWorkspace: "Captions"
-        case .selectPreviousImage: "Prev Image"
-        case .selectNextImage: "Next Image"
+        case .renameSelected: String(localized: "Rename", comment: "Short keycap label in the shortcut editor")
+        case .duplicateSelected: String(localized: "Duplicate", comment: "Short keycap label in the shortcut editor")
+        case .openInEditor: String(localized: "Editor", comment: "Short keycap label in the shortcut editor")
+        case .deleteSelected: String(localized: "Trash", comment: "Short keycap label in the shortcut editor")
+        case .moveRejectedToFolder: String(localized: "Move Rejects", comment: "Short keycap label in the shortcut editor")
+        case .rotateClockwise: String(localized: "Rotate ↻", comment: "Short keycap label in the shortcut editor")
+        case .rotateCounterclockwise: String(localized: "Rotate ↺", comment: "Short keycap label in the shortcut editor")
+        case .addNewMask: String(localized: "New Mask", comment: "Short keycap label in the shortcut editor")
+        case .removeOrResetSelectedEditLayer: String(localized: "Remove Layer", comment: "Short keycap label in the shortcut editor")
+        case .autoDraft: String(localized: "Auto Draft", comment: "Short keycap label in the shortcut editor")
+        case .resetAllEdits: String(localized: "Reset Edits", comment: "Short keycap label in the shortcut editor")
+        case .removeAllIPTC: String(localized: "Strip IPTC", comment: "Short keycap label in the shortcut editor")
+        case .processVariablesSelected: String(localized: "Variables", comment: "Short keycap label in the shortcut editor")
+        case .processVariablesAll: String(localized: "Variables All", comment: "Short keycap label in the shortcut editor")
+        case .writeAllPendingMetadata: String(localized: "Write Pending", comment: "Short keycap label in the shortcut editor")
+        case .showTemplatePalette: String(localized: "Templates", comment: "Short keycap label in the shortcut editor")
+        case .showVariableReference: String(localized: "Var. Reference", comment: "Short keycap label in the shortcut editor")
+        case .showRawMetadata: String(localized: "Raw Metadata", comment: "Short keycap label in the shortcut editor")
+        case .showStructuredKeywords: String(localized: "Keywords", comment: "Short keycap label in the shortcut editor")
+        case .renderAndSignSelected: String(localized: "Render & Sign", comment: "Short keycap label in the shortcut editor")
+        case .copyIPTCMetadata: String(localized: "Copy IPTC", comment: "Short keycap label in the shortcut editor")
+        case .pasteIPTCMetadata: String(localized: "Paste IPTC", comment: "Short keycap label in the shortcut editor")
+        case .openCaptionWorkspace: String(localized: "Captions", comment: "Short keycap label in the shortcut editor")
+        case .selectPreviousImage: String(localized: "Prev Image", comment: "Short keycap label in the shortcut editor")
+        case .selectNextImage: String(localized: "Next Image", comment: "Short keycap label in the shortcut editor")
         case .toggleHDR: "HDR"
-        case .scopeWaveform: "Waveform"
-        case .scopeParade: "Parade"
-        case .scopeVectorscope: "Vectorscope"
-        case .scopeGamut: "Gamut"
-        case .toggleGamutClipping: "Gamut Clip"
-        case .toggleCleanFeed: "Clean Feed"
-        case .uploadSelected: "Upload"
-        case .uploadAll: "Upload All"
-        case .newBrowserTab: "New Tab"
-        case .showNextBrowserTab: "Next Tab"
-        case .showPreviousBrowserTab: "Prev Tab"
-        case .templateOne: "Template 1"
-        case .templateTwo: "Template 2"
-        case .templateThree: "Template 3"
-        case .templateFour: "Template 4"
-        case .templateFive: "Template 5"
-        case .templateSix: "Template 6"
-        case .templateSeven: "Template 7"
-        case .templateEight: "Template 8"
-        case .templateNine: "Template 9"
+        case .scopeWaveform: String(localized: "Waveform", comment: "Short keycap label in the shortcut editor")
+        case .scopeParade: String(localized: "Parade", comment: "Short keycap label in the shortcut editor")
+        case .scopeVectorscope: String(localized: "Vectorscope", comment: "Short keycap label in the shortcut editor")
+        case .scopeGamut: String(localized: "Gamut", comment: "Short keycap label in the shortcut editor")
+        case .toggleGamutClipping: String(localized: "Gamut Clip", comment: "Short keycap label in the shortcut editor")
+        case .toggleCleanFeed: String(localized: "Clean Feed", comment: "Short keycap label in the shortcut editor")
+        case .uploadSelected: String(localized: "Upload", comment: "Short keycap label in the shortcut editor")
+        case .uploadAll: String(localized: "Upload All", comment: "Short keycap label in the shortcut editor")
+        case .newBrowserTab: String(localized: "New Tab", comment: "Short keycap label in the shortcut editor")
+        case .showNextBrowserTab: String(localized: "Next Tab", comment: "Short keycap label in the shortcut editor")
+        case .showPreviousBrowserTab: String(localized: "Prev Tab", comment: "Short keycap label in the shortcut editor")
+        case .templateOne: String(localized: "Template 1", comment: "Short keycap label in the shortcut editor")
+        case .templateTwo: String(localized: "Template 2", comment: "Short keycap label in the shortcut editor")
+        case .templateThree: String(localized: "Template 3", comment: "Short keycap label in the shortcut editor")
+        case .templateFour: String(localized: "Template 4", comment: "Short keycap label in the shortcut editor")
+        case .templateFive: String(localized: "Template 5", comment: "Short keycap label in the shortcut editor")
+        case .templateSix: String(localized: "Template 6", comment: "Short keycap label in the shortcut editor")
+        case .templateSeven: String(localized: "Template 7", comment: "Short keycap label in the shortcut editor")
+        case .templateEight: String(localized: "Template 8", comment: "Short keycap label in the shortcut editor")
+        case .templateNine: String(localized: "Template 9", comment: "Short keycap label in the shortcut editor")
         }
     }
 
@@ -522,17 +522,17 @@ nonisolated enum KeyboardShortcutCategory: String, CaseIterable, Identifiable, S
 
     var title: String {
         switch self {
-        case .ratingAndLabel: "Rating & Label"
-        case .file: "File"
-        case .browser: "Browser"
-        case .image: "Image"
-        case .metadata: "Metadata"
-        case .templates: "Templates"
-        case .develop: "Develop"
-        case .export: "Export"
-        case .view: "View"
-        case .scopes: "Scopes"
-        case .upload: "Upload"
+        case .ratingAndLabel: String(localized: "Rating & Label")
+        case .file: String(localized: "File")
+        case .browser: String(localized: "Browser")
+        case .image: String(localized: "Image")
+        case .metadata: String(localized: "Metadata")
+        case .templates: String(localized: "Templates")
+        case .develop: String(localized: "Develop")
+        case .export: String(localized: "Export")
+        case .view: String(localized: "View")
+        case .scopes: String(localized: "Scopes")
+        case .upload: String(localized: "Upload")
         }
     }
 }
@@ -631,10 +631,12 @@ nonisolated struct KeyboardShortcutProfile: Codable, Equatable, Sendable {
         for command: KeyboardShortcutCommand,
         slot: Int = 0
     ) -> String? {
-        guard (0..<Self.slotCount).contains(slot) else { return "Each command has a shortcut and an alternate." }
+        guard (0..<Self.slotCount).contains(slot) else { return String(localized: "Each command has a shortcut and an alternate.") }
         if let error = KeyboardShortcutProfiles.validationError(chord, for: command) { return error }
         if let other = conflict(for: chord, command: command, slot: slot) {
-            return other == command ? "Already this command’s other shortcut." : "Already assigned to \(other.displayName)."
+            return other == command
+                ? String(localized: "Already this command’s other shortcut.")
+                : String(localized: "Already assigned to \(other.displayName).")
         }
         return nil
     }
@@ -718,6 +720,21 @@ nonisolated enum KeyboardShortcutPreset: String, CaseIterable, Codable, Identifi
     }
 
     static func named(_ name: String) -> Self? { allCases.first { $0.displayName == name } }
+
+    /// Name shown in the UI. `displayName` stays English because presets are saved
+    /// and looked up by that exact name.
+    var localizedTitle: String {
+        switch self {
+        case .photoAgent: "Photo Agent"
+        case .photoMechanicLike: String(localized: "Photo Mechanic-like", comment: "Keyboard shortcut preset modelled on Photo Mechanic")
+        case .bridgeLike: String(localized: "Bridge-like", comment: "Keyboard shortcut preset modelled on Adobe Bridge")
+        }
+    }
+
+    /// Localized title for a saved preset name; user presets are shown as named.
+    static func localizedTitle(forName name: String) -> String {
+        named(name)?.localizedTitle ?? name
+    }
 }
 
 nonisolated enum KeyboardShortcutProfiles {
@@ -735,15 +752,15 @@ nonisolated enum KeyboardShortcutProfiles {
     /// Single-letter gestures that Develop, Full Screen and Comparison handle before any
     /// profile lookup, as (short keycap title, explanation).
     static let workspaceGestures: [String: (title: String, detail: String)] = [
-        "c": ("Crop / Compare", "Develop toggles crop; Full Screen opens Comparison"),
-        "j": ("Radial Mask", "Develop adds a radial mask"),
-        "b": ("Brush", "Develop toggles the brush tool"),
-        "z": ("Zoom", "Develop and Full Screen toggle zoom"),
-        "m": ("Before / After", "Develop shows the original while held"),
-        "d": ("Disable Edits", "Develop and Full Screen hide adjustments while held"),
-        "h": ("Hide UI", "Full Screen hides the interface"),
-        "f": ("Faces", "Full Screen shows face rectangles"),
-        "e": ("Edits", "Full Screen toggles edit rendering"),
+        "c": (String(localized: "Crop / Compare"), String(localized: "Develop toggles crop; Full Screen opens Comparison")),
+        "j": (String(localized: "Radial Mask"), String(localized: "Develop adds a radial mask")),
+        "b": (String(localized: "Brush"), String(localized: "Develop toggles the brush tool")),
+        "z": (String(localized: "Zoom"), String(localized: "Develop and Full Screen toggle zoom")),
+        "m": (String(localized: "Before / After"), String(localized: "Develop shows the original while held")),
+        "d": (String(localized: "Disable Edits"), String(localized: "Develop and Full Screen hide adjustments while held")),
+        "h": (String(localized: "Hide UI"), String(localized: "Full Screen hides the interface")),
+        "f": (String(localized: "Faces"), String(localized: "Full Screen shows face rectangles")),
+        "e": (String(localized: "Edits"), String(localized: "Full Screen toggles edit rendering")),
     ]
 
     /// Why no command may use this chord: macOS, text entry, window controls and fixed
@@ -763,75 +780,81 @@ nonisolated enum KeyboardShortcutProfiles {
         let withoutShift = modifiers.subtracting(.shift)
         switch key {
         case "return":
-            return ("Return", "Reserved for text entry, opening files in the default app and Caption advance shortcuts")
+            return (String(localized: "Return"), String(localized: "Reserved for text entry, opening files in the default app and Caption advance shortcuts"))
         case "space":
             return withoutShift.isEmpty
-                ? ("Full Screen / Pan", "Reserved for Full Screen and the Develop hand tool")
-                : ("Input / Spotlight", "Reserved for macOS input sources and Spotlight")
+                ? (String(localized: "Full Screen / Pan"), String(localized: "Reserved for Full Screen and the Develop hand tool"))
+                : (String(localized: "Input / Spotlight"), String(localized: "Reserved for macOS input sources and Spotlight"))
         case "tab":
-            return ("Focus", "Reserved for keyboard focus, app switching and Comparison")
+            return (String(localized: "Focus"), String(localized: "Reserved for keyboard focus, app switching and Comparison"))
         case "escape":
-            return ("Cancel", "Reserved for cancelling and leaving workspaces")
+            return (String(localized: "Cancel"), String(localized: "Reserved for cancelling and leaving workspaces"))
         case _ where KeyboardShortcutChord.navigationKeys.contains(key):
-            if withoutShift.isEmpty { return ("Navigate", "Reserved for moving and extending the selection") }
+            if withoutShift.isEmpty { return (String(localized: "Navigate"), String(localized: "Reserved for moving and extending the selection")) }
             if withoutShift.contains(.control) && withoutShift.subtracting(.control).isEmpty {
-                return ("Spaces", "Reserved for macOS Spaces and Mission Control")
+                return (String(localized: "Spaces"), String(localized: "Reserved for macOS Spaces and Mission Control"))
             }
             if !withoutShift.contains(.control) && withoutShift.rawValue.nonzeroBitCount == 1 {
-                return ("Text Navigation", "Reserved for moving the insertion point in text")
+                return (String(localized: "Text Navigation"), String(localized: "Reserved for moving the insertion point in text"))
             }
         case "delete", "forwarddelete":
             if withoutShift.isEmpty || modifiers == .option {
-                return ("Delete", "Reserved for deleting text and the focused Comparison photo")
+                return (String(localized: "Delete"), String(localized: "Reserved for deleting text and the focused Comparison photo"))
             }
         case "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8":
             if modifiers == .control {
-                return ("Keyboard Navigation", "Reserved for macOS keyboard navigation, such as ⌃F2 for the menu bar")
+                return (String(localized: "Keyboard Navigation"), String(localized: "Reserved for macOS keyboard navigation, such as ⌃F2 for the menu bar"))
             }
             if key == "f5", modifiers == .command || modifiers == [.command, .option] {
-                return ("VoiceOver", "Reserved for VoiceOver and Accessibility Shortcuts")
+                return (String(localized: "VoiceOver"), String(localized: "Reserved for VoiceOver and Accessibility Shortcuts"))
             }
         case "f11":
-            if modifiers.isEmpty { return ("Show Desktop", "Reserved for macOS Show Desktop") }
+            if modifiers.isEmpty { return (String(localized: "Show Desktop"), String(localized: "Reserved for macOS Show Desktop")) }
         default:
             break
         }
         if modifiers.contains(.command) {
-            if key == "q" { return ("Quit", "Reserved for Quit and macOS session controls") }
+            if key == "q" { return (String(localized: "Quit"), String(localized: "Reserved for Quit and macOS session controls")) }
             if modifiers == .command {
-                let standard = ["a": "Select All", "c": "Copy", "x": "Cut", "v": "Paste", "z": "Undo",
-                                "w": "Close", "h": "Hide", "m": "Minimize", "f": "Full Screen", ",": "Settings", "`": "Next Window"]
+                let standard = [
+                    "a": String(localized: "Select All"), "c": String(localized: "Copy"),
+                    "x": String(localized: "Cut"), "v": String(localized: "Paste"),
+                    "z": String(localized: "Undo"), "w": String(localized: "Close"),
+                    "h": String(localized: "Hide"), "m": String(localized: "Minimize"),
+                    "f": String(localized: "Full Screen"), ",": String(localized: "Settings"),
+                    "`": String(localized: "Next Window"),
+                ]
                 if let title = standard[key] {
-                    return (title, "Reserved for text editing, window controls or full screen")
+                    return (title, String(localized: "Reserved for text editing, window controls or full screen"))
                 }
             }
             if modifiers == [.command, .shift] {
-                if key == "z" { return ("Redo", "Reserved for Redo") }
-                if key == "v" { return ("Paste + Crop", "Reserved for Develop paste with crop") }
-                if ["3", "4", "5"].contains(key) { return ("Screenshot", "Reserved for macOS screenshots") }
+                if key == "z" { return (String(localized: "Redo"), String(localized: "Reserved for Redo")) }
+                if key == "v" { return (String(localized: "Paste + Crop"), String(localized: "Reserved for Develop paste with crop")) }
+                if ["3", "4", "5"].contains(key) { return (String(localized: "Screenshot"), String(localized: "Reserved for macOS screenshots")) }
             }
             // Help is ⌘? on every layout: Shift-/ on U.S. keyboards, Shift-+ on Norwegian ones.
             if key == "?" || (["/", "+"].contains(key) && modifiers == [.command, .shift]) {
-                return ("Help", "Reserved for the Help menu")
+                return (String(localized: "Help"), String(localized: "Reserved for the Help menu"))
             }
             if modifiers == [.command, .option] {
-                if ["w", "h", "m"].contains(key) { return ("Window", "Reserved for macOS window controls") }
-                if key == "d" { return ("Dock", "Reserved for showing and hiding the Dock") }
-                if key == "k" { return ("Shortcuts", "Opens the keyboard shortcut editor") }
+                if ["w", "h", "m"].contains(key) { return (String(localized: "Window"), String(localized: "Reserved for macOS window controls")) }
+                if key == "d" { return (String(localized: "Dock"), String(localized: "Reserved for showing and hiding the Dock")) }
+                if key == "k" { return (String(localized: "Shortcuts"), String(localized: "Opens the keyboard shortcut editor")) }
             }
             if modifiers == [.command, .control] && ["f", "q"].contains(key) {
-                return ("System", "Reserved for macOS full screen and Lock Screen")
+                return (String(localized: "System"), String(localized: "Reserved for macOS full screen and Lock Screen"))
             }
         }
         if withoutShift == .control, chord.isCharacterKey, key.unicodeScalars.allSatisfy(CharacterSet.letters.contains) {
-            return ("Text Editing", "Reserved for Control-key text editing, such as ⌃A and ⌃E")
+            return (String(localized: "Text Editing"), String(localized: "Reserved for Control-key text editing, such as ⌃A and ⌃E"))
         }
         if withoutShift.isEmpty, let gesture = workspaceGestures[key] {
-            return (gesture.title, "Reserved for a workspace gesture: \(gesture.detail)")
+            return (gesture.title, String(localized: "Reserved for a workspace gesture: \(gesture.detail)"))
         }
         if modifiers == .option {
-            if key == "s" { return ("Scaling", "Reserved for Full Screen’s scaling filter") }
-            if key == "m" { return ("Embedded / XMP", "Reserved for switching the embedded and XMP reference") }
+            if key == "s" { return (String(localized: "Scaling"), String(localized: "Reserved for Full Screen’s scaling filter")) }
+            if key == "m" { return (String(localized: "Embedded / XMP"), String(localized: "Reserved for switching the embedded and XMP reference")) }
         }
         return nil
     }
@@ -841,19 +864,19 @@ nonisolated enum KeyboardShortcutProfiles {
         if let reservation = reservation(for: chord) { return reservation }
         if builtInBindings.contains(KeyboardShortcutBinding(command: command, chord: chord)) { return nil }
         guard chord.isCharacterKey || chord.isNamedKey else {
-            return "Use a letter, digit, punctuation, F1–F12 or a named key."
+            return String(localized: "Use a letter, digit, punctuation, F1–F12 or a named key.")
         }
         if chord.isFunctionKey { return nil }
         // The culling routers match the typed character, so named keys never reach them.
         if command.isCulling, !chord.isCharacterKey {
-            return "Ratings and labels use a letter, digit, punctuation or F1–F12 key."
+            return String(localized: "Ratings and labels use a letter, digit, punctuation or F1–F12 key.")
         }
         // Bare culling keys are focus-aware: the routers skip them while text is being typed.
         if command.isCulling, chord.isCharacterKey, chord.modifiers.isSubset(of: .shift) { return nil }
         guard chord.modifiers.contains(.command) || chord.modifiers.contains(.control) else {
             return command.isCulling
-                ? "Use a key on its own or with Shift, Command or Control. Option alone types special characters."
-                : "Include Command or Control so the shortcut never interrupts typing."
+                ? String(localized: "Use a key on its own or with Shift, Command or Control. Option alone types special characters.")
+                : String(localized: "Include Command or Control so the shortcut never interrupts typing.")
         }
         return nil
     }
@@ -992,7 +1015,9 @@ final class KeyboardShortcutProfileRegistry {
     var skippedOnLoadNote: String? {
         guard skippedOnLoad > 0 else { return nil }
         let one = skippedOnLoad == 1
-        return "\(skippedOnLoad) shortcut\(one ? "" : "s") saved in “\(skippedOnLoadPreset)” \(one ? "was" : "were") left out because this version reserves or already uses \(one ? "it" : "them")."
+        return one
+            ? String(localized: "1 shortcut saved in “\(skippedOnLoadPreset)” was left out because this version reserves or already uses it.")
+            : String(localized: "\(skippedOnLoad) shortcuts saved in “\(skippedOnLoadPreset)” were left out because this version reserves or already uses them.")
     }
 
     /// Presets resolved once rather than on every `isModified` read; an entry is reused only
@@ -1177,9 +1202,9 @@ final class KeyboardShortcutProfileRegistry {
     @discardableResult
     func savePreset(named rawName: String) -> String? {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return "Enter a name for the preset." }
+        guard !name.isEmpty else { return String(localized: "Enter a name for the preset.") }
         guard KeyboardShortcutPreset.named(name) == nil else {
-            return "“\(name)” is a built-in preset. Choose another name."
+            return String(localized: "“\(name)” is a built-in preset. Choose another name.")
         }
         let preset = KeyboardShortcutUserPreset(name: name, shortcuts: selectedProfile.savedForm)
         if let index = presets.firstIndex(where: { $0.name == name }) { presets[index] = preset } else { presets.append(preset) }
@@ -1192,9 +1217,9 @@ final class KeyboardShortcutProfileRegistry {
     @discardableResult
     func renamePreset(_ oldName: String, to rawName: String) -> String? {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let index = presets.firstIndex(where: { $0.name == oldName }) else { return "Built-in presets cannot be renamed." }
-        guard !name.isEmpty else { return "Enter a name for the preset." }
-        guard name == oldName || !presetNames.contains(name) else { return "A preset named “\(name)” already exists." }
+        guard let index = presets.firstIndex(where: { $0.name == oldName }) else { return String(localized: "Built-in presets cannot be renamed.") }
+        guard !name.isEmpty else { return String(localized: "Enter a name for the preset.") }
+        guard name == oldName || !presetNames.contains(name) else { return String(localized: "A preset named “\(name)” already exists.") }
         presets[index].name = name
         if activePresetName == oldName {
             activePresetName = name
@@ -1255,8 +1280,8 @@ nonisolated enum CaptionAdvanceShortcutCommand: String, CaseIterable, Codable, S
 
     var displayName: String {
         switch self {
-        case .saveAndNext: "Save & Next"
-        case .writeAndNext: "Write & Next"
+        case .saveAndNext: String(localized: "Save & Next")
+        case .writeAndNext: String(localized: "Write & Next")
         }
     }
 }
@@ -1466,6 +1491,6 @@ extension KeyboardShortcutProfileRegistry {
     /// A template slot's chord in the active profile; users can rebind the default ⌃1–⌃9.
     func templateShortcutDisplayName(slot: Int) -> String {
         KeyboardShortcutCommand.templateCommand(slot: slot)
-            .flatMap { selectedProfile.menuChord(for: $0) }?.displayName ?? "Slot \(slot) (no shortcut)"
+            .flatMap { selectedProfile.menuChord(for: $0) }?.displayName ?? String(localized: "Slot \(slot) (no shortcut)")
     }
 }

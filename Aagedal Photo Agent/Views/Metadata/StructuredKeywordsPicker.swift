@@ -38,11 +38,11 @@ struct StructuredKeywordsPicker: View {
     var supportsTitles: Bool = false
 
     /// Placeholder shown in the search field.
-    var searchPrompt: String = "Search keywords or synonyms…"
+    var searchPrompt: String = String(localized: "Search keywords or synonyms…")
     /// Title shown when no tree file is loaded.
-    var emptyTitle: String = "No active structured keywords"
+    var emptyTitle: String = String(localized: "No active structured keywords")
     /// Subtitle pointing the user at the relevant Settings location.
-    var emptySubtitle: String = "Enable or add a list in Settings → Keywords → Structured Keywords."
+    var emptySubtitle: String = String(localized: "Enable or add a list in Settings → Keywords → Structured Keywords.")
 
     @State private var searchText: String = ""
     @State private var feedback: Feedback?
@@ -587,7 +587,7 @@ struct StructuredKeywordsPicker: View {
         let path = StructuredKeywordPath(ancestors: ancestors, node: node)
         let category = service.categoryActivation(for: path)
         guard !category.isEmpty else {
-            feedback = Feedback(message: "No entries inside \(node.name)", kind: .noAction)
+            feedback = Feedback(message: String(localized: "No entries inside \(node.name)"), kind: .noAction)
             return
         }
         if let onAddCategory {
@@ -596,8 +596,10 @@ struct StructuredKeywordsPicker: View {
             onAddKeywords(category.entries.map(\.name))
         }
         let count = category.entries.count
-        let noun = count == 1 ? "person" : "people"
-        feedback = Feedback(message: "Added \(count) \(noun) from \(category.categoryName)", kind: .added)
+        let message = count == 1
+            ? String(localized: "Added \(count) person from \(category.categoryName)")
+            : String(localized: "Added \(count) people from \(category.categoryName)")
+        feedback = Feedback(message: message, kind: .added)
     }
 
     private func activate(_ node: StructuredKeyword, ancestors: [StructuredKeyword]) {
@@ -623,7 +625,7 @@ struct StructuredKeywordsPicker: View {
         }
         let detailValues = activation.values + (supportsRelatedKeywords ? sideKeywords.map { "#\($0)" } : [])
         let detail = detailValues.joined(separator: ", ")
-        feedback = Feedback(message: "Added: \(detail)", kind: .added)
+        feedback = Feedback(message: String(localized: "Added: \(detail)"), kind: .added)
     }
 }
 

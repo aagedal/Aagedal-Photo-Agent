@@ -17,9 +17,9 @@ private enum KnownPeopleSortMode: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .name: return "Name"
-        case .dateAdded: return "Date Added"
-        case .dateUpdated: return "Date Updated"
+        case .name: return String(localized: "Name")
+        case .dateAdded: return String(localized: "Date Added")
+        case .dateUpdated: return String(localized: "Date Updated")
         }
     }
 }
@@ -410,14 +410,14 @@ struct ExpandedKnownPeopleView: View {
             do {
                 let count = try await KnownPeopleService.shared.importFromZip(sourceURL: url)
                 isLegacyImporting = false
-                importExportMessage = "Legacy ZIP added \(count) people"
+                importExportMessage = String(localized: "Legacy ZIP added \(count) people")
                 loadPeople()
 
                 try? await Task.sleep(for: .seconds(3))
                 importExportMessage = nil
             } catch {
                 isLegacyImporting = false
-                importExportMessage = "Legacy import failed: \(error.localizedDescription)"
+                importExportMessage = String(localized: "Legacy import failed: \(error.localizedDescription)")
             }
         }
     }
@@ -432,14 +432,14 @@ struct ExpandedKnownPeopleView: View {
             do {
                 try await KnownPeopleService.shared.exportToZip(destinationURL: url)
                 isLegacyExporting = false
-                importExportMessage = "Legacy ZIP export complete"
+                importExportMessage = String(localized: "Legacy ZIP export complete")
                 loadPeople()
 
                 try? await Task.sleep(for: .seconds(3))
                 importExportMessage = nil
             } catch {
                 isLegacyExporting = false
-                importExportMessage = "Legacy export failed: \(error.localizedDescription)"
+                importExportMessage = String(localized: "Legacy export failed: \(error.localizedDescription)")
             }
         }
     }
@@ -589,7 +589,7 @@ struct PersonListRow: View {
                         .lineLimit(1)
                 }
 
-                Text("\(person.embeddings.count) sample\(person.embeddings.count == 1 ? "" : "s")")
+                Text(person.embeddings.count == 1 ? "1 sample" : "\(person.embeddings.count) samples")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }

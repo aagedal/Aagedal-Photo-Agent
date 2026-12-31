@@ -320,11 +320,11 @@ nonisolated enum DisplayImageTransformError: Error, Equatable, LocalizedError, S
     var errorDescription: String? {
         switch self {
         case let .invalidSourcePixelSize(width, height):
-            "Source pixel dimensions must be positive (received \(width) × \(height))."
+            String(localized: "Source pixel dimensions must be positive (received \(width) × \(height)).")
         case let .invalidDevelopedCrop(rect):
-            "Developed crop dimensions must be positive and finite (received \(rect))."
+            String(localized: "Developed crop dimensions must be positive and finite (received \(rect)).")
         case let .invalidStraightenAngle(angle):
-            "Straighten angle must be finite (received \(angle))."
+            String(localized: "Straighten angle must be finite (received \(angle)).")
         }
     }
 }

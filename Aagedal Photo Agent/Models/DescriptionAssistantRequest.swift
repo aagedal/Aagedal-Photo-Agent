@@ -6,6 +6,14 @@ nonisolated enum DescriptionAssistantAction: String, CaseIterable, Identifiable,
     case wording = "Improve wording"
     case writeFromImage = "Write from image"
     var id: String { rawValue }
+    /// Shown in the UI; `rawValue` is a stable identifier.
+    var displayName: String {
+        switch self {
+        case .grammar: String(localized: "Correct grammar")
+        case .wording: String(localized: "Improve wording")
+        case .writeFromImage: String(localized: "Write from image")
+        }
+    }
 }
 
 nonisolated enum DescriptionAssistantLanguage: String, CaseIterable, Identifiable, Sendable {
@@ -13,6 +21,14 @@ nonisolated enum DescriptionAssistantLanguage: String, CaseIterable, Identifiabl
     case nynorsk = "Nynorsk"
     case english = "English"
     var id: String { rawValue }
+    /// Shown in the UI; `rawValue` is persisted and is also the language name given to the model.
+    var displayName: String {
+        switch self {
+        case .bokmal: String(localized: "Bokmål", comment: "Norwegian Bokmål caption language")
+        case .nynorsk: String(localized: "Nynorsk", comment: "Norwegian Nynorsk caption language")
+        case .english: String(localized: "English", comment: "Caption language")
+        }
+    }
     var localeIdentifier: String {
         switch self {
         case .bokmal: "nb"
@@ -48,8 +64,8 @@ nonisolated enum DescriptionAssistantProvider: String, CaseIterable, Identifiabl
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .localModel: "Local GGUF / MLX model"
-        case .appleFoundationModels: "Apple Foundation Models"
+        case .localModel: String(localized: "Local GGUF / MLX model")
+        case .appleFoundationModels: String(localized: "Apple Foundation Models")
         }
     }
 }
@@ -225,18 +241,18 @@ nonisolated enum DescriptionAssistantError: LocalizedError, Equatable {
     case appleModelUnavailable(String), appleUnsupportedLanguage(String), appleRefusal, appleGenerationFailed
     var errorDescription: String? {
         switch self {
-        case .visionModelRequired: "Write from image requires Apple Foundation Models on macOS 27 or later, or a vision-capable MLX model folder. Choose one in Model Setup; the GGUF runner cannot receive images."
-        case .imageUnavailable: "Could not prepare this photo for the description model. Choose a supported still image and try again."
-        case .emptyDescription: "Enter a description before improving it."
-        case .inputTooLong: "The description, metadata, reporting notes or face list is too long. Shorten it and try again."
-        case .modelNotInstalled: "Download Gemma 4 12B or choose a local model in the assistant's Model Setup."
-        case .busy: "The description model is already working. Wait for it to finish and try again."
-        case .emptyOutput: "The model returned an empty description. Try again."
-        case .outputLimit: "The model reached the output limit. Shorten the description and try again."
+        case .visionModelRequired: String(localized: "Write from image requires Apple Foundation Models on macOS 27 or later, or a vision-capable MLX model folder. Choose one in Model Setup; the GGUF runner cannot receive images.")
+        case .imageUnavailable: String(localized: "Could not prepare this photo for the description model. Choose a supported still image and try again.")
+        case .emptyDescription: String(localized: "Enter a description before improving it.")
+        case .inputTooLong: String(localized: "The description, metadata, reporting notes or face list is too long. Shorten it and try again.")
+        case .modelNotInstalled: String(localized: "Download Gemma 4 12B or choose a local model in the assistant's Model Setup.")
+        case .busy: String(localized: "The description model is already working. Wait for it to finish and try again.")
+        case .emptyOutput: String(localized: "The model returned an empty description. Try again.")
+        case .outputLimit: String(localized: "The model reached the output limit. Shorten the description and try again.")
         case .appleModelUnavailable(let reason): reason
-        case .appleUnsupportedLanguage(let language): "Apple’s on-device model does not support \(language) on this Mac. Choose a local GGUF / MLX model for this language."
-        case .appleRefusal: "Apple’s on-device model declined this caption. You can edit it manually or choose a local description model."
-        case .appleGenerationFailed: "Apple’s on-device model could not generate a suggestion. Check its availability or choose a local description model."
+        case .appleUnsupportedLanguage(let language): String(localized: "Apple’s on-device model does not support \(language) on this Mac. Choose a local GGUF / MLX model for this language.")
+        case .appleRefusal: String(localized: "Apple’s on-device model declined this caption. You can edit it manually or choose a local description model.")
+        case .appleGenerationFailed: String(localized: "Apple’s on-device model could not generate a suggestion. Check its availability or choose a local description model.")
         }
     }
 }
@@ -260,25 +276,28 @@ nonisolated struct DescriptionAssistantMetadata: Encodable, Sendable, Equatable 
 
     var summary: String {
         let fields: [(String, String?)] = [
-            ("Headline", headline), ("Capture date", captureDate), ("Date created", dateCreated),
-            ("Event", event), ("Sublocation", sublocation), ("City", city),
-            ("State / province", provinceState), ("Country", country),
-            ("People shown", peopleShown.isEmpty ? nil : peopleShown.joined(separator: ", ")),
-            ("Organisations", organisationsShown.isEmpty ? nil : organisationsShown.joined(separator: ", ")),
-            ("Keywords", keywords.isEmpty ? nil : keywords.joined(separator: ", "))
+            (String(localized: "Headline"), headline), (String(localized: "Capture date"), captureDate), (String(localized: "Date created"), dateCreated),
+            (String(localized: "Event"), event), (String(localized: "Sublocation"), sublocation), (String(localized: "City"), city),
+            (String(localized: "State / province"), provinceState), (String(localized: "Country"), country),
+            (String(localized: "People shown"), peopleShown.isEmpty ? nil : peopleShown.joined(separator: ", ")),
+            (String(localized: "Organisations"), organisationsShown.isEmpty ? nil : organisationsShown.joined(separator: ", ")),
+            (String(localized: "Keywords"), keywords.isEmpty ? nil : keywords.joined(separator: ", "))
         ]
         var lines = fields.compactMap { label, value -> String? in
             guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            return "\(label): \(value)"
+            return String(localized: "\(label): \(value)", comment: "Metadata field label and its value")
         }
-        for (label, locations) in [("Location created", locationsCreated), ("Location shown", locationsShown)] {
+        for (label, locations) in [(String(localized: "Location created"), locationsCreated), (String(localized: "Location shown"), locationsShown)] {
             for location in locations {
                 let parts = [location.name, location.sublocation, location.city, location.provinceState, location.countryName]
                     .compactMap { $0 }.filter { !$0.isEmpty }
-                if !parts.isEmpty { lines.append("\(label): " + parts.joined(separator: ", ")) }
+                if !parts.isEmpty {
+                    let value = parts.joined(separator: ", ")
+                    lines.append(String(localized: "\(label): \(value)", comment: "Metadata field label and its value"))
+                }
             }
         }
-        return lines.isEmpty ? "No editorial metadata supplied." : lines.joined(separator: "\n")
+        return lines.isEmpty ? String(localized: "No editorial metadata supplied.") : lines.joined(separator: "\n")
     }
 
     init() {}
@@ -306,13 +325,13 @@ nonisolated enum DescriptionAssistantBuiltInPreset: String, CaseIterable, Identi
     var id: String { "builtin." + rawValue }
     var title: String {
         switch self {
-        case .archival: "Archival"
-        case .neutral: "Neutral editorial"
-        case .ntb: "NTB-inspired"
-        case .reuters: "Reuters-inspired"
-        case .ap: "AP-inspired"
-        case .afp: "AFP-inspired"
-        case .short: "Short caption"
+        case .archival: String(localized: "Archival")
+        case .neutral: String(localized: "Neutral editorial")
+        case .ntb: String(localized: "NTB-inspired")
+        case .reuters: String(localized: "Reuters-inspired")
+        case .ap: String(localized: "AP-inspired")
+        case .afp: String(localized: "AFP-inspired")
+        case .short: String(localized: "Short caption")
         }
     }
     var prompt: String {
@@ -354,7 +373,8 @@ nonisolated struct DescriptionAssistantPresets: Codable, Equatable, Sendable {
     }
     var selectedTitle: String {
         if let index = selectedCustomIndex { return custom[index].name }
-        return DescriptionAssistantBuiltInPreset.allCases.first { $0.id == selectedID }?.title ?? "Archival"
+        return DescriptionAssistantBuiltInPreset.allCases.first { $0.id == selectedID }?.title
+            ?? DescriptionAssistantBuiltInPreset.archival.title
     }
 
     static func load(defaults: UserDefaults = AppDefaults.store) -> Self {
@@ -370,7 +390,7 @@ nonisolated struct DescriptionAssistantPresets: Codable, Equatable, Sendable {
         if let previous = defaults.string(forKey: "descriptionAssistantEditorialPrompt") {
             let prompt = DescriptionAssistantRequest.resolvedEditorialPrompt(previous)
             if prompt != DescriptionAssistantRequest.defaultEditorialPrompt {
-                library.add(name: "My existing prompt", prompt: prompt)
+                library.add(name: String(localized: "My existing prompt"), prompt: prompt)
             }
         }
         return library

@@ -103,7 +103,7 @@ struct KeyboardShortcutEditorView: View {
             return true
         }
         .confirmationDialog(
-            pendingReassignment.map { "\($0.chord.displayName) is assigned to \($0.current.displayName)." } ?? "",
+            pendingReassignment.map { String(localized: "\($0.chord.displayName) is assigned to \($0.current.displayName).") } ?? "",
             isPresented: Binding(get: { pendingReassignment != nil }, set: { if !$0 { pendingReassignment = nil } }),
             presenting: pendingReassignment
         ) { pending in
@@ -111,7 +111,7 @@ struct KeyboardShortcutEditorView: View {
                 if let error = registry.reassign(pending.chord, to: pending.command, slot: pending.slot) {
                     status = .error(error)
                 } else {
-                    status = .info("\(pending.chord.displayName) now runs \(pending.command.displayName); \(pending.current.displayName) no longer has it.")
+                    status = .info(String(localized: "\(pending.chord.displayName) now runs \(pending.command.displayName); \(pending.current.displayName) no longer has it."))
                     selectedKeyID = layout.key(for: pending.chord)?.id ?? selectedKeyID
                 }
             }
@@ -133,7 +133,7 @@ struct KeyboardShortcutEditorView: View {
             Button("Delete Preset", role: .destructive) {
                 let name = registry.activePresetName
                 registry.deletePreset(named: name)
-                status = .info("Deleted “\(name)”. Your current shortcuts are unchanged.")
+                status = .info(String(localized: "Deleted “\(name)”. Your current shortcuts are unchanged."))
             }
         } message: {
             Text("The current shortcuts stay as they are. Exported copies of the preset are not affected.")
@@ -162,7 +162,7 @@ struct KeyboardShortcutEditorView: View {
             })) {
                 ForEach(KeyboardShortcutPreset.allCases) { Text($0.displayName).tag($0.displayName) }
                 if !registry.presets.isEmpty { Divider() }
-                ForEach(registry.presets) { Text($0.name).tag($0.name) }
+                ForEach(registry.presets) { Text(verbatim: KeyboardShortcutPreset.localizedTitle(forName: $0.name)).tag($0.name) }
             }
             .labelsHidden()
             .frame(width: 240)
@@ -177,7 +177,7 @@ struct KeyboardShortcutEditorView: View {
             Spacer()
             Button("Save") {
                 if let error = registry.savePreset(named: registry.activePresetName) { status = .error(error) }
-                else { status = .info("Saved “\(registry.activePresetName)”.") }
+                else { status = .info(String(localized: "Saved “\(registry.activePresetName)”.")) }
             }
             .disabled(registry.isBuiltInPresetActive || !registry.isModified)
             .help(registry.isBuiltInPresetActive ? "Built-in presets cannot be changed; use Save As." : "Save the changes to this preset.")
@@ -217,7 +217,7 @@ struct KeyboardShortcutEditorView: View {
 
     private enum NamePrompt: Equatable {
         case saveAs, rename
-        var title: String { self == .saveAs ? "Save Preset As" : "Rename Preset" }
+        var title: String { self == .saveAs ? String(localized: "Save Preset As") : String(localized: "Rename Preset") }
     }
 
     private func confirmingDiscard(_ action: PresetAction) {
@@ -228,20 +228,24 @@ struct KeyboardShortcutEditorView: View {
         switch action {
         case let .switchTo(name):
             let rejected = registry.applyPreset(named: name)
-            status = .info("Switched to “\(name)”." + Self.skippedNote(rejected))
+            status = .info(String(localized: "Switched to “\(name)”.") + Self.skippedNote(rejected))
         case let .importPreset(preset):
             let result = registry.importPreset(preset)
-            status = .info("Imported “\(result.name)”." + Self.skippedNote(result.rejected))
+            status = .info(String(localized: "Imported “\(result.name)”.") + Self.skippedNote(result.rejected))
         }
     }
 
     private static func skippedNote(_ rejected: Int) -> String {
-        rejected == 0 ? "" : " \(rejected) shortcut\(rejected == 1 ? " was" : "s were") skipped because they are reserved or duplicated."
+        switch rejected {
+        case 0: ""
+        case 1: " " + String(localized: "1 shortcut was skipped because they are reserved or duplicated.")
+        default: " " + String(localized: "\(rejected) shortcuts were skipped because they are reserved or duplicated.")
+        }
     }
 
     private func prompt(_ prompt: NamePrompt) {
-        proposedName = prompt == .rename || !registry.isBuiltInPresetActive ? registry.activePresetName : "My Shortcuts"
-        if prompt == .saveAs, registry.presetNames.contains(proposedName) { proposedName += " Copy" }
+        proposedName = prompt == .rename || !registry.isBuiltInPresetActive ? registry.activePresetName : String(localized: "My Shortcuts")
+        if prompt == .saveAs, registry.presetNames.contains(proposedName) { proposedName = String(localized: "\(proposedName) Copy", comment: "Default name for a duplicated keyboard shortcut preset") }
         namePrompt = prompt
     }
 
@@ -250,22 +254,22 @@ struct KeyboardShortcutEditorView: View {
         switch prompt {
         case .saveAs:
             if name != registry.activePresetName, registry.preset(named: name) != nil {
-                status = .error("A preset named “\(name)” already exists. Choose it and use Save, or pick another name.")
+                status = .error(String(localized: "A preset named “\(name)” already exists. Choose it and use Save, or pick another name."))
             } else if let error = registry.savePreset(named: name) {
                 status = .error(error)
             } else {
-                status = .info("Saved “\(name)”.")
+                status = .info(String(localized: "Saved “\(name)”."))
             }
         case .rename:
             let oldName = registry.activePresetName
             if let error = registry.renamePreset(oldName, to: name) { status = .error(error) }
-            else { status = .info("Renamed “\(oldName)” to “\(name)”.") }
+            else { status = .info(String(localized: "Renamed “\(oldName)” to “\(name)”.")) }
         }
     }
 
     private func chooseImport() {
         let panel = NSOpenPanel()
-        panel.title = "Import Keyboard Preset"
+        panel.title = String(localized: "Import Keyboard Preset")
         panel.allowedContentTypes = [.photoAgentKeyboardPreset, .json]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         importPreset(from: url)
@@ -276,24 +280,24 @@ struct KeyboardShortcutEditorView: View {
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         // A preset lists about a hundred shortcuts; anything far larger is not one.
         if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 1_000_000 {
-            status = .error("Could not import \(url.lastPathComponent): the file is too large to be a keyboard preset.")
+            status = .error(String(localized: "Could not import \(url.lastPathComponent): the file is too large to be a keyboard preset."))
             return
         }
         do { confirmingDiscard(.importPreset(try KeyboardShortcutUserPreset(fileData: Data(contentsOf: url)))) }
-        catch { status = .error("Could not import \(url.lastPathComponent): \(error.localizedDescription)") }
+        catch { status = .error(String(localized: "Could not import \(url.lastPathComponent): \(error.localizedDescription)")) }
     }
 
     private func export() {
         let panel = NSSavePanel()
-        panel.title = "Export Keyboard Preset"
+        panel.title = String(localized: "Export Keyboard Preset")
         panel.nameFieldStringValue = KeyboardShortcutPresetShareItem.fileName(for: registry.activePresetName)
         panel.allowedContentTypes = [.photoAgentKeyboardPreset]
-        panel.message = "Anyone with Photo Agent can import this file in the Keyboard Shortcuts window."
+        panel.message = String(localized: "Anyone with Photo Agent can import this file in the Keyboard Shortcuts window.")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try registry.currentPreset.fileData().write(to: url, options: .atomic)
-            status = .info("Exported \(url.lastPathComponent).")
-        } catch { status = .error("Could not export the preset: \(error.localizedDescription)") }
+            status = .info(String(localized: "Exported \(url.lastPathComponent)."))
+        } catch { status = .error(String(localized: "Could not export the preset: \(error.localizedDescription)")) }
     }
 
     // MARK: Keyboard
@@ -309,16 +313,16 @@ struct KeyboardShortcutEditorView: View {
         if let caption = CaptionAdvanceShortcutCommand.allCases.first(where: { captionRegistry.chord(for: $0) == chord }) {
             return caption.displayName
         }
-        if profile.hasDevelopForwardDeleteFallback(for: chord) { return "Remove Layer" }
+        if profile.hasDevelopForwardDeleteFallback(for: chord) { return String(localized: "Remove Layer") }
         return KeyboardShortcutProfiles.reservedTitle(for: chord)
     }
 
     private func reservedDetail(_ chord: KeyboardShortcutChord) -> String? {
         if let caption = CaptionAdvanceShortcutCommand.allCases.first(where: { captionRegistry.chord(for: $0) == chord }) {
-            return "Caption Workspace: \(caption.displayName) (change in Caption & Gestures)"
+            return String(localized: "Caption Workspace: \(caption.displayName) (change in Caption & Gestures)")
         }
         if profile.hasDevelopForwardDeleteFallback(for: chord) {
-            return "Develop: Remove or Reset Selected Edit Layer (assigning this key overrides it)"
+            return String(localized: "Develop: Remove or Reset Selected Edit Layer (assigning this key overrides it)")
         }
         return KeyboardShortcutProfiles.reservation(for: chord)
     }
@@ -330,7 +334,7 @@ struct KeyboardShortcutEditorView: View {
             }
             return nil
         }
-        return ([key.name] + (lines.isEmpty ? ["No shortcuts"] : lines)).joined(separator: "\n")
+        return ([key.name] + (lines.isEmpty ? [String(localized: "No shortcuts")] : lines)).joined(separator: "\n")
     }
 
     private var legend: some View {
@@ -375,59 +379,59 @@ struct KeyboardShortcutEditorView: View {
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .commands: "Commands"
-            case .captionAndGestures: "Caption & Gestures"
+            case .commands: String(localized: "Commands")
+            case .captionAndGestures: String(localized: "Caption & Gestures")
             }
         }
     }
 
     private static let workspaceGestureSections: [(category: String, shortcuts: [(keys: String, description: String)])] = [
-        ("Browser gestures", [
-            ("← → ↑ ↓", "Navigate Selection"),
-            ("⇧+Arrow", "Extend Selection"),
-            ("Space / ⌘F", "Toggle Full Screen"),
-            ("⌘A", "Select All"),
-            ("⌥M", "Switch Embedded / XMP Reference"),
-            ("⌘W", "Close Tab (when the browser has tabs or splits)"),
+        (String(localized: "Browser gestures"), [
+            ("← → ↑ ↓", String(localized: "Navigate Selection")),
+            (String(localized: "⇧+Arrow", comment: "Keyboard shortcut keys"), String(localized: "Extend Selection")),
+            (String(localized: "Space / ⌘F", comment: "Keyboard shortcut keys"), String(localized: "Toggle Full Screen")),
+            ("⌘A", String(localized: "Select All")),
+            ("⌥M", String(localized: "Switch Embedded / XMP Reference")),
+            ("⌘W", String(localized: "Close Tab (when the browser has tabs or splits)")),
         ]),
-        ("Develop gestures", [
-            ("Escape", "Exit Edit Workspace"),
-            ("Space (hold)", "Pan Image"),
-            ("M (hold)", "Before / After Preview"),
-            ("⌘D (hold)", "Mute Selected Mask / Global"),
-            ("D (hold)", "Disable Develop Adjustments"),
-            ("← →", "Previous / Next Image"),
-            ("⌘C", "Copy Develop Settings"),
-            ("⌘V", "Paste Develop Settings"),
-            ("⌥V", "Paste with Crop"),
-            ("⌘⇧V", "Paste with Crop"),
-            ("⌘Z / ⌘⇧Z", "Undo / Redo"),
-            ("C", "Toggle Crop Controls"),
-            ("J", "Add Radial Mask"),
-            ("B", "Toggle Brush Tool"),
-            ("Z", "Toggle Zoom Fit / 100%"),
+        (String(localized: "Develop gestures"), [
+            (String(localized: "Escape", comment: "Keyboard shortcut keys"), String(localized: "Exit Edit Workspace")),
+            (String(localized: "Space (hold)", comment: "Keyboard shortcut keys"), String(localized: "Pan Image")),
+            (String(localized: "M (hold)", comment: "Keyboard shortcut keys"), String(localized: "Before / After Preview")),
+            (String(localized: "⌘D (hold)", comment: "Keyboard shortcut keys"), String(localized: "Mute Selected Mask / Global")),
+            (String(localized: "D (hold)", comment: "Keyboard shortcut keys"), String(localized: "Disable Develop Adjustments")),
+            ("← →", String(localized: "Previous / Next Image")),
+            ("⌘C", String(localized: "Copy Develop Settings")),
+            ("⌘V", String(localized: "Paste Develop Settings")),
+            ("⌥V", String(localized: "Paste with Crop")),
+            ("⌘⇧V", String(localized: "Paste with Crop")),
+            ("⌘Z / ⌘⇧Z", String(localized: "Undo / Redo")),
+            ("C", String(localized: "Toggle Crop Controls")),
+            ("J", String(localized: "Add Radial Mask")),
+            ("B", String(localized: "Toggle Brush Tool")),
+            ("Z", String(localized: "Toggle Zoom Fit / 100%")),
         ]),
-        ("Full Screen gestures", [
-            ("Escape / Space", "Dismiss Full Screen"),
-            ("C", "Open Comparison"),
-            ("Z", "Toggle Zoom at Cursor"),
-            ("H", "Toggle UI Visibility"),
-            ("⌥S", "Toggle Scaling Filter"),
-            ("F", "Toggle Face Rectangles"),
-            ("E", "Toggle Edit Rendering"),
-            ("M (hold)", "Before / Original (Uncropped)"),
-            ("D (hold)", "Mute Develop Adjustments (Keep Crop)"),
-            ("Arrow Keys", "Navigate Images"),
-            ("Scroll Wheel", "Zoom at Cursor"),
+        (String(localized: "Full Screen gestures"), [
+            (String(localized: "Escape / Space", comment: "Keyboard shortcut keys"), String(localized: "Dismiss Full Screen")),
+            ("C", String(localized: "Open Comparison")),
+            ("Z", String(localized: "Toggle Zoom at Cursor")),
+            ("H", String(localized: "Toggle UI Visibility")),
+            ("⌥S", String(localized: "Toggle Scaling Filter")),
+            ("F", String(localized: "Toggle Face Rectangles")),
+            ("E", String(localized: "Toggle Edit Rendering")),
+            (String(localized: "M (hold)", comment: "Keyboard shortcut keys"), String(localized: "Before / Original (Uncropped)")),
+            (String(localized: "D (hold)", comment: "Keyboard shortcut keys"), String(localized: "Mute Develop Adjustments (Keep Crop)")),
+            (String(localized: "Arrow Keys", comment: "Keyboard shortcut keys"), String(localized: "Navigate Images")),
+            (String(localized: "Scroll Wheel", comment: "Keyboard shortcut keys"), String(localized: "Zoom at Cursor")),
         ]),
-        ("List editor gestures", [
-            ("⌘N", "Add Keyword (Keyword Editor)"),
+        (String(localized: "List editor gestures"), [
+            ("⌘N", String(localized: "Add Keyword (Keyword Editor)")),
         ]),
-        ("Comparison gestures", [
-            ("Escape", "Close Comparison"),
-            ("Tab", "Focus Other Image"),
-            ("← →", "Replace Focused Image"),
-            ("Delete", "Move Focused Image to Trash"),
+        (String(localized: "Comparison gestures"), [
+            (String(localized: "Escape", comment: "Keyboard shortcut keys"), String(localized: "Close Comparison")),
+            (String(localized: "Tab", comment: "Keyboard shortcut keys"), String(localized: "Focus Other Image")),
+            ("← →", String(localized: "Replace Focused Image")),
+            (String(localized: "Delete", comment: "Keyboard shortcut keys"), String(localized: "Move Focused Image to Trash")),
         ]),
     ]
 
@@ -435,7 +439,7 @@ struct KeyboardShortcutEditorView: View {
         let query = gestureSearch.lowercased()
         return Self.workspaceGestureSections.compactMap { section in
             let matches = section.shortcuts.filter {
-                if $0.keys == "⌘D (hold)",
+                if $0.keys == String(localized: "⌘D (hold)", comment: "Keyboard shortcut keys"),
                    let owner = profile.command(for: .init(key: "d", modifiers: .command)),
                    owner != .duplicateSelected { return false }
                 if $0.keys == "⌥V",
@@ -480,7 +484,7 @@ struct KeyboardShortcutEditorView: View {
                             .accessibilityLabel("Shortcut for \(command.displayName)")
                             .accessibilityValue(
                                 captionRegistry.chord(for: command)?.displayName
-                                    ?? "Unassigned"
+                                    ?? String(localized: "Unassigned")
                             )
                         }
                     }
@@ -531,6 +535,14 @@ struct KeyboardShortcutEditorView: View {
     private enum AssignmentFilter: String, CaseIterable, Identifiable {
         case all = "All", assigned = "Assigned", unassigned = "Unassigned", changed = "Changed"
         var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .all: String(localized: "All", comment: "Shortcut filter: all commands")
+            case .assigned: String(localized: "Assigned", comment: "Shortcut filter: commands with a shortcut")
+            case .unassigned: String(localized: "Unassigned", comment: "Shortcut filter: commands without a shortcut")
+            case .changed: String(localized: "Changed", comment: "Shortcut filter: commands changed from the saved preset")
+            }
+        }
     }
 
     private var filteredCommands: [KeyboardShortcutCommand] {
@@ -573,7 +585,7 @@ struct KeyboardShortcutEditorView: View {
                 .labelsHidden()
                 .fixedSize()
                 Picker("Show", selection: $filter) {
-                    ForEach(AssignmentFilter.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(AssignmentFilter.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
                 .fixedSize()
@@ -609,7 +621,7 @@ struct KeyboardShortcutEditorView: View {
                 selectedCommand = command
                 recorder.toggle(target)
                 if recorder.target != nil {
-                    status = .info("Press the new shortcut for \(command.displayName). Click the field again or press Escape to cancel.")
+                    status = .info(String(localized: "Press the new shortcut for \(command.displayName). Click the field again or press Escape to cancel."))
                 }
             },
             clear: { chord.map(remove) }
@@ -629,7 +641,7 @@ struct KeyboardShortcutEditorView: View {
     /// fills the command's free slot, or replaces its alternate.
     private func assign(_ chord: KeyboardShortcutChord, to command: KeyboardShortcutCommand, slot: Int?) {
         if profile.chords(for: command).contains(chord) {
-            status = .info("\(chord.displayName) already runs \(command.displayName).")
+            status = .info(String(localized: "\(chord.displayName) already runs \(command.displayName)."))
             return
         }
         let slot = slot ?? min(profile.chords(for: command).count, KeyboardShortcutProfile.slotCount - 1)
@@ -641,7 +653,7 @@ struct KeyboardShortcutEditorView: View {
         if let error = registry.set(chord, for: command, slot: slot) {
             status = .error("\(chord.displayName): \(error)")
         } else {
-            status = .info("\(command.displayName): \(profile.chords(for: command).map(\.displayName).joined(separator: " or ")).")
+            status = .info(String(localized: "\(command.displayName): \(profile.chords(for: command).map(\.displayName).formatted(.list(type: .or))).", comment: "Command name, then its shortcuts"))
             selectedKeyID = layout.key(for: chord)?.id ?? selectedKeyID
         }
     }
@@ -649,7 +661,7 @@ struct KeyboardShortcutEditorView: View {
     private func remove(_ chord: KeyboardShortcutChord) {
         guard let found = profile.assignment(of: chord) else { return }
         registry.remove(chord)
-        status = .info("Removed \(chord.displayName) from \(found.command.displayName).")
+        status = .info(String(localized: "Removed \(chord.displayName) from \(found.command.displayName)."))
     }
 
     // MARK: Status
@@ -681,7 +693,9 @@ struct KeyboardShortcutEditorView: View {
 /// The note shown beside a chord that Develop also uses for its own gesture.
 private func developNote(_ command: KeyboardShortcutCommand, _ chord: KeyboardShortcutChord) -> String {
     guard command.hasDevelopContextOverride(for: chord) else { return "" }
-    return command == .duplicateSelected ? " (Develop: hold to mute the selected layer)" : " (Develop: paste with crop)"
+    return command == .duplicateSelected
+        ? " " + String(localized: "(Develop: hold to mute the selected layer)")
+        : " " + String(localized: "(Develop: paste with crop)")
 }
 
 nonisolated extension KeyboardShortcutCommand: Identifiable {
@@ -806,7 +820,7 @@ private struct ShortcutField: View {
     var body: some View {
         HStack(spacing: 2) {
             Button(action: toggle) {
-                Text(isRecording ? (heldModifiers.isEmpty ? "Type shortcut…" : heldModifiers.symbols + "…") : chord?.displayName ?? "—")
+                Text(isRecording ? (heldModifiers.isEmpty ? String(localized: "Type shortcut…") : heldModifiers.symbols + "…") : chord?.displayName ?? "—")
                     .font(chord == nil || isRecording ? .callout : .callout.monospaced())
                     .foregroundStyle(isRecording ? Color.accentColor : chord == nil ? Color.secondary : Color.primary)
                     .frame(maxWidth: .infinity)
@@ -820,7 +834,7 @@ private struct ShortcutField: View {
             .buttonStyle(.plain)
             .disabled(!isAvailable)
             .help(isRecording ? "Press keys to record. Click again or press Escape to cancel." : "Click, then press the shortcut to record it.")
-            .accessibilityLabel(chord.map { "Shortcut \($0.displayName). Record new shortcut" } ?? "No shortcut. Record shortcut")
+            .accessibilityLabel(chord.map { String(localized: "Shortcut \($0.displayName). Record new shortcut") } ?? String(localized: "No shortcut. Record shortcut"))
             Button(action: clear) { Image(systemName: "xmark.circle.fill") }
                 .buttonStyle(.plain)
                 .foregroundStyle(.tertiary)
@@ -900,7 +914,7 @@ private struct VirtualKeyboardView: View {
             }
             .buttonStyle(.plain)
             .help(summary(key))
-            .accessibilityLabel("\(key.name) key" + (command.map { ", \($0.displayName)" } ?? ""))
+            .accessibilityLabel(command.map { String(localized: "\(key.name) key, \($0.displayName)") } ?? String(localized: "\(key.name) key"))
             .dropDestination(for: String.self) { items, _ in
                 guard let command = items.lazy.compactMap(KeyboardShortcutCommand.init(rawValue:)).first else { return false }
                 return drop(command, key)

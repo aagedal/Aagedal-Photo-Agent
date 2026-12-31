@@ -369,12 +369,12 @@ nonisolated enum InlineMentionService {
             kind: .person,
             canonicalValue: text,
             shortcutCodes: ["all"],
-            slotBadge: "All",
+            slotBadge: String(localized: "All", comment: "Badge on the mention row that inserts every person in the photo"),
             metadataPersonNames: names,
             isCodeTriggeredOnly: true,
             isListedWithoutQuery: names.count > 1,
             sourcePriority: 1,
-            sourceLabel: "\(names.count) in photo",
+            sourceLabel: String(localized: "\(names.count) in photo", comment: "Mention source: number of people in the photo"),
             originalOrder: originalOrder
         )
     }

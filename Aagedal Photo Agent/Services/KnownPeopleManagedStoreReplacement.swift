@@ -333,19 +333,19 @@ nonisolated enum KnownPeopleManagedStoreFailure: Error, Equatable, LocalizedErro
 
     var errorDescription: String? {
         switch self {
-        case .invalidRoot: "The selected Known People root is not a regular local directory."
-        case .malformedState: "The Known People root-local identity record is malformed."
-        case .activeICloudOrRouting: "Disable Known People iCloud sync and wait for routing to finish before replacing the library."
-        case .staleRoute: "The Known People storage route changed after the replacement decision."
-        case .staleInventory: "The Known People library changed after the replacement decision."
-        case .wrongDecision: "The replacement confirmation does not match the current library identity."
-        case .invalidSnapshot: "The admitted Known People snapshot is no longer valid."
-        case .unsafeEntry: "The Known People store contains an unsupported file or symbolic link."
-        case .io: "The Known People managed-store transaction failed."
-        case .stagedValidationFailed: "The staged Known People replacement failed validation. The current library was not changed."
-        case .readbackFailed: "The replacement committed, but installed-store readback failed."
-        case .durabilityFailed: "The replacement committed, but syncing its parent directory failed. Recovery evidence was retained."
-        case .cleanupFailed: "The replacement did not commit, and its staged recovery evidence could not be removed."
+        case .invalidRoot: String(localized: "The selected Known People root is not a regular local directory.")
+        case .malformedState: String(localized: "The Known People root-local identity record is malformed.")
+        case .activeICloudOrRouting: String(localized: "Disable Known People iCloud sync and wait for routing to finish before replacing the library.")
+        case .staleRoute: String(localized: "The Known People storage route changed after the replacement decision.")
+        case .staleInventory: String(localized: "The Known People library changed after the replacement decision.")
+        case .wrongDecision: String(localized: "The replacement confirmation does not match the current library identity.")
+        case .invalidSnapshot: String(localized: "The admitted Known People snapshot is no longer valid.")
+        case .unsafeEntry: String(localized: "The Known People store contains an unsupported file or symbolic link.")
+        case .io: String(localized: "The Known People managed-store transaction failed.")
+        case .stagedValidationFailed: String(localized: "The staged Known People replacement failed validation. The current library was not changed.")
+        case .readbackFailed: String(localized: "The replacement committed, but installed-store readback failed.")
+        case .durabilityFailed: String(localized: "The replacement committed, but syncing its parent directory failed. Recovery evidence was retained.")
+        case .cleanupFailed: String(localized: "The replacement did not commit, and its staged recovery evidence could not be removed.")
         }
     }
 }

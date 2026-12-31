@@ -277,9 +277,9 @@ private enum C2PATrustListError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidServerResponse:
-            return "The official C2PA trust-list server returned an invalid response."
+            return String(localized: "The official C2PA trust-list server returned an invalid response.")
         case .invalidTrustData:
-            return "The downloaded C2PA trust list had an unsupported format."
+            return String(localized: "The downloaded C2PA trust list had an unsupported format.")
         }
     }
 }

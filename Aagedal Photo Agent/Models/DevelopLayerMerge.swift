@@ -11,7 +11,7 @@ nonisolated enum DevelopLayerLimits {
     static let maxEnabledWatermarks = 4
 
     static let limitReachedMessage =
-        "Layer limit reached: up to \(maxEnabledMasks) enabled mask/adjustment layers. Disable or delete one to add another."
+        String(localized: "Layer limit reached: up to \(maxEnabledMasks) enabled mask/adjustment layers. Disable or delete one to add another.")
 
     static func enabledMaskCount(in settings: CameraRawSettings?) -> Int {
         settings?.localAdjustments?.reduce(0) { $0 + ($1.enabled ? 1 : 0) } ?? 0
@@ -26,7 +26,7 @@ nonisolated enum DevelopLayerLimits {
     }
 
     static let watermarkLimitReachedMessage =
-        "Watermark limit reached: up to \(maxEnabledWatermarks) enabled watermark layers. Disable or delete one to add another."
+        String(localized: "Watermark limit reached: up to \(maxEnabledWatermarks) enabled watermark layers. Disable or delete one to add another.")
 
     static func enabledWatermarkCount(in settings: CameraRawSettings?) -> Int {
         settings?.watermarkLayers?.reduce(0) { $0 + ($1.enabled ? 1 : 0) } ?? 0
@@ -55,16 +55,26 @@ nonisolated struct DevelopLayerAppendResult: Sendable, Equatable {
     /// User-facing note for skipped layers, nil when nothing was skipped.
     var skippedLayersMessage: String? {
         guard skippedLayerCount > 0 else { return nil }
-        var parts: [String] = []
-        if skippedMasks > 0 {
-            parts.append("\(skippedMasks) mask\(skippedMasks == 1 ? "" : "s")")
+        let maskLimit = DevelopLayerLimits.maxEnabledMasks
+        let watermarkLimit = DevelopLayerLimits.maxEnabledWatermarks
+        switch (skippedMasks, skippedWatermarks) {
+        case (1, 0):
+            return String(localized: "Skipped 1 mask: layer limit reached (\(maskLimit) masks, \(watermarkLimit) watermarks). The photo's own layers were kept.")
+        case (_, 0):
+            return String(localized: "Skipped \(skippedMasks) masks: layer limit reached (\(maskLimit) masks, \(watermarkLimit) watermarks). The photo's own layers were kept.")
+        case (0, 1):
+            return String(localized: "Skipped 1 watermark: layer limit reached (\(maskLimit) masks, \(watermarkLimit) watermarks). The photo's own layers were kept.")
+        case (0, _):
+            return String(localized: "Skipped \(skippedWatermarks) watermarks: layer limit reached (\(maskLimit) masks, \(watermarkLimit) watermarks). The photo's own layers were kept.")
+        case (1, 1):
+            return String(localized: "Skipped 1 mask and 1 watermark: layer limit reached (\(maskLimit) masks, \(watermarkLimit) watermarks). The photo's own layers were kept.")
+        case (1, _):
+            return String(localized: "Skipped 1 mask and \(skippedWatermarks) watermarks: layer limit reached (\(maskLimit) masks, \(watermarkLimit) watermarks). The photo's own layers were kept.")
+        case (_, 1):
+            return String(localized: "Skipped \(skippedMasks) masks and 1 watermark: layer limit reached (\(maskLimit) masks, \(watermarkLimit) watermarks). The photo's own layers were kept.")
+        default:
+            return String(localized: "Skipped \(skippedMasks) masks and \(skippedWatermarks) watermarks: layer limit reached (\(maskLimit) masks, \(watermarkLimit) watermarks). The photo's own layers were kept.")
         }
-        if skippedWatermarks > 0 {
-            parts.append("\(skippedWatermarks) watermark\(skippedWatermarks == 1 ? "" : "s")")
-        }
-        return "Skipped " + parts.joined(separator: " and ")
-            + ": layer limit reached (\(DevelopLayerLimits.maxEnabledMasks) masks, "
-            + "\(DevelopLayerLimits.maxEnabledWatermarks) watermarks). The photo's own layers were kept."
     }
 }
 

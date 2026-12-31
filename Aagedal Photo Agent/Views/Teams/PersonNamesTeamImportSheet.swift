@@ -116,7 +116,7 @@ struct PersonNamesTeamImportSheet: View {
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 8)
                 if createsCategories {
-                    PersonNamesCategoryLanguagePicker(roots: roots, label: "New categories in")
+                    PersonNamesCategoryLanguagePicker(roots: roots, label: String(localized: "New categories in"))
                         .controlSize(.small)
                 }
             }
@@ -129,10 +129,11 @@ struct PersonNamesTeamImportSheet: View {
 
     private var destinationHint: String {
         let path = destination
-        guard !path.isEmpty else { return "Type a category, or choose one." }
+        guard !path.isEmpty else { return String(localized: "Type a category, or choose one.") }
         let depth = PersonNamesTeamImport.existingDepth(of: path, in: roots)
-        if depth == path.count { return "Existing category." }
-        return "Will create " + PersonNamesTeamImport.formatPath(Array(path[depth...])) + "."
+        if depth == path.count { return String(localized: "Existing category.") }
+        let newPath = PersonNamesTeamImport.formatPath(Array(path[depth...]))
+        return String(localized: "Will create \(newPath).", comment: "The argument is the category path that will be created")
     }
 
     /// A picked category holds the team: the team gets its own category inside it, unless the
@@ -242,20 +243,21 @@ struct PersonNamesTeamImportSheet: View {
     private func caption(for row: PersonNamesTeamImport.Row) -> String? {
         var parts: [String] = []
         if row.member.isStaff, let title = row.member.title {
-            parts.append(row.state == .new ? "\(title), added as its @title" : title)
+            parts.append(row.state == .new ? String(localized: "\(title), added as its @title") : title)
         }
         if case .elsewhere(let entries) = row.state {
-            let places = entries.map { $0.path.isEmpty ? "the top level" : $0.pathLabel }
-            parts.append("Listed under " + places.joined(separator: "; "))
+            let places = entries.map { $0.path.isEmpty ? String(localized: "the top level") : $0.pathLabel }
+            let placeList = places.joined(separator: "; ")
+            parts.append(String(localized: "Listed under \(placeList)", comment: "The argument is a list of category paths"))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func label(for decision: PersonNamesTeamImport.Decision) -> String {
         switch decision {
-        case .skip: "Skip"
-        case .moveHere: "Move here"
-        case .add: "Add here too"
+        case .skip: String(localized: "Skip")
+        case .moveHere: String(localized: "Move here")
+        case .add: String(localized: "Add here too")
         }
     }
 
@@ -288,10 +290,10 @@ struct PersonNamesTeamImportSheet: View {
     private var summary: String {
         let (added, moved) = counts
         switch (added, moved) {
-        case (0, 0): return "Nothing to add."
-        case (_, 0): return added == 1 ? "Adds 1 name." : "Adds \(added) names."
-        case (0, _): return moved == 1 ? "Moves 1 name." : "Moves \(moved) names."
-        default: return "Adds \(added) and moves \(moved)."
+        case (0, 0): return String(localized: "Nothing to add.")
+        case (_, 0): return added == 1 ? String(localized: "Adds 1 name.") : String(localized: "Adds \(added) names.")
+        case (0, _): return moved == 1 ? String(localized: "Moves 1 name.") : String(localized: "Moves \(moved) names.")
+        default: return String(localized: "Adds \(added) and moves \(moved).")
         }
     }
 
@@ -356,7 +358,7 @@ struct PersonNamesTeamImportSheet: View {
         // Without a readable list to compare against, a save would replace the whole file with
         // just this team.
         guard baselineText != nil, !service.hasReadFailure else {
-            errorMessage = "Person Names couldn't be read, so nothing was added. Check the list in Settings and try again."
+            errorMessage = String(localized: "Person Names couldn't be read, so nothing was added. Check the list in Settings and try again.")
             return
         }
         let result = PersonNamesTeamImport.apply(rows: rows, decisions: decisions, to: roots, destination: target)
@@ -369,14 +371,14 @@ struct PersonNamesTeamImportSheet: View {
         defer { isSaving = false }
         do {
             guard try await service.saveTree(result.roots, expectedText: baselineText) else {
-                errorMessage = "Person Names wasn't saved. Try again."
+                errorMessage = String(localized: "Person Names wasn't saved. Try again.")
                 return
             }
             rememberSportCategory(for: target)
             onClose()
         } catch is KeywordListBaselineConflictError {
             await prepare(reloading: true)
-            notice = "Person Names changed while this was open. The preview now shows the current list. Check it and press Add again."
+            notice = String(localized: "Person Names changed while this was open. The preview now shows the current list. Check it and press Add again.")
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -447,7 +449,7 @@ private struct PersonNamesCategoryPicker: View {
                 .textFieldStyle(.roundedBorder)
             List {
                 if search.isEmpty {
-                    pickRow("Top level", path: [])
+                    pickRow(String(localized: "Top level"), path: [])
                 }
                 ForEach(filtered, id: \.self) { path in
                     pickRow(PersonNamesTeamImport.formatPath(path), path: path)

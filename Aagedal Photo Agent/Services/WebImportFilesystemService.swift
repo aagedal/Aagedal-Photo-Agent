@@ -70,7 +70,7 @@ actor WebImportFilesystemService {
         let copiedDigest = try HashStream.hashFileSynchronously(at: copy)
         try Task.checkCancellation()
         guard copiedDigest == digest else {
-            throw WebDownloadRuntimeService.RuntimeError.failed("The working copy could not be verified.")
+            throw WebDownloadRuntimeService.RuntimeError.failed(String(localized: "The working copy could not be verified."))
         }
         return digest.map { String(format: "%02x", $0) }.joined()
     }

@@ -13,8 +13,8 @@ actor IPTCMediaTopicsUpdateService {
         case invalidResponse, invalidVocabulary
         var errorDescription: String? {
             switch self {
-            case .invalidResponse: "IPTC did not return a valid vocabulary download."
-            case .invalidVocabulary: "The downloaded IPTC vocabulary could not be validated."
+            case .invalidResponse: String(localized: "IPTC did not return a valid vocabulary download.")
+            case .invalidVocabulary: String(localized: "The downloaded IPTC vocabulary could not be validated.")
             }
         }
     }

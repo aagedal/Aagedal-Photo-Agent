@@ -101,9 +101,9 @@ struct TemplateEditorPreviewColumn: View {
 
     private var modeHintText: String {
         switch applyMode {
-        case .replace: "Return"
-        case .fillEmpty: "⌥Return"
-        case .append: "⇧Return"
+        case .replace: String(localized: "Return", comment: "Name of the Return key")
+        case .fillEmpty: String(localized: "⌥Return", comment: "Option-Return key combination")
+        case .append: String(localized: "⇧Return", comment: "Shift-Return key combination")
         }
     }
 
@@ -175,8 +175,8 @@ struct TemplateEditorPreviewColumn: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    compactField("Filename", text: $sampleInput.filename, prompt: "IMG_4023.ARW")
-                    compactField("Initials", text: $sampleInput.initials, prompt: "TA")
+                    compactField(String(localized: "Filename"), text: $sampleInput.filename, prompt: "IMG_4023.ARW")
+                    compactField(String(localized: "Initials"), text: $sampleInput.initials, prompt: "TA")
                         .frame(width: 66)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Seq #")
@@ -190,30 +190,30 @@ struct TemplateEditorPreviewColumn: View {
                     }
                 }
 
-                compactField("Person Shown", text: $sampleInput.personShown, prompt: "Comma-separated names")
-                compactField("Keywords", text: $sampleInput.keywords, prompt: "Comma-separated keywords")
+                compactField(String(localized: "Person Shown"), text: $sampleInput.personShown, prompt: String(localized: "Comma-separated names"))
+                compactField(String(localized: "Keywords"), text: $sampleInput.keywords, prompt: String(localized: "Comma-separated keywords"))
 
                 HStack(spacing: 8) {
-                    compactField("City", text: $sampleInput.city, prompt: "Oslo")
-                    compactField("Country", text: $sampleInput.country, prompt: "Norway")
+                    compactField(String(localized: "City"), text: $sampleInput.city, prompt: "Oslo")
+                    compactField(String(localized: "Country"), text: $sampleInput.country, prompt: String(localized: "Norway"))
                 }
 
                 HStack(spacing: 8) {
-                    compactField("Sublocation", text: $sampleInput.sublocation, prompt: "City Hall")
-                    compactField("Event", text: $sampleInput.event, prompt: "Press Conference")
+                    compactField(String(localized: "Sublocation"), text: $sampleInput.sublocation, prompt: String(localized: "City Hall"))
+                    compactField(String(localized: "Event"), text: $sampleInput.event, prompt: String(localized: "Press Conference"))
                 }
 
                 HStack(spacing: 8) {
-                    compactField("Date Created", text: $sampleInput.dateCreated, prompt: "2026-03-15")
-                    compactField("Capture Date", text: $sampleInput.captureDate, prompt: "2026:03:15 14:30:45")
+                    compactField(String(localized: "Date Created"), text: $sampleInput.dateCreated, prompt: "2026-03-15")
+                    compactField(String(localized: "Capture Date"), text: $sampleInput.captureDate, prompt: "2026:03:15 14:30:45")
                 }
 
-                compactField("Existing Headline", text: $sampleInput.title, prompt: "Optional pre-existing headline")
-                compactField("Existing Description", text: $sampleInput.description, prompt: "Optional pre-existing description")
+                compactField(String(localized: "Existing Headline"), text: $sampleInput.title, prompt: String(localized: "Optional pre-existing headline"))
+                compactField(String(localized: "Existing Description"), text: $sampleInput.description, prompt: String(localized: "Optional pre-existing description"))
 
                 HStack(spacing: 8) {
-                    compactField("Voice Memo", text: $sampleInput.voiceMemoTranscript, prompt: "Sample transcript")
-                    compactField("Number", text: $sampleInput.sportsNumber, prompt: "9")
+                    compactField(String(localized: "Voice Memo"), text: $sampleInput.voiceMemoTranscript, prompt: String(localized: "Sample transcript"))
+                    compactField(String(localized: "Number"), text: $sampleInput.sportsNumber, prompt: "9")
                         .frame(width: 68)
                 }
 
@@ -340,8 +340,8 @@ struct TemplateEditorPreviewColumn: View {
                 let isProseField = MetadataVariableProvenance.affixFieldKeys.contains(result.fieldKey)
                 Text(
                     isProseField
-                        ? "Empty in sample: \(uniqueEmpty.joined(separator: ", ")) (conditional prefix/suffix omitted)"
-                        : "Empty in sample: \(uniqueEmpty.joined(separator: ", "))"
+                        ? String(localized: "Empty in sample: \(uniqueEmpty.joined(separator: ", ")) (conditional prefix/suffix omitted)")
+                        : String(localized: "Empty in sample: \(uniqueEmpty.joined(separator: ", "))")
                 )
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
@@ -381,7 +381,7 @@ struct TemplateEditorPreviewColumn: View {
         return false
     }
 
-    private func statusCapsule(_ title: String, foreground: Color, background: Color) -> some View {
+    private func statusCapsule(_ title: LocalizedStringKey, foreground: Color, background: Color) -> some View {
         Text(title)
             .font(.caption2.weight(.medium))
             .foregroundStyle(foreground)

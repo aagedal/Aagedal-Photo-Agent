@@ -66,10 +66,7 @@ struct VariableListSeparatorsEditor: View {
                         Array(Self.samplePeople.prefix(2)),
                         titlesByNormalizedName: Self.sampleTitles
                     ),
-                    "No titles: " + settings.formatPersonsTitleAfter(
-                        Array(Self.samplePeople.prefix(2)),
-                        titlesByNormalizedName: [:]
-                    ),
+                    String(localized: "No titles: \(settings.formatPersonsTitleAfter(Array(Self.samplePeople.prefix(2)), titlesByNormalizedName: [:]))"),
                 ])
             }
 
@@ -111,7 +108,7 @@ struct VariableListSeparatorsEditor: View {
         separator: Binding<String>,
         separatorPrompt: String,
         finalSeparator: Binding<String>,
-        finalPrompt: String
+        finalPrompt: LocalizedStringKey
     ) -> some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {

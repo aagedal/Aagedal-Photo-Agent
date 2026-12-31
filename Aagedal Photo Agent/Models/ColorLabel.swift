@@ -42,7 +42,17 @@ nonisolated enum ColorLabel: String, Codable, CaseIterable, Sendable {
     }
 
     var displayName: String {
-        self == .none ? "None" : rawValue
+        switch self {
+        case .none: return String(localized: "None", comment: "Color label: no label")
+        case .red: return String(localized: "Red", comment: "Color label")
+        case .yellow: return String(localized: "Yellow", comment: "Color label")
+        case .green: return String(localized: "Green", comment: "Color label")
+        case .blue: return String(localized: "Blue", comment: "Color label")
+        case .purple: return String(localized: "Purple", comment: "Color label")
+        case .cyan: return String(localized: "Cyan", comment: "Color label")
+        case .brown: return String(localized: "Brown", comment: "Color label")
+        case .trash: return String(localized: "Trash", comment: "Color label")
+        }
     }
 
     /// XMP label value to write for interoperability.

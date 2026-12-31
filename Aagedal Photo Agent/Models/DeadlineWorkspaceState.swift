@@ -6,6 +6,15 @@ nonisolated enum DeadlineWorkspaceFilter: String, CaseIterable, Hashable, Identi
     case ready = "Ready"
 
     var id: Self { self }
+
+    /// Localized label for UI; `rawValue` stays stable English.
+    var displayName: String {
+        switch self {
+        case .blockers: String(localized: "Blockers")
+        case .warnings: String(localized: "Warnings")
+        case .ready: String(localized: "Ready", comment: "Filter: images with no preflight issues")
+        }
+    }
 }
 
 /// A semantic, UI-independent place where a preflight issue can actually be addressed. Image
@@ -107,6 +116,16 @@ nonisolated enum DeadlineWorkspaceStage: String, CaseIterable, Hashable, Sendabl
     case caption = "Caption"
     case verify = "Verify"
     case send = "Send"
+
+    /// Localized label for UI; `rawValue` stays stable English.
+    var displayName: String {
+        switch self {
+        case .select: String(localized: "Select", comment: "Deadline workflow stage")
+        case .caption: String(localized: "Caption", comment: "Deadline workflow stage")
+        case .verify: String(localized: "Verify", comment: "Deadline workflow stage")
+        case .send: String(localized: "Send", comment: "Deadline workflow stage")
+        }
+    }
 }
 
 nonisolated enum DeadlineWorkspaceStageStatus: Equatable, Sendable {
@@ -137,10 +156,10 @@ nonisolated struct DeadlineWorkspaceProgressState: Equatable, Sendable {
 
     init(request: DeadlinePreflightRequest, progress: DeadlinePreflightProgress) {
         stageTitle = switch progress.stage {
-        case .resolvingDependencies: "Resolving dependencies"
-        case .checkingImages: "Checking images"
-        case .planningRename: "Planning rename"
-        case .checkingDelivery: "Checking delivery"
+        case .resolvingDependencies: String(localized: "Resolving dependencies")
+        case .checkingImages: String(localized: "Checking images")
+        case .planningRename: String(localized: "Planning rename")
+        case .checkingDelivery: String(localized: "Checking delivery")
         }
         completedImageCount = progress.completedImageCount
         totalImageCount = progress.totalImageCount
@@ -157,7 +176,7 @@ nonisolated struct DeadlineWorkspaceState: Equatable, Sendable {
     /// Failed/Sent here would therefore invent per-image delivery state; those batch summaries
     /// remain in Activity while this picker stays scoped to the current preflight.
     static let filterScopeExplanation =
-        "Filters show this preflight only. Sent and failed delivery history remains batch-level in Activity."
+        String(localized: "Filters show this preflight only. Sent and failed delivery history remains batch-level in Activity.")
 
     let profileName: String
     let rows: [DeadlineWorkspaceRow]
@@ -173,7 +192,7 @@ nonisolated struct DeadlineWorkspaceState: Equatable, Sendable {
     var selectedImageCount: Int { rows.count }
 
     var readinessSummary: String {
-        "\(readyCount) of \(selectedImageCount) ready"
+        String(localized: "\(readyCount) of \(selectedImageCount) ready")
     }
 
     var currentStage: DeadlineWorkspaceStage {
@@ -185,8 +204,8 @@ nonisolated struct DeadlineWorkspaceState: Equatable, Sendable {
            nextIssue.severity == .blocker || nextIssue.severity == .warning {
             return nextIssue.message
         }
-        if rows.isEmpty { return "Select at least one image for this Deadline profile." }
-        return "Review the planned outputs, then start Send."
+        if rows.isEmpty { return String(localized: "Select at least one image for this Deadline profile.") }
+        return String(localized: "Review the planned outputs, then start Send.")
     }
 
     var nextRemediation: DeadlineRemediationDestination? {
@@ -243,15 +262,15 @@ nonisolated struct DeadlineWorkspaceState: Equatable, Sendable {
         policy: DeadlineVoiceMemoDeliveryPolicy
     ) -> String {
         switch (policy, snapshot) {
-        case (.exclude, .available): "Voice memo: excluded"
-        case (.exclude, _): "Voice memo: not delivered"
-        case (_, .available(let revision, _)): "Voice memo: include \(revision.filenameAtCreation)"
-        case (.includeWhenAvailable, .none): "Voice memo: none"
-        case (.includeWhenAvailable, .missing): "Voice memo: missing, skipped"
-        case (.includeWhenAvailable, .invalid): "Voice memo: unverified, skipped"
-        case (.require, .none): "Voice memo: required, none found"
-        case (.require, .missing): "Voice memo: required, missing"
-        case (.require, .invalid): "Voice memo: required, unverified"
+        case (.exclude, .available): String(localized: "Voice memo: excluded")
+        case (.exclude, _): String(localized: "Voice memo: not delivered")
+        case (_, .available(let revision, _)): String(localized: "Voice memo: include \(revision.filenameAtCreation)")
+        case (.includeWhenAvailable, .none): String(localized: "Voice memo: none")
+        case (.includeWhenAvailable, .missing): String(localized: "Voice memo: missing, skipped")
+        case (.includeWhenAvailable, .invalid): String(localized: "Voice memo: unverified, skipped")
+        case (.require, .none): String(localized: "Voice memo: required, none found")
+        case (.require, .missing): String(localized: "Voice memo: required, missing")
+        case (.require, .invalid): String(localized: "Voice memo: required, unverified")
         }
     }
 
@@ -294,14 +313,14 @@ nonisolated struct DeadlineWorkspaceState: Equatable, Sendable {
 
     private static func writeStrategySummary(_ strategy: DeadlineMetadataWriteStrategy) -> String {
         switch strategy {
-        case .originals: return "Write metadata to originals"
-        case .xmpSidecars: return "Write metadata to XMP sidecars"
-        case .stagedCopies: return "Write metadata to staged copies"
+        case .originals: return String(localized: "Write metadata to originals")
+        case .xmpSidecars: return String(localized: "Write metadata to XMP sidecars")
+        case .stagedCopies: return String(localized: "Write metadata to staged copies")
         }
     }
 
     private static func destinationSummary(_ destination: DeadlineDestinationConfiguration?) -> String {
-        guard let destination else { return "No delivery destination configured" }
+        guard let destination else { return String(localized: "No delivery destination configured") }
         return "\(destination.connectionIdentifier): \(destination.remotePathTemplate)"
     }
 }

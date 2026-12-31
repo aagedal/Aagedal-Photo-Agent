@@ -150,7 +150,7 @@ private struct DescriptionConflictExpandedDetail: View {
                     .font(.caption2)
                     .fontWeight(.semibold)
                     .foregroundStyle(.secondary)
-                Text("(\(characterCount) \(characterCount == 1 ? "char" : "chars"))")
+                (characterCount == 1 ? Text("(1 char)") : Text("(\(characterCount) chars)"))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                 Spacer()
@@ -211,6 +211,13 @@ struct DescriptionConflictComparisonSheet: View {
         case combined = "Combined Diff"
 
         var id: String { rawValue }
+
+        var displayName: String {
+            switch self {
+            case .sideBySide: String(localized: "Side by Side")
+            case .combined: String(localized: "Combined Diff")
+            }
+        }
     }
 
     let conflict: DescriptionConflict
@@ -255,7 +262,7 @@ struct DescriptionConflictComparisonSheet: View {
 
                 Picker("Comparison Layout", selection: $viewMode) {
                     ForEach(ViewMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
+                        Text(mode.displayName).tag(mode)
                     }
                 }
                 .labelsHidden()
@@ -331,7 +338,7 @@ struct DescriptionConflictComparisonSheet: View {
         .frame(minWidth: 660, idealWidth: 780, minHeight: 420, idealHeight: 520)
     }
 
-    private func legendBadge(color: Color, label: String) -> some View {
+    private func legendBadge(color: Color, label: LocalizedStringKey) -> some View {
         HStack(spacing: 5) {
             RoundedRectangle(cornerRadius: 3)
                 .fill(color.opacity(0.32))
@@ -347,8 +354,8 @@ struct DescriptionConflictComparisonSheet: View {
     }
 
     private func comparisonPane(
-        title: String,
-        subtitle: String?,
+        title: LocalizedStringKey,
+        subtitle: LocalizedStringKey?,
         accentColor: Color?,
         characterCount: Int?,
         attributedText: AttributedString
@@ -364,13 +371,13 @@ struct DescriptionConflictComparisonSheet: View {
                     .font(.subheadline)
                     .fontWeight(.semibold)
                 if let subtitle {
-                    Text("· \(subtitle)")
+                    Text("· \(Text(subtitle))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if let characterCount {
-                    Text("\(characterCount) \(characterCount == 1 ? "char" : "chars")")
+                    (characterCount == 1 ? Text("1 char") : Text("\(characterCount) chars"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()

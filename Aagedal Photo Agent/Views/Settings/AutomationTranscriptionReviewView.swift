@@ -91,11 +91,11 @@ struct AutomationTranscriptionReviewView: View {
                         Text(verbatim: review.language).accessibilityIdentifier("automation.transcriptionReviewLanguage")
                     }
                     LabeledContent("Translate to English") {
-                        Text(review.translate ? "Requested" : "Not requested")
+                        Text(review.translate ? String(localized: "Requested") : String(localized: "Not requested"))
                             .accessibilityIdentifier("automation.transcriptionReviewTranslate")
                     }
                     LabeledContent("GPU intent") {
-                        Text(review.useGPU ? "Requested" : "Not requested")
+                        Text(review.useGPU ? String(localized: "Requested") : String(localized: "Not requested"))
                             .accessibilityIdentifier("automation.transcriptionReviewGPU")
                     }
                     Text("Requested photo order").font(.subheadline)
@@ -133,7 +133,9 @@ struct AutomationTranscriptionReviewView: View {
                 executionReview(prepared)
             }
             if model.isRunning {
-                Text(model.isRequestingCancellation ? "Cancellation requested. Waiting for transcription to stop safely." : "Transcription is active. Editable drafts are saved as each photo finishes.")
+                Text(model.isRequestingCancellation
+                     ? String(localized: "Cancellation requested. Waiting for transcription to stop safely.")
+                     : String(localized: "Transcription is active. Editable drafts are saved as each photo finishes."))
                     .accessibilityIdentifier("automation.transcriptionExecutionStatus")
                 Button("Request Transcription Cancellation", role: .destructive) { model.requestExecutionCancellation() }
                     .disabled(model.isRequestingCancellation)
@@ -211,16 +213,18 @@ struct AutomationTranscriptionReviewView: View {
                 Text("Apple Speech · installed on-device locale \(locale)")
                     .accessibilityIdentifier("automation.transcriptionExecutionProvider")
             case .whisper(let kind, let configuration):
-                Text(kind == .curated ? "Whisper · curated artifacts" : "Custom Whisper · unverified artifacts")
+                Text(kind == .curated
+                     ? String(localized: "Whisper · curated artifacts")
+                     : String(localized: "Custom Whisper · unverified artifacts"))
                     .accessibilityIdentifier("automation.transcriptionExecutionProvider")
-                Text(verbatim: "Runtime: \(configuration.buildIdentifier)")
+                Text("Runtime: \(configuration.buildIdentifier)")
                 privateSelectableText(configuration.executable.url.path, label: "Transcription runtime path")
                 privateSelectableText(configuration.executable.sha256, label: "Transcription runtime SHA-256")
-                Text(verbatim: "Model: \(configuration.modelIdentifier)")
+                Text("Model: \(configuration.modelIdentifier)")
                     .accessibilityIdentifier("automation.transcriptionExecutionModel")
                 privateSelectableText(configuration.model.url.path, label: "Transcription model path")
                 privateSelectableText(configuration.model.sha256, label: "Transcription model SHA-256")
-                Text("Language: \(configuration.language). Translation: \(configuration.translate ? "English" : "Original language"). GPU: \(configuration.useGPU ? "Requested" : "Off"). Timeout: \(configuration.timeoutSeconds.formatted()) seconds.")
+                Text("Language: \(configuration.language). Translation: \(configuration.translate ? String(localized: "English") : String(localized: "Original language")). GPU: \(configuration.useGPU ? String(localized: "Requested") : String(localized: "Off")). Timeout: \(configuration.timeoutSeconds.formatted()) seconds.")
                     .accessibilityIdentifier("automation.transcriptionExecutionOptions")
             }
             Text("This exact provider and the ordered photos above will be checked again before admission. Existing transcript reviews are kept. Each generated transcript is saved as an editable app draft; transcripts are ready for metadata variables.")
@@ -248,14 +252,14 @@ struct AutomationTranscriptionReviewView: View {
     /// that backing while a Form collects descendant labels. The visible text remains
     /// selectable; a fixed label names the field while its value exposes the same
     /// literal evidence to a user who deliberately focuses it, without an announcement.
-    private func privateSelectableText(_ text: String, label: String) -> some View {
+    private func privateSelectableText(_ text: String, label: LocalizedStringKey) -> some View {
         HStack(alignment: .top, spacing: 0) {
             Text(verbatim: text).font(.caption.monospaced()).textSelection(.enabled)
                 .accessibilityHidden(true)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isStaticText)
-        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityLabel(Text(label))
         .accessibilityValue(Text(verbatim: text))
     }
 }

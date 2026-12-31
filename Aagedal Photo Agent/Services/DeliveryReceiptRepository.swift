@@ -41,13 +41,13 @@ nonisolated enum DeliveryReceiptRepositoryError: Error, Equatable, LocalizedErro
     var errorDescription: String? {
         switch self {
         case let .receiptNotFound(id):
-            "No delivery receipt exists with ID \(id.uuidString.lowercased())."
+            String(localized: "No delivery receipt exists with ID \(id.uuidString.lowercased()).")
         case let .receiptAlreadyExists(id):
-            "A delivery receipt with ID \(id.uuidString.lowercased()) already exists."
+            String(localized: "A delivery receipt with ID \(id.uuidString.lowercased()) already exists.")
         case let .duplicateBatchIdentifier(id):
-            "A delivery receipt already exists for batch \(id.uuidString.lowercased())."
+            String(localized: "A delivery receipt already exists for batch \(id.uuidString.lowercased()).")
         case .invalidRetentionPolicy:
-            "Delivery receipt retention must keep at least one receipt and use a positive age."
+            String(localized: "Delivery receipt retention must keep at least one receipt and use a positive age.")
         }
     }
 }
@@ -196,7 +196,7 @@ actor DeliveryReceiptRepository {
                 continue
             }
             throw EditorialJSONSchemaError.newerSchemaRequiresReadOnly(
-                document: "delivery receipt",
+                document: String(localized: "delivery receipt"),
                 found: version,
                 supported: DeliveryReceipt.currentSchemaVersion
             )
@@ -332,16 +332,26 @@ nonisolated struct DeliveryReceiptSummaryGenerator: Sendable {
         let voiceMemoCount = receipt.items.count { $0.voiceMemo != nil }
         let date = ISO8601DateFormatter().string(from: receipt.completedAt)
 
+        let batchID = receipt.batchIdentifier.uuidString.lowercased()
+        let profileID = receipt.profileIdentifier.uuidString.lowercased()
+        let destinationID = receipt.destination.identifier
+        let destinationPath = receipt.destination.path
+        let transport = receipt.destination.transportSecurity?.evidenceDescription
+            ?? String(localized: "legacy receipt; not recorded")
+        let voiceMemoPolicy = receipt.voiceMemoDeliveryPolicy.title
+        let itemCount = receipt.items.count
+        let marketingVersion = receipt.applicationVersion.marketingVersion
+        let buildNumber = receipt.applicationVersion.buildNumber
         return [
-            "Delivery \(receipt.batchIdentifier.uuidString.lowercased())",
-            "Completed: \(date)",
-            "Profile: \(receipt.profileIdentifier.uuidString.lowercased())",
-            "Destination: \(receipt.destination.identifier) \(receipt.destination.path)",
-            "Transport: \(receipt.destination.transportSecurity?.evidenceDescription ?? "legacy receipt; not recorded")",
-            "Voice memos: \(receipt.voiceMemoDeliveryPolicy.title); delivered: \(voiceMemoCount)",
-            "Items: \(receipt.items.count); upload acknowledged: \(uploadCount); remote size matched: \(remoteMatchCount)",
-            "Metadata verification failures: \(verificationFailureCount); accepted warnings: \(warningCount)",
-            "App: \(receipt.applicationVersion.marketingVersion) (\(receipt.applicationVersion.buildNumber))",
+            String(localized: "Delivery \(batchID)"),
+            String(localized: "Completed: \(date)"),
+            String(localized: "Profile: \(profileID)"),
+            String(localized: "Destination: \(destinationID) \(destinationPath)"),
+            String(localized: "Transport: \(transport)"),
+            String(localized: "Voice memos: \(voiceMemoPolicy); delivered: \(voiceMemoCount)"),
+            String(localized: "Items: \(itemCount); upload acknowledged: \(uploadCount); remote size matched: \(remoteMatchCount)"),
+            String(localized: "Metadata verification failures: \(verificationFailureCount); accepted warnings: \(warningCount)"),
+            String(localized: "App: \(marketingVersion) (\(buildNumber))"),
         ].joined(separator: "\n")
     }
 }

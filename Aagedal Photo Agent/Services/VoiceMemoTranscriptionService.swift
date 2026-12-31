@@ -120,16 +120,16 @@ nonisolated enum VoiceMemoTranscriptVariableError: LocalizedError, Equatable, Se
     var errorDescription: String? {
         switch self {
         case .missing:
-            return "This photo has no voice-memo transcript. Transcribe it in Caption before processing {voiceMemoTranscript}."
+            return String(localized: "This photo has no voice-memo transcript. Transcribe it in Caption before processing {voiceMemoTranscript}.", comment: "{voiceMemoTranscript} is a template variable token; keep it unchanged")
         case .empty:
-            return "This photo's voice-memo transcript is not ready. Open it in Caption before processing {voiceMemoTranscript}."
+            return String(localized: "This photo's voice-memo transcript is not ready. Open it in Caption before processing {voiceMemoTranscript}.", comment: "{voiceMemoTranscript} is a template variable token; keep it unchanged")
         case .sourceChanged:
-            return "The voice memo changed since it was linked. Link it again in Caption. No transcript text was added."
+            return String(localized: "The voice memo changed since it was linked. Link it again in Caption. No transcript text was added.")
         case .transcriptChanged:
-            return "The voice-memo transcript changed before metadata could be written. No transcript text was applied; reload the transcript and try again."
+            return String(localized: "The voice-memo transcript changed before metadata could be written. No transcript text was applied; reload the transcript and try again.")
         case .incompatibleDestinations(let fields):
             let names = fields.map(\.displayName).joined(separator: ", ")
-            return "The voice-memo transcript cannot be inserted into: \(names). Choose Description, Extended Description, Headline, or Instructions."
+            return String(localized: "The voice-memo transcript cannot be inserted into: \(names). Choose Description, Extended Description, Headline, or Instructions.")
         }
     }
 }
@@ -153,33 +153,35 @@ nonisolated enum VoiceMemoTranscriptionError: LocalizedError, Equatable, Sendabl
     var errorDescription: String? {
         switch self {
         case .unavailable:
-            return "On-device transcription is not available on this Mac. Voice-memo playback remains available."
+            return String(localized: "On-device transcription is not available on this Mac. Voice-memo playback remains available.")
         case .unsupportedLanguage:
-            return "The selected language is not supported by Apple on-device speech on this Mac."
+            return String(localized: "The selected language is not supported by Apple on-device speech on this Mac.")
         case .languageDownloadRequired:
-            return "Download the selected on-device language before transcribing."
+            return String(localized: "Download the selected on-device language before transcribing.")
         case .languageDownloadIncomplete:
-            return "The language download did not finish. Check the network connection and try again."
+            return String(localized: "The language download did not finish. Check the network connection and try again.")
         case .languageDownloadFailed:
-            return "The on-device language could not be downloaded. Check the network connection and try again."
+            return String(localized: "The on-device language could not be downloaded. Check the network connection and try again.")
         case .languageReservationLimitReached(let maximum):
-            return "Apple on-device speech can reserve at most \(maximum) language\(maximum == 1 ? "" : "s") for this app. Release an unused language, then try again."
+            return maximum == 1
+                ? String(localized: "Apple on-device speech can reserve at most 1 language for this app. Release an unused language, then try again.")
+                : String(localized: "Apple on-device speech can reserve at most \(maximum) languages for this app. Release an unused language, then try again.")
         case .relationshipUnavailable:
-            return "The voice memo linked to this photo is no longer available. Link it again in Caption, then transcribe."
+            return String(localized: "The voice memo linked to this photo is no longer available. Link it again in Caption, then transcribe.")
         case .sourceChanged:
-            return "The photo, voice memo, or relationship changed while transcribing. The result was discarded."
+            return String(localized: "The photo, voice memo, or relationship changed while transcribing. The result was discarded.")
         case .existingTranscript:
-            return "This photo already has a saved transcript. Its draft or human review was kept."
+            return String(localized: "This photo already has a saved transcript. Its draft or human review was kept.")
         case .invalidGeneratedDraft:
-            return "The generated transcript draft is invalid."
+            return String(localized: "The generated transcript draft is invalid.")
         case .audioUnreadable:
-            return "The associated WAV could not be opened as supported audio. Playback remains available."
+            return String(localized: "The associated WAV could not be opened as supported audio. Playback remains available.")
         case .emptyAudio:
-            return "The associated WAV contains no audio samples."
+            return String(localized: "The associated WAV contains no audio samples.")
         case .noSpeech:
-            return "No speech was recognized in the voice memo."
+            return String(localized: "No speech was recognized in the voice memo.")
         case .recognitionFailed:
-            return "Apple on-device speech could not finish this transcription. The existing reviewed transcript was not changed."
+            return String(localized: "Apple on-device speech could not finish this transcription. The existing reviewed transcript was not changed.")
         }
     }
 }

@@ -340,7 +340,7 @@ struct MetadataPanel: View {
         }()
 
         KeywordsEditorWithDiff(
-            label: "Keywords",
+            label: String(localized: "Keywords"),
             keywords: loadSafeListBinding(\.keywords),
             differs: viewModel.keywordsDiffer(),
             hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("keywords"),
@@ -370,9 +370,11 @@ struct MetadataPanel: View {
             autoHighlightFirstSuggestion: approvedActive && approvedMode != .suggest,
             onValidationReject: { rejected in
                 let count = rejected.count
-                let word = count == 1 ? "keyword" : "keywords"
+                let title = count == 1
+                    ? String(localized: "1 keyword not added — Not in approved list")
+                    : String(localized: "\(count) keywords not added — Not in approved list")
                 viewModel.notice = MetadataPanelNotice(
-                    title: "\(count) \(word) not added — Not in approved list",
+                    title: title,
                     detail: rejected,
                     severity: .warning
                 )
@@ -394,31 +396,31 @@ struct MetadataPanel: View {
                 let editableListID = library.editableListID(containingKeyword: keyword)
                 if let editableListID {
                     if editableListID == StructuredKeywordLibraryDocument.legacyID {
-                        sources.append("My Keywords")
+                        sources.append(String(localized: "My Keywords"))
                     } else if let list = library.document.lists.first(where: { $0.id == editableListID }) {
                         sources.append(list.name)
                     } else {
-                        sources.append("Structured")
+                        sources.append(String(localized: "Structured"))
                     }
                 } else if StructuredKeywordService.shared.containsNameOrSynonym(keyword) {
-                    sources.append("IPTC Media Topics")
+                    sources.append(String(localized: "IPTC Media Topics"))
                 }
                 if settingsViewModel.approvedLists.isActive(for: .keywords),
                    settingsViewModel.approvedLists.contains(keyword, in: .keywords) {
-                    sources.append("Approved")
+                    sources.append(String(localized: "Approved"))
                 }
                 if settingsViewModel.loadKeywordsList().contains(where: { InlineMentionService.canonicalKey($0) == needle }) {
-                    sources.append("Quick list")
+                    sources.append(String(localized: "Quick list"))
                 }
-                let sourceSummary = sources.isEmpty ? "Not in lists" : sources.joined(separator: " · ")
+                let sourceSummary = sources.isEmpty ? String(localized: "Not in lists") : sources.joined(separator: " · ")
 
                 if let listID = editableListID {
                     return MetadataChipStructuredAction(
                         mode: .showInList,
                         titleBadge: nil,
                         sourceSummary: sourceSummary,
-                        helpText: "Show in Structured Keywords",
-                        accessibilityLabel: "Show \(keyword) in Structured Keywords",
+                        helpText: String(localized: "Show in Structured Keywords"),
+                        accessibilityLabel: String(localized: "Show \(keyword) in Structured Keywords"),
                         perform: {
                             settingsViewModel.requestedDestination = .structuredKeywords(
                                 listID: listID,
@@ -432,8 +434,8 @@ struct MetadataPanel: View {
                         mode: .addToList,
                         titleBadge: nil,
                         sourceSummary: sourceSummary,
-                        helpText: "Add to Structured Keywords",
-                        accessibilityLabel: "Add \(keyword) to Structured Keywords",
+                        helpText: String(localized: "Add to Structured Keywords"),
+                        accessibilityLabel: String(localized: "Add \(keyword) to Structured Keywords"),
                         perform: {
                             settingsViewModel.requestedDestination = .structuredKeywords(
                                 listID: StructuredKeywordLibraryDocument.legacyID,
@@ -457,7 +459,7 @@ struct MetadataPanel: View {
         }
         .sheet(item: $editingQuickList) { type in
             KeywordListEditor(
-                title: "\(type.displayName) Quick List",
+                title: String(localized: "\(type.displayName) Quick List"),
                 storeKey: .quick(type)
             )
         }
@@ -524,7 +526,7 @@ struct MetadataPanel: View {
                             showingQuickMissionPeoplePopover.toggle()
                         } label: {
                             Label(
-                                hasHeader ? "Edit People" : "Folder Priority People…",
+                                hasHeader ? String(localized: "Edit People") : String(localized: "Folder Priority People…"),
                                 systemImage: "person.badge.plus"
                             )
                             .font(hasHeader ? .caption2.weight(.medium) : .caption2)
@@ -641,7 +643,9 @@ struct MetadataPanel: View {
                                 .help(
                                     {
                                         let codes = slot.shortcutCodes.map { "@\($0)" }.joined(separator: ", ")
-                                        let action = isAlreadyAdded ? "Click to remove from Person Shown" : "Click to add to Person Shown"
+                                        let action = isAlreadyAdded
+                                            ? String(localized: "Click to remove from Person Shown")
+                                            : String(localized: "Click to add to Person Shown")
                                         return "\(person.displayLabel) · \(codes) · \(action)"
                                     }()
                                 )
@@ -667,7 +671,7 @@ struct MetadataPanel: View {
             }
 
             KeywordsEditorWithDiff(
-                label: "Person Shown",
+                label: String(localized: "Person Shown"),
                 keywords: loadSafeListBinding(\.personShown),
                 differs: viewModel.personShownDiffer(),
                 hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("personShown"),
@@ -676,7 +680,7 @@ struct MetadataPanel: View {
                 onPromotePartial: { person in
                     viewModel.promotePartialPerson(person)
                 },
-                placeholder: "Add name",
+                placeholder: String(localized: "Add name"),
                 onChange: { viewModel.markChanged() },
                 onCommit: { commitEdits() },
                 showPresetSelectionIndicator: true,
@@ -709,7 +713,7 @@ struct MetadataPanel: View {
                 onShowStructuredKeywords: {
                     showingStructuredPersonShown = true
                 },
-                structuredPickerHelp: "Open Person Names picker",
+                structuredPickerHelp: String(localized: "Open Person Names picker"),
                 chipStructuredActionProvider: { person in
                     let service = StructuredKeywordService.personShown
                     let _ = service.version
@@ -718,7 +722,7 @@ struct MetadataPanel: View {
 
                     var sources: [String] = []
                     if inStructured {
-                        sources.append("Person Names")
+                        sources.append(String(localized: "Person Names"))
                     }
                     if let missionEntry = browserViewModel.prioritizedFolderPeople.first(where: {
                         InlineMentionService.canonicalKey($0.person.name) == needle
@@ -726,20 +730,20 @@ struct MetadataPanel: View {
                         sources.append(missionEntry.badge)
                     }
                     if settingsViewModel.loadPersonShownList().contains(where: { InlineMentionService.canonicalKey($0) == needle }) {
-                        sources.append("Quick list")
+                        sources.append(String(localized: "Quick list"))
                     }
                     if KnownPeopleNameSuggestions.shared.currentNames.contains(where: { InlineMentionService.canonicalKey($0) == needle }) {
-                        sources.append("Known People")
+                        sources.append(String(localized: "Known People"))
                     }
-                    let sourceSummary = sources.isEmpty ? "Not in lists" : sources.joined(separator: " · ")
+                    let sourceSummary = sources.isEmpty ? String(localized: "Not in lists") : sources.joined(separator: " · ")
 
                     if inStructured {
                         return MetadataChipStructuredAction(
                             mode: .showInList,
                             titleBadge: service.title(forName: person),
                             sourceSummary: sourceSummary,
-                            helpText: "Show in Person Names",
-                            accessibilityLabel: "Show \(person) in Person Names",
+                            helpText: String(localized: "Show in Person Names"),
+                            accessibilityLabel: String(localized: "Show \(person) in Person Names"),
                             perform: {
                                 settingsViewModel.requestedDestination = .structuredPersonShown(
                                     StructuredEditorNavigationRequest(action: .show(name: person))
@@ -752,8 +756,8 @@ struct MetadataPanel: View {
                             mode: .addToList,
                             titleBadge: nil,
                             sourceSummary: sourceSummary,
-                            helpText: "Add to Person Names",
-                            accessibilityLabel: "Add \(person) to Person Names",
+                            helpText: String(localized: "Add to Person Names"),
+                            accessibilityLabel: String(localized: "Add \(person) to Person Names"),
                             perform: {
                                 settingsViewModel.requestedDestination = .structuredPersonShown(
                                     StructuredEditorNavigationRequest(action: .add(name: person))
@@ -847,20 +851,20 @@ struct MetadataPanel: View {
                 service: .personShown,
                 supportsRelatedKeywords: true,
                 supportsTitles: true,
-                searchPrompt: "Search names, titles, or alternate spellings…",
-                emptyTitle: "No Person Names file loaded",
-                emptySubtitle: "Build or import a name tree in Settings → Person Names."
+                searchPrompt: String(localized: "Search names, titles, or alternate spellings…"),
+                emptyTitle: String(localized: "No Person Names file loaded"),
+                emptySubtitle: String(localized: "Build or import a name tree in Settings → Person Names.")
             )
         }
     }
 
     private var organisationShownNameEditor: some View {
         KeywordsEditorWithDiff(
-            label: "Organisation Shown Name",
+            label: String(localized: "Organisation Shown Name"),
             keywords: $viewModel.editingMetadata.organisationsShownNames,
             differs: viewModel.organisationShownNamesDiffer(),
             hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("organisationShownName"),
-            placeholder: "Add organisation name",
+            placeholder: String(localized: "Add organisation name"),
             onChange: { viewModel.markChanged() },
             onCommit: { commitEdits() },
             focusKey: "organisationShownName",
@@ -871,11 +875,11 @@ struct MetadataPanel: View {
 
     private var organisationShownCodeEditor: some View {
         KeywordsEditorWithDiff(
-            label: "Organisation Shown Code",
+            label: String(localized: "Organisation Shown Code"),
             keywords: $viewModel.editingMetadata.organisationsShownCodes,
             differs: viewModel.organisationShownCodesDiffer(),
             hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("organisationShownCode"),
-            placeholder: "Add organisation code",
+            placeholder: String(localized: "Add organisation code"),
             onChange: { viewModel.markChanged() },
             onCommit: { commitEdits() },
             focusKey: "organisationShownCode",
@@ -887,11 +891,11 @@ struct MetadataPanel: View {
     private var sceneCodeEditor: some View {
         let suggestions = IPTCSceneCode.all.map(\.displayValue)
         return KeywordsEditorWithDiff(
-            label: "Scene Code",
+            label: String(localized: "Scene Code"),
             keywords: $viewModel.editingMetadata.sceneCodes,
             differs: viewModel.sceneCodesDiffer(),
             hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("sceneCode"),
-            placeholder: "Add 6-digit code or scene name",
+            placeholder: String(localized: "Add 6-digit code or scene name"),
             onChange: { viewModel.markChanged() },
             onCommit: { commitEdits() },
             focusKey: "sceneCode",
@@ -902,7 +906,7 @@ struct MetadataPanel: View {
             validator: { value in
                 let code = IPTCSceneCode.normalizedEditorValue(value)
                 guard IPTCSceneCode.isCurrent(code) else {
-                    return .reject(reason: "Use a current six-digit IPTC Scene NewsCode.")
+                    return .reject(reason: String(localized: "Use a current six-digit IPTC Scene NewsCode."))
                 }
                 return .acceptCanonical(code)
             },
@@ -916,11 +920,11 @@ struct MetadataPanel: View {
 
     private var subjectCodeEditor: some View {
         KeywordsEditorWithDiff(
-            label: "Subject Code",
+            label: String(localized: "Subject Code"),
             keywords: $viewModel.editingMetadata.subjectCodes,
             differs: viewModel.subjectCodesDiffer(),
             hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("subjectCode"),
-            placeholder: "Add deprecated 8-digit Subject Code",
+            placeholder: String(localized: "Add deprecated 8-digit Subject Code"),
             onChange: {
                 viewModel.markChanged()
                 recordBatchControlledMutation(.subjectCode, values: viewModel.editingMetadata.subjectCodes)
@@ -931,7 +935,7 @@ struct MetadataPanel: View {
             validator: { value in
                 let canonical = IPTCSubjectCode.normalizedValue(value)
                 guard IPTCSubjectCode.isCurrentSyntax(canonical) else {
-                    return .reject(reason: "Use an eight-digit IPTC Subject Code.")
+                    return .reject(reason: String(localized: "Use an eight-digit IPTC Subject Code."))
                 }
                 return .acceptCanonical(canonical)
             },
@@ -962,11 +966,11 @@ struct MetadataPanel: View {
             }
         )
         return KeywordsEditorWithDiff(
-            label: "Media Topic",
+            label: String(localized: "Media Topic"),
             keywords: binding,
             differs: viewModel.mediaTopicsDiffer(),
             hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("mediaTopic"),
-            placeholder: "Add 8-digit Media Topic NewsCode",
+            placeholder: String(localized: "Add 8-digit Media Topic NewsCode"),
             onChange: {
                 viewModel.markChanged()
                 recordBatchControlledMutation(
@@ -979,7 +983,7 @@ struct MetadataPanel: View {
             focusedField: $focusedField,
             validator: { value in
                 guard let canonical = IPTCControlledVocabularyTerm.mediaTopic(metadataValue: value) else {
-                    return .reject(reason: "Use an eight-digit IPTC Media Topic NewsCode or canonical URI.")
+                    return .reject(reason: String(localized: "Use an eight-digit IPTC Media Topic NewsCode or canonical URI."))
                 }
                 return .acceptCanonical(canonical.editorValue)
             },
@@ -1014,11 +1018,11 @@ struct MetadataPanel: View {
         )
         let suggestions = IPTCGenreCode.all.map(\.displayValue)
         return KeywordsEditorWithDiff(
-            label: "Genre",
+            label: String(localized: "Genre"),
             keywords: binding,
             differs: viewModel.genresDiffer(),
             hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("genre"),
-            placeholder: "Choose an IPTC Genre NewsCode",
+            placeholder: String(localized: "Choose an IPTC Genre NewsCode"),
             onChange: {
                 viewModel.markChanged()
                 recordBatchControlledMutation(
@@ -1034,7 +1038,7 @@ struct MetadataPanel: View {
             },
             validator: { value in
                 guard let code = IPTCGenreCode.normalizedEditorValue(value) else {
-                    return .reject(reason: "Choose a current IPTC Genre NewsCode.")
+                    return .reject(reason: String(localized: "Choose a current IPTC Genre NewsCode."))
                 }
                 return .acceptCanonical(code)
             },
@@ -1103,7 +1107,7 @@ struct MetadataPanel: View {
               let field = focusedCaptionAutocompleteField else { return false }
         if let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
            editor.hasMarkedText() {
-            showAutocompleteNotice("Finish the active text composition before opening suggestions.")
+            showAutocompleteNotice(String(localized: "Finish the active text composition before opening suggestions."))
             return true
         }
 
@@ -1155,7 +1159,7 @@ struct MetadataPanel: View {
             )
             if !validated.rejected.isEmpty {
                 viewModel.notice = MetadataPanelNotice(
-                    title: "Suggestion not inserted — Not in approved list",
+                    title: String(localized: "Suggestion not inserted — Not in approved list"),
                     detail: validated.rejected,
                     severity: .warning
                 )
@@ -1192,9 +1196,9 @@ struct MetadataPanel: View {
             commitEdits()
             closeCaptionAutocomplete()
         case .refused(.activeComposition):
-            showAutocompleteNotice("Finish the active text composition before inserting a suggestion.")
+            showAutocompleteNotice(String(localized: "Finish the active text composition before inserting a suggestion."))
         case .refused(.fieldMismatch):
-            showAutocompleteNotice("The focused metadata field changed. Reopen suggestions for the intended field.")
+            showAutocompleteNotice(String(localized: "The focused metadata field changed. Reopen suggestions for the intended field."))
         case .refused(.emptyInsertion), .refused(.noChange):
             closeCaptionAutocomplete()
         }
@@ -1202,7 +1206,7 @@ struct MetadataPanel: View {
 
     private func showAutocompleteNotice(_ message: String) {
         viewModel.notice = MetadataPanelNotice(
-            title: "Suggestion not inserted",
+            title: String(localized: "Suggestion not inserted"),
             detail: [message],
             severity: .warning
         )
@@ -1302,7 +1306,9 @@ struct MetadataPanel: View {
                         shortcutCodes: ["f\(faceIndex)"],
                         slotBadge: "F\(faceIndex)",
                         sourcePriority: 0,
-                        sourceLabel: numberedNames.contains(name) ? "Number · L→R" : "Face · L→R",
+                        sourceLabel: numberedNames.contains(name)
+                            ? String(localized: "Number · L→R", comment: "Mention source: jersey number, ordered left to right")
+                            : String(localized: "Face · L→R", comment: "Mention source: face, ordered left to right"),
                         originalOrder: order
                     ))
                     order += 1
@@ -1319,7 +1325,9 @@ struct MetadataPanel: View {
                         metadataPersonNames: uniqueFaceNames,
                         isCodeTriggeredOnly: true,
                         sourcePriority: 0,
-                        sourceLabel: "\(uniqueFaceNames.count) \(uniqueFaceNames.count == 1 ? "person" : "people")",
+                        sourceLabel: uniqueFaceNames.count == 1
+                            ? String(localized: "1 person")
+                            : String(localized: "\(uniqueFaceNames.count) people"),
                         originalOrder: order
                     ))
                     order += 1
@@ -1330,7 +1338,7 @@ struct MetadataPanel: View {
                     kind: .person,
                     canonicalValue: name,
                     sourcePriority: 1,
-                    sourceLabel: "In photo",
+                    sourceLabel: String(localized: "In photo"),
                     originalOrder: order
                 ))
                 order += 1
@@ -1350,7 +1358,7 @@ struct MetadataPanel: View {
                     shortcutCodes: slot.shortcutCodes,
                     slotBadge: slot.slotBadge,
                     sourcePriority: 2,
-                    sourceLabel: slot.badge.isEmpty ? "Mission" : slot.badge,
+                    sourceLabel: slot.badge.isEmpty ? String(localized: "Mission") : slot.badge,
                     originalOrder: order
                 ))
                 order += 1
@@ -1367,7 +1375,7 @@ struct MetadataPanel: View {
                     relatedKeywords: node.relatedKeywords,
                     categoryKeywords: node.categoryKeywords,
                     sourcePriority: 3,
-                    sourceLabel: "Person Names",
+                    sourceLabel: String(localized: "Person Names"),
                     originalOrder: order
                 ))
                 order += 1
@@ -1377,7 +1385,7 @@ struct MetadataPanel: View {
                     kind: .person,
                     canonicalValue: name,
                     sourcePriority: 4,
-                    sourceLabel: "Quick list",
+                    sourceLabel: String(localized: "Quick list"),
                     originalOrder: order
                 ))
                 order += 1
@@ -1387,7 +1395,7 @@ struct MetadataPanel: View {
                     kind: .person,
                     canonicalValue: name,
                     sourcePriority: 5,
-                    sourceLabel: "Known People",
+                    sourceLabel: String(localized: "Known People"),
                     originalOrder: order
                 ))
                 order += 1
@@ -1407,7 +1415,7 @@ struct MetadataPanel: View {
                         kind: .keyword,
                         canonicalValue: entry,
                         sourcePriority: 0,
-                        sourceLabel: "Approved",
+                        sourceLabel: String(localized: "Approved"),
                         originalOrder: order
                     ))
                     order += 1
@@ -1422,7 +1430,7 @@ struct MetadataPanel: View {
                         contextPath: node.treePath,
                         expansionValues: node.expansionValues,
                         sourcePriority: node.isIPTC ? 2 : 1,
-                        sourceLabel: node.isIPTC ? "IPTC" : (node.listLabel ?? "Structured"),
+                        sourceLabel: node.isIPTC ? "IPTC" : (node.listLabel ?? String(localized: "Structured")),
                         originalOrder: order
                     ))
                     order += 1
@@ -1434,7 +1442,7 @@ struct MetadataPanel: View {
                         kind: .keyword,
                         canonicalValue: entry,
                         sourcePriority: 3,
-                        sourceLabel: "Quick list",
+                        sourceLabel: String(localized: "Quick list"),
                         originalOrder: order
                     ))
                     order += 1
@@ -1447,7 +1455,7 @@ struct MetadataPanel: View {
                             kind: .keyword,
                             canonicalValue: keyword,
                             sourcePriority: 4,
-                            sourceLabel: "In photo",
+                            sourceLabel: String(localized: "In photo"),
                             originalOrder: order
                         ))
                         order += 1
@@ -1461,7 +1469,7 @@ struct MetadataPanel: View {
                                 kind: .keyword,
                                 canonicalValue: keyword,
                                 sourcePriority: 4,
-                                sourceLabel: "Folder",
+                                sourceLabel: String(localized: "Folder"),
                                 originalOrder: order
                             ))
                             order += 1
@@ -1571,9 +1579,11 @@ struct MetadataPanel: View {
             let validated = ApprovedListService.shared.validateBulk(values, in: .keywords, source: source)
             if !validated.rejected.isEmpty {
                 let count = validated.rejected.count
-                let word = count == 1 ? "keyword" : "keywords"
+                let title = count == 1
+                    ? String(localized: "1 keyword not added — Not in approved list")
+                    : String(localized: "\(count) keywords not added — Not in approved list")
                 viewModel.notice = MetadataPanelNotice(
-                    title: "\(count) \(word) not added — Not in approved list",
+                    title: title,
                     detail: validated.rejected,
                     severity: .warning
                 )
@@ -1592,9 +1602,11 @@ struct MetadataPanel: View {
         let validated = ApprovedListService.shared.validateBulk(expanded, in: .keywords, source: .structuredTree)
         if !validated.rejected.isEmpty {
             let count = validated.rejected.count
-            let word = count == 1 ? "keyword" : "keywords"
+            let title = count == 1
+                ? String(localized: "1 keyword not added — Not in approved list")
+                : String(localized: "\(count) keywords not added — Not in approved list")
             viewModel.notice = MetadataPanelNotice(
-                title: "\(count) \(word) not added — Not in approved list",
+                title: title,
                 detail: validated.rejected,
                 severity: .warning
             )
@@ -1653,9 +1665,11 @@ struct MetadataPanel: View {
         let added = viewModel.appendKeywords(validated.accepted)
         if !validated.rejected.isEmpty {
             let count = validated.rejected.count
-            let word = count == 1 ? "keyword" : "keywords"
+            let title = count == 1
+                ? String(localized: "1 related keyword not added — Not in approved list")
+                : String(localized: "\(count) related keywords not added — Not in approved list")
             viewModel.notice = MetadataPanelNotice(
-                title: "\(count) related \(word) not added — Not in approved list",
+                title: title,
                 detail: validated.rejected,
                 severity: .warning
             )
@@ -1711,7 +1725,7 @@ struct MetadataPanel: View {
                 guard !(error is CancellationError) else { return }
                 let description = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 viewModel.notice = MetadataPanelNotice(
-                    title: "Couldn't add to \(type.displayName) Quick List",
+                    title: String(localized: "Couldn't add to \(type.displayName) Quick List"),
                     detail: [description],
                     severity: .error
                 )
@@ -1739,8 +1753,8 @@ struct MetadataPanel: View {
         quickListCreationRequestID = nil
         if case .missingDestination = result {
             viewModel.notice = MetadataPanelNotice(
-                title: "Quick List not updated yet",
-                detail: ["Keyword list storage (iCloud Drive) isn't ready. Try again in a moment."],
+                title: String(localized: "Quick List not updated yet"),
+                detail: [String(localized: "Keyword list storage (iCloud Drive) isn't ready. Try again in a moment.")],
                 severity: .warning)
         }
     }
@@ -2016,8 +2030,10 @@ struct MetadataPanel: View {
     }
 
     private static func captionSaveFailureMessage(for urls: [URL], cause: String) -> String {
-        let target = urls.count == 1 ? urls[0].lastPathComponent : "the selected photos"
-        return "Couldn't save the caption for \(target). \(cause)"
+        guard urls.count == 1 else {
+            return String(localized: "Couldn't save the caption for the selected photos. \(cause)")
+        }
+        return String(localized: "Couldn't save the caption for \(urls[0].lastPathComponent). \(cause)")
     }
 
     private func commitEdits() {
@@ -2368,18 +2384,21 @@ struct MetadataPanel: View {
                         case .event:
                             added = try await settingsViewModel.setEventListURL(url)
                         }
-                        let listName = "\(target.quickListType.displayName) Quick List"
+                        let listName = String(localized: "\(target.quickListType.displayName) Quick List")
+                        let title: String = switch added {
+                        case 0: String(localized: "No new entries for \(listName)")
+                        case 1: String(localized: "Added 1 entry to \(listName)")
+                        default: String(localized: "Added \(added) entries to \(listName)")
+                        }
                         viewModel.notice = MetadataPanelNotice(
-                            title: added == 0
-                                ? "No new entries for \(listName)"
-                                : "Added \(added) \(added == 1 ? "entry" : "entries") to \(listName)",
+                            title: title,
                             detail: [url.lastPathComponent],
                             severity: .info
                         )
                     } catch {
                         let description = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                         viewModel.notice = MetadataPanelNotice(
-                            title: "Quick list import failed",
+                            title: String(localized: "Quick list import failed"),
                             detail: [description],
                             severity: .error
                         )
@@ -2423,7 +2442,7 @@ struct MetadataPanel: View {
         }
         guard flushBufferedFields(includingPendingTokens: true) else {
             throw CaptionWorkspaceFlushError.persistenceFailed(
-                "Finish the active text composition or wait for the photo to load before saving Caption edits."
+                String(localized: "Finish the active text composition or wait for the photo to load before saving Caption edits.")
             )
         }
         guard viewModel.currentFolderURL != nil else {
@@ -2496,17 +2515,17 @@ struct MetadataPanel: View {
     private func variableProvenanceToggleHelp(hasSpans: Bool, hasStale: Bool) -> String {
         if hasStale {
             return showVariableProvenance
-                ? "Hide tracked variables overlay (updates available)"
-                : "Show tracked variables overlay (underlying data changed)"
+                ? String(localized: "Hide tracked variables overlay (updates available)")
+                : String(localized: "Show tracked variables overlay (underlying data changed)")
         }
         if hasSpans {
             return showVariableProvenance
-                ? "Hide tracked variables overlay"
-                : "Show tracked variables and empty anchors in Description"
+                ? String(localized: "Hide tracked variables overlay")
+                : String(localized: "Show tracked variables and empty anchors in Description")
         }
         return showVariableProvenance
-            ? "Hide tracked variables overlay (no tracked variables on this photo)"
-            : "Show tracked variables overlay (no tracked variables on this photo)"
+            ? String(localized: "Hide tracked variables overlay (no tracked variables on this photo)")
+            : String(localized: "Show tracked variables overlay (no tracked variables on this photo)")
     }
 
     // MARK: - Priority Fields
@@ -2671,12 +2690,12 @@ struct MetadataPanel: View {
     private func editablePrimaryMetadataField(_ field: MetadataFieldID) -> some View {
         if field == .title {
             EditableTextField(
-                label: "Headline",
+                label: String(localized: "Headline"),
                 text: Binding(
                     get: { viewModel.editingMetadata.title ?? "" },
                     set: { viewModel.editingMetadata.title = $0.isEmpty ? nil : $0; viewModel.markChanged() }
                 ),
-                placeholder: viewModel.isBatchEdit ? viewModel.batchPlaceholder(for: "title") : "Enter headline",
+                placeholder: viewModel.isBatchEdit ? viewModel.batchPlaceholder(for: "title") : String(localized: "Enter headline"),
                 onCommit: { commitEdits() },
                 showsDifference: viewModel.fieldDiffers(\.title),
                 hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("title"),
@@ -2708,7 +2727,7 @@ struct MetadataPanel: View {
                     Text("Description")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    DifferenceIndicator(differs: viewModel.fieldDiffers(\.description), fieldName: "Description")
+                    DifferenceIndicator(differs: viewModel.fieldDiffers(\.description), fieldName: String(localized: "Description"))
                     if viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("description") {
                         MultipleValuesIndicator()
                     }
@@ -2803,7 +2822,7 @@ struct MetadataPanel: View {
                 BufferedTextEditor(
                     currentValue: viewModel.editingMetadata.description ?? "",
                     readCurrentValue: { viewModel.editingMetadata.description ?? "" },
-                    placeholder: viewModel.isBatchEdit ? viewModel.batchPlaceholder(for: "description") : "Enter description",
+                    placeholder: viewModel.isBatchEdit ? viewModel.batchPlaceholder(for: "description") : String(localized: "Enter description"),
                     focusedField: $focusedField,
                     focusKey: "description",
                     showsProvenanceOverlay: !viewModel.isBatchEdit && showVariableProvenance,
@@ -2904,7 +2923,7 @@ struct MetadataPanel: View {
                         readCurrentValue: { viewModel.editingMetadata.extendedDescription ?? "" },
                         placeholder: viewModel.isBatchEdit
                             ? viewModel.batchPlaceholder(for: "extendedDescription")
-                            : "Describe the visual content for accessibility",
+                            : String(localized: "Describe the visual content for accessibility"),
                         focusedField: $focusedField,
                         focusKey: "extendedDescription",
                         showsProvenanceOverlay: !viewModel.isBatchEdit && showVariableProvenance,
@@ -2975,7 +2994,7 @@ struct MetadataPanel: View {
                     Text("Extended Description (Accessibility)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    DifferenceIndicator(differs: viewModel.fieldDiffers(\.extendedDescription), fieldName: "Extended Description")
+                    DifferenceIndicator(differs: viewModel.fieldDiffers(\.extendedDescription), fieldName: String(localized: "Extended Description"))
                     if viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("extendedDescription") {
                         MultipleValuesIndicator()
                     }
@@ -3007,12 +3026,12 @@ struct MetadataPanel: View {
 
         if field == .copyright {
             EditableTextField(
-                label: "Copyright",
+                label: String(localized: "Copyright"),
                 text: Binding(
                     get: { viewModel.editingMetadata.copyright ?? "" },
                     set: { viewModel.editingMetadata.copyright = $0.isEmpty ? nil : $0; viewModel.markChanged() }
                 ),
-                placeholder: viewModel.isBatchEdit ? viewModel.batchPlaceholder(for: "copyright") : "Enter copyright",
+                placeholder: viewModel.isBatchEdit ? viewModel.batchPlaceholder(for: "copyright") : String(localized: "Enter copyright"),
                 onCommit: { commitEdits() },
                 showsDifference: viewModel.fieldDiffers(\.copyright),
                 hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("copyright"),
@@ -3066,7 +3085,7 @@ struct MetadataPanel: View {
                     Text("Rights Usage Terms")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    DifferenceIndicator(differs: viewModel.fieldDiffers(\.rightsUsageTerms), fieldName: "Rights Usage Terms")
+                    DifferenceIndicator(differs: viewModel.fieldDiffers(\.rightsUsageTerms), fieldName: String(localized: "Rights Usage Terms"))
                     if viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("rightsUsageTerms") {
                         MultipleValuesIndicator()
                     }
@@ -3087,7 +3106,7 @@ struct MetadataPanel: View {
                     readCurrentValue: { viewModel.editingMetadata.rightsUsageTerms ?? "" },
                     placeholder: viewModel.isBatchEdit
                         ? viewModel.batchPlaceholder(for: "rightsUsageTerms")
-                        : "Enter permitted uses or restrictions",
+                        : String(localized: "Enter permitted uses or restrictions"),
                     focusedField: $focusedField,
                     focusKey: "rightsUsageTerms",
                     onTextFinished: { newValue in
@@ -3105,7 +3124,7 @@ struct MetadataPanel: View {
 
         if field == .webStatementOfRights {
             EditableTextField(
-                label: "Web Statement of Rights",
+                label: String(localized: "Web Statement of Rights"),
                 text: Binding(
                     get: { viewModel.editingMetadata.webStatementOfRights ?? "" },
                     set: { viewModel.editingMetadata.webStatementOfRights = $0.isEmpty ? nil : $0; viewModel.markChanged() }
@@ -3123,12 +3142,12 @@ struct MetadataPanel: View {
 
         if field == .digitalImageGUID {
             EditableTextField(
-                label: "Digital Image GUID",
+                label: String(localized: "Digital Image GUID"),
                 text: Binding(
                     get: { viewModel.editingMetadata.digitalImageGUID ?? "" },
                     set: { viewModel.editingMetadata.digitalImageGUID = $0.isEmpty ? nil : $0; viewModel.markChanged() }
                 ),
-                placeholder: viewModel.isBatchEdit ? viewModel.batchPlaceholder(for: "digitalImageGUID") : "Enter persistent image identifier",
+                placeholder: viewModel.isBatchEdit ? viewModel.batchPlaceholder(for: "digitalImageGUID") : String(localized: "Enter persistent image identifier"),
                 onCommit: { commitEdits() },
                 showsDifference: viewModel.fieldDiffers(\.digitalImageGUID),
                 hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("digitalImageGUID"),
@@ -3141,12 +3160,12 @@ struct MetadataPanel: View {
 
         if field == .imageSupplierImageID {
             EditableTextField(
-                label: "Image Supplier Image ID",
+                label: String(localized: "Image Supplier Image ID"),
                 text: Binding(
                     get: { viewModel.editingMetadata.imageSupplierImageID ?? "" },
                     set: { viewModel.editingMetadata.imageSupplierImageID = $0.isEmpty ? nil : $0; viewModel.markChanged() }
                 ),
-                placeholder: viewModel.isBatchEdit ? viewModel.batchPlaceholder(for: "imageSupplierImageID") : "Enter supplier-assigned image identifier",
+                placeholder: viewModel.isBatchEdit ? viewModel.batchPlaceholder(for: "imageSupplierImageID") : String(localized: "Enter supplier-assigned image identifier"),
                 onCommit: { commitEdits() },
                 showsDifference: viewModel.fieldDiffers(\.imageSupplierImageID),
                 hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("imageSupplierImageID"),
@@ -3179,12 +3198,12 @@ struct MetadataPanel: View {
 
         if field == .jobId {
             EditableTextField(
-                label: "Job ID",
+                label: String(localized: "Job ID"),
                 text: Binding(
                     get: { viewModel.editingMetadata.jobId ?? "" },
                     set: { viewModel.editingMetadata.jobId = $0.isEmpty ? nil : $0; viewModel.markChanged() }
                 ),
-                placeholder: viewModel.isBatchEdit ? viewModel.batchPlaceholder(for: "jobId") : "Enter job ID",
+                placeholder: viewModel.isBatchEdit ? viewModel.batchPlaceholder(for: "jobId") : String(localized: "Enter job ID"),
                 onCommit: { commitEdits() },
                 showsDifference: viewModel.fieldDiffers(\.jobId),
                 hasMultipleValues: viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("jobId"),
@@ -3448,7 +3467,7 @@ struct MetadataPanel: View {
     }
 
     private func sliderRow(
-        _ label: String,
+        _ label: LocalizedStringKey,
         value: Binding<Double>,
         range: ClosedRange<Double>,
         step: Double,
@@ -3607,7 +3626,7 @@ struct MetadataPanel: View {
                         Text("Invalid value (\(current))").tag(current as Int?)
                     }
                     ForEach(1...8, id: \.self) { urgency in
-                        Text(urgency == 1 ? "1 — Most urgent" : urgency == 8 ? "8 — Least urgent" : String(urgency))
+                        Text(urgency == 1 ? String(localized: "1 — Most urgent") : urgency == 8 ? String(localized: "8 — Least urgent") : String(urgency))
                             .tag(urgency as Int?)
                     }
                 }
@@ -3653,7 +3672,7 @@ struct MetadataPanel: View {
 
         if field == .credit {
             EditableTextField(
-                label: "Credit",
+                label: String(localized: "Credit"),
                 text: Binding(
                     get: { viewModel.editingMetadata.credit ?? "" },
                     set: { viewModel.editingMetadata.credit = $0.isEmpty ? nil : $0; viewModel.markChanged() }
@@ -3685,7 +3704,7 @@ struct MetadataPanel: View {
 
         if field == .city {
             EditableTextField(
-                label: "City",
+                label: String(localized: "City"),
                 text: Binding(
                     get: { viewModel.editingMetadata.city ?? "" },
                     set: { viewModel.editingMetadata.city = $0.isEmpty ? nil : $0; viewModel.markChanged() }
@@ -3721,7 +3740,7 @@ struct MetadataPanel: View {
 
         if field == .country {
             EditableTextField(
-                label: "Country",
+                label: String(localized: "Country"),
                 text: Binding(
                     get: { viewModel.editingMetadata.country ?? "" },
                     set: { viewModel.editingMetadata.country = $0.isEmpty ? nil : $0; viewModel.markChanged() }
@@ -3771,7 +3790,7 @@ struct MetadataPanel: View {
 
         if field == .event {
             EditableTextField(
-                label: "Event",
+                label: String(localized: "Event"),
                 text: Binding(
                     get: { viewModel.editingMetadata.event ?? "" },
                     set: { viewModel.editingMetadata.event = $0.isEmpty ? nil : $0; viewModel.markChanged() }
@@ -3939,7 +3958,7 @@ struct MetadataPanel: View {
     /// the image file for non-RAW files (even when automatic writes target `.xmp` sidecars).
     static func explicitWriteButtonLabel(for selectedURLs: [URL]) -> String {
         let allRaw = !selectedURLs.isEmpty && selectedURLs.allSatisfy { SupportedImageFormats.isRaw(url: $0) }
-        return allRaw ? "Write metadata to XMP sidecar" : "Write metadata to image"
+        return allRaw ? String(localized: "Write metadata to XMP sidecar") : String(localized: "Write metadata to image")
     }
 
     enum ExplicitWriteButtonPresentation: Equatable {
@@ -4060,7 +4079,7 @@ struct MetadataPanel: View {
                     .disabled(focusedCaptionAutocompleteField == nil)
                     .help(focusedCaptionAutocompleteField == nil
                         ? "Focus an eligible metadata field to show suggestions"
-                        : "Show suggestions for \(focusedCaptionAutocompleteField?.displayName ?? "field") (⌥Space)")
+                        : "Show suggestions for \(focusedCaptionAutocompleteField?.displayName ?? String(localized: "field", comment: "Fallback name for a metadata field")) (⌥Space)")
                     .accessibilityLabel("Show caption suggestions")
                     .popover(isPresented: $showingCaptionAutocomplete, arrowEdge: .bottom) {
                         if let field = captionAutocompleteField {
@@ -4269,7 +4288,7 @@ struct KeywordsEditorWithDiff: View {
     var partialKeywords: [String] = []
     var selectedCount: Int = 0
     var onPromotePartial: ((String) -> Void)? = nil
-    var placeholder: String = "Add keyword"
+    var placeholder: String = String(localized: "Add keyword")
     var onChange: (() -> Void)? = nil
     var onCommit: (() -> Void)? = nil
     var showPresetSelectionIndicator: Bool = false
@@ -4308,7 +4327,7 @@ struct KeywordsEditorWithDiff: View {
     var onShowStructuredKeywords: (() -> Void)? = nil
     /// Help text for the structured-tree button. Overridden by the Person Shown
     /// field so it reads "Open Structured Person Shown picker".
-    var structuredPickerHelp: String = "Open Structured Keywords picker"
+    var structuredPickerHelp: String = String(localized: "Open Structured Keywords picker")
     /// When set, the overflow menu inside the quick-list popover gains an
     /// "Edit Quick List…" item. Caller is expected to present `KeywordListEditor`.
     var onEditQuickList: (() -> Void)? = nil
@@ -4366,7 +4385,7 @@ struct KeywordsEditorWithDiff: View {
                             currentValues: Set(keywords),
                             allowsMultiple: true,
                             allowsToggleRemoval: allowsPresetToggleRemoval,
-                            appliedBadge: "on image",
+                            appliedBadge: String(localized: "on image"),
                             onPick: { item in
                                 addPresetItem(item)
                             },
@@ -4651,9 +4670,9 @@ struct KeywordsEditorWithDiff: View {
 
     private func removeChipAccessibilityLabel(for value: String) -> String {
         switch focusKey {
-        case "keywords": "Remove keyword \(value)"
-        case "personShown": "Remove person \(value)"
-        default: "Remove \(value) from \(label)"
+        case "keywords": String(localized: "Remove keyword \(value)")
+        case "personShown": String(localized: "Remove person \(value)")
+        default: String(localized: "Remove \(value) from \(label)")
         }
     }
 
@@ -4738,8 +4757,9 @@ struct KeywordsEditorWithDiff: View {
 
     private func flashRejectState(rejected: [String]) {
         guard let first = rejected.first else { return }
-        let suffix = rejected.count > 1 ? " (+\(rejected.count - 1) more)" : ""
-        rejectErrorMessage = "Not in approved list: \"\(first)\"\(suffix)"
+        rejectErrorMessage = rejected.count > 1
+            ? String(localized: "Not in approved list: \"\(first)\" (+\(rejected.count - 1) more)")
+            : String(localized: "Not in approved list: \"\(first)\"")
         isRejectFlashing = true
 
         rejectFlashTask?.cancel()
@@ -4775,7 +4795,9 @@ private struct MetadataKeywordChip: View {
         } else {
             base = text
         }
-        return isFlagged ? "\(base) — Not in approved list — click for options" : "\(base) — Click for options"
+        return isFlagged
+            ? String(localized: "\(base) — Not in approved list — click for options")
+            : String(localized: "\(base) — Click for options")
     }
 
     var body: some View {
@@ -5091,7 +5113,7 @@ struct DifferenceIndicator: View {
                 .foregroundStyle(.orange)
                 .font(.caption)
                 .help("Value differs from the saved original metadata. Changes pending.")
-                .accessibilityLabel(fieldName.map { "\($0): changes pending" } ?? "Changes pending")
+                .accessibilityLabel(fieldName.map { String(localized: "\($0): changes pending") } ?? String(localized: "Changes pending"))
         }
     }
 }
@@ -5191,7 +5213,7 @@ struct EditableTextField: View {
                                             .foregroundStyle(staleness.isStale ? .orange : .secondary)
                                     }
                                     if case .stale(_, let newRendered) = staleness {
-                                        Text(newRendered.isEmpty ? "(will clear)" : newRendered)
+                                        Text(newRendered.isEmpty ? String(localized: "(will clear)") : newRendered)
                                             .font(.caption)
                                             .foregroundStyle(.primary)
                                     } else if case .staleNeedsAsyncLookup = staleness {
@@ -5610,7 +5632,7 @@ private struct OrderedCreatorsEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             EditableTextField(
-                label: "Creator",
+                label: String(localized: "Creator"),
                 text: Binding(
                     get: { IPTCMetadata.creatorEditorValue(creators) },
                     set: {
@@ -5618,7 +5640,7 @@ private struct OrderedCreatorsEditor: View {
                         onChange()
                     }
                 ),
-                placeholder: hasMultipleValues ? "Multiple values" : "Enter creator",
+                placeholder: hasMultipleValues ? String(localized: "Multiple values") : String(localized: "Enter creator"),
                 onCommit: onCommit,
                 showsDifference: differs,
                 hasMultipleValues: hasMultipleValues,
@@ -5667,7 +5689,7 @@ private struct EditorialDateCreatedEditor: View {
                 Text("Date Created")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                DifferenceIndicator(differs: differs, fieldName: "Date Created")
+                DifferenceIndicator(differs: differs, fieldName: String(localized: "Date Created"))
                 if hasMultipleValues { MultipleValuesIndicator() }
             }
             TextField("YYYY-MM-DD or ISO 8601 date/time", text: $draft)
@@ -5710,8 +5732,8 @@ private struct EditorialDateCreatedEditor: View {
 
     private func timeZoneDescription(_ value: EditorialDateCreated.TimeZoneSemantics) -> String {
         switch value {
-        case .absent: return "not applicable"
-        case .unknown: return "unknown"
+        case .absent: return String(localized: "not applicable", comment: "Time zone of Date Created")
+        case .unknown: return String(localized: "unknown", comment: "Time zone of Date Created")
         case .offsetMinutes(let minutes):
             let sign = minutes < 0 ? "−" : "+"
             let magnitude = abs(minutes)

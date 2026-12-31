@@ -436,7 +436,7 @@ nonisolated struct DeadlinePreflightService: Sendable {
                 severity: .blocker,
                 checkRank: 0,
                 code: .missingValidationProfile(reference: reference),
-                message: "The deadline validation profile is unavailable.",
+                message: String(localized: "The deadline validation profile is unavailable."),
                 technicalDetail: reference
             )
         }
@@ -487,7 +487,7 @@ nonisolated struct DeadlinePreflightService: Sendable {
                     imageIndex: imageIndex,
                     imageURL: item.sourceURL,
                     code: .unresolvedVariable(field: field),
-                    message: "\(field.displayName) contains an unresolved template variable.",
+                    message: String(localized: "\(field.displayName) contains an unresolved template variable."),
                     technicalDetail: nil
                 )
             }
@@ -500,7 +500,7 @@ nonisolated struct DeadlinePreflightService: Sendable {
                     imageIndex: imageIndex,
                     imageURL: item.sourceURL,
                     code: .unresolvedStructuredVariable(field: structuredField),
-                    message: "Structured metadata contains an unresolved template variable.",
+                    message: String(localized: "Structured metadata contains an unresolved template variable."),
                     technicalDetail: structuredField.technicalPath
                 )
             }
@@ -517,7 +517,7 @@ nonisolated struct DeadlinePreflightService: Sendable {
                     imageIndex: imageIndex,
                     imageURL: item.sourceURL,
                     code: .sidecarPending,
-                    message: "Metadata changes are still pending sidecar persistence.",
+                    message: String(localized: "Metadata changes are still pending sidecar persistence."),
                     technicalDetail: nil
                 )
             case let .failed(message):
@@ -529,7 +529,7 @@ nonisolated struct DeadlinePreflightService: Sendable {
                     imageIndex: imageIndex,
                     imageURL: item.sourceURL,
                     code: .sidecarFailed,
-                    message: "The latest sidecar write failed.",
+                    message: String(localized: "The latest sidecar write failed."),
                     technicalDetail: message
                 )
             }
@@ -551,7 +551,7 @@ nonisolated struct DeadlinePreflightService: Sendable {
                     imageIndex: imageIndex,
                     imageURL: item.sourceURL,
                     code: .staleDescriptiveMetadataConflict,
-                    message: "The XMP sidecar and embedded descriptive metadata conflict.",
+                    message: String(localized: "The XMP sidecar and embedded descriptive metadata conflict."),
                     technicalDetail: detail
                 )
             }
@@ -606,7 +606,7 @@ nonisolated struct DeadlinePreflightService: Sendable {
                 severity: .blocker,
                 checkRank: 7,
                 code: .missingExportConfiguration(reference: reference),
-                message: "The deadline export configuration is unavailable.",
+                message: String(localized: "The deadline export configuration is unavailable."),
                 technicalDetail: reference
             )
         }
@@ -657,42 +657,42 @@ nonisolated struct DeadlinePreflightService: Sendable {
         case (.exclude, .available):
             append(&issues, occurrence: &occurrence, severity: .information, checkRank: 6,
                    imageIndex: imageIndex, imageURL: imageURL, code: .voiceMemoExcluded,
-                   message: "The associated voice memo will be excluded from delivery.", technicalDetail: nil)
+                   message: String(localized: "The associated voice memo will be excluded from delivery."), technicalDetail: nil)
         case (.exclude, .none):
             break
         case (.exclude, .missing), (.exclude, .invalid):
             append(&issues, occurrence: &occurrence, severity: .information, checkRank: 6,
                    imageIndex: imageIndex, imageURL: imageURL, code: .voiceMemoExcluded,
-                   message: "Voice-memo delivery is excluded; unavailable companion evidence will not block Send.",
+                   message: String(localized: "Voice-memo delivery is excluded; unavailable companion evidence will not block Send."),
                    technicalDetail: nil)
         case (.includeWhenAvailable, .available), (.require, .available):
             append(&issues, occurrence: &occurrence, severity: .information, checkRank: 6,
                    imageIndex: imageIndex, imageURL: imageURL, code: .voiceMemoIncluded,
-                   message: "The proven voice-memo WAV will be staged, verified, and sent with this image.",
+                   message: String(localized: "The proven voice-memo WAV will be staged, verified, and sent with this image."),
                    technicalDetail: nil)
         case (.includeWhenAvailable, .none):
             break
         case let (.includeWhenAvailable, .missing(filename)):
             append(&issues, occurrence: &occurrence, severity: .warning, checkRank: 6,
                    imageIndex: imageIndex, imageURL: imageURL, code: .voiceMemoUnavailable,
-                   message: "The saved voice memo is missing and will not be delivered.", technicalDetail: filename)
+                   message: String(localized: "The saved voice memo is missing and will not be delivered."), technicalDetail: filename)
         case (.includeWhenAvailable, .invalid):
             append(&issues, occurrence: &occurrence, severity: .warning, checkRank: 6,
                    imageIndex: imageIndex, imageURL: imageURL, code: .voiceMemoUnavailable,
-                   message: "The voice-memo relationship could not be verified and will not be delivered.",
+                   message: String(localized: "The voice-memo relationship could not be verified and will not be delivered."),
                    technicalDetail: nil)
         case (.require, .none):
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 6,
                    imageIndex: imageIndex, imageURL: imageURL, code: .voiceMemoUnavailable,
-                   message: "This profile requires a voice memo for every image.", technicalDetail: nil)
+                   message: String(localized: "This profile requires a voice memo for every image."), technicalDetail: nil)
         case let (.require, .missing(filename)):
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 6,
                    imageIndex: imageIndex, imageURL: imageURL, code: .voiceMemoUnavailable,
-                   message: "The required saved voice memo is missing.", technicalDetail: filename)
+                   message: String(localized: "The required saved voice memo is missing."), technicalDetail: filename)
         case (.require, .invalid):
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 6,
                    imageIndex: imageIndex, imageURL: imageURL, code: .voiceMemoUnavailable,
-                   message: "The required voice-memo relationship could not be verified.", technicalDetail: nil)
+                   message: String(localized: "The required voice-memo relationship could not be verified."), technicalDetail: nil)
         }
     }
 
@@ -765,7 +765,7 @@ nonisolated struct DeadlinePreflightService: Sendable {
                     severity: .blocker,
                     checkRank: 3,
                     code: .missingRenameRecipe(reference: reference.identifier),
-                    message: "The deadline rename recipe is unavailable.",
+                    message: String(localized: "The deadline rename recipe is unavailable."),
                     technicalDetail: reference.identifier
                 )
                 return nil
@@ -791,7 +791,7 @@ nonisolated struct DeadlinePreflightService: Sendable {
                 severity: .blocker,
                 checkRank: 3,
                 code: .renameEnvironmentUnavailable,
-                message: "The rename preview has not been checked against the destination's existing files.",
+                message: String(localized: "The rename preview has not been checked against the destination's existing files."),
                 technicalDetail: nil
             )
         }
@@ -823,34 +823,34 @@ nonisolated struct DeadlinePreflightService: Sendable {
         if !source.isAvailable {
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 4,
                    imageIndex: imageIndex, imageURL: item.sourceURL, code: .sourceUnavailable,
-                   message: "The source image is unavailable.", technicalDetail: nil)
+                   message: String(localized: "The source image is unavailable."), technicalDetail: nil)
         }
         if source.isAvailable, !source.isReadable {
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 4,
                    imageIndex: imageIndex, imageURL: item.sourceURL, code: .sourceUnreadable,
-                   message: "The source image cannot be read with the current permissions.", technicalDetail: nil)
+                   message: String(localized: "The source image cannot be read with the current permissions."), technicalDetail: nil)
         }
         if strategy == .originals, source.isAvailable {
             if !source.isWritabilityKnown {
                 append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 4,
                        imageIndex: imageIndex, imageURL: item.sourceURL, code: .sourceWritabilityUnknown,
-                       message: "Source writability has not been verified for original-file metadata updates.",
+                       message: String(localized: "Source writability has not been verified for original-file metadata updates."),
                        technicalDetail: nil)
             } else if !source.isWritable {
                 append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 4,
                        imageIndex: imageIndex, imageURL: item.sourceURL, code: .sourceNotWritable,
-                       message: "The source image cannot be updated with the current permissions.", technicalDetail: nil)
+                       message: String(localized: "The source image cannot be updated with the current permissions."), technicalDetail: nil)
             }
         }
         if !source.isSupportedFormat {
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 4,
                    imageIndex: imageIndex, imageURL: item.sourceURL, code: .unsupportedSourceFormat,
-                   message: "The source image format is not supported.", technicalDetail: item.sourceURL.pathExtension)
+                   message: String(localized: "The source image format is not supported."), technicalDetail: item.sourceURL.pathExtension)
         }
         if source.isSupportedFormat, !source.canDecode {
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 4,
                    imageIndex: imageIndex, imageURL: item.sourceURL, code: .sourceCannotDecode,
-                   message: "The source image cannot be decoded for export.", technicalDetail: nil)
+                   message: String(localized: "The source image cannot be decoded for export."), technicalDetail: nil)
         }
     }
 
@@ -868,19 +868,19 @@ nonisolated struct DeadlinePreflightService: Sendable {
             return
         case .preserved:
             severity = .information
-            message = "The C2PA manifest will be preserved."
+            message = String(localized: "The C2PA manifest will be preserved.")
         case .originalWriteInvalidatesManifest:
             severity = .blocker
-            message = "Writing the original would invalidate its C2PA manifest."
+            message = String(localized: "Writing the original would invalidate its C2PA manifest.")
         case .derivedOutputDropsManifest:
             severity = .warning
-            message = "The derived output will not retain the source C2PA manifest."
+            message = String(localized: "The derived output will not retain the source C2PA manifest.")
         case .requiresResigning:
             severity = .warning
-            message = "The delivered output must be signed with a new C2PA manifest."
+            message = String(localized: "The delivered output must be signed with a new C2PA manifest.")
         case .unsupportedProtectedSource:
             severity = .blocker
-            message = "The configured pipeline cannot safely process this C2PA-protected source."
+            message = String(localized: "The configured pipeline cannot safely process this C2PA-protected source.")
         }
         append(&issues, occurrence: &occurrence, severity: severity, checkRank: 6,
                imageIndex: imageIndex, imageURL: imageURL, code: .c2pa(consequence),
@@ -898,14 +898,14 @@ nonisolated struct DeadlinePreflightService: Sendable {
         if !(0...1).contains(export.sdrQuality) || !(0...1).contains(export.hdrQuality) {
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 7,
                    imageIndex: imageIndex, imageURL: item.sourceURL, code: .invalidExportQuality,
-                   message: "The configured export quality is outside the supported range.", technicalDetail: nil)
+                   message: String(localized: "The configured export quality is outside the supported range."), technicalDetail: nil)
         }
         if let maximum = export.maximumOutputByteCount, maximum <= 0 {
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 7,
                    imageIndex: imageIndex, imageURL: item.sourceURL,
                    code: .invalidMaximumOutputByteCount,
-                   message: "The configured maximum encoded output size is invalid.",
-                   technicalDetail: "Maximum: \(maximum) bytes.")
+                   message: String(localized: "The configured maximum encoded output size is invalid."),
+                   technicalDetail: String(localized: "Maximum: \(maximum) bytes."))
         }
         appendOutputSizeEstimateIssue(
             export,
@@ -917,7 +917,7 @@ nonisolated struct DeadlinePreflightService: Sendable {
         if !capabilities.isKnown {
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 7,
                    imageIndex: imageIndex, imageURL: item.sourceURL, code: .exportCapabilitiesUnknown,
-                   message: "Export format and gamut capabilities have not been captured.", technicalDetail: nil)
+                   message: String(localized: "Export format and gamut capabilities have not been captured."), technicalDetail: nil)
             return
         }
         if item.source.isHDR {
@@ -925,26 +925,26 @@ nonisolated struct DeadlinePreflightService: Sendable {
                 append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 7,
                        imageIndex: imageIndex, imageURL: item.sourceURL,
                        code: .unavailableHDRExportFormat(export.hdrFormat),
-                       message: "The configured HDR export format is unavailable.", technicalDetail: export.hdrFormat.rawValue)
+                       message: String(localized: "The configured HDR export format is unavailable."), technicalDetail: export.hdrFormat.rawValue)
             }
             if !capabilities.availableHDRGamuts.contains(export.hdrGamut) {
                 append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 7,
                        imageIndex: imageIndex, imageURL: item.sourceURL,
                        code: .unavailableHDRExportGamut(export.hdrGamut),
-                       message: "The configured HDR export gamut is unavailable.", technicalDetail: export.hdrGamut.rawValue)
+                       message: String(localized: "The configured HDR export gamut is unavailable."), technicalDetail: export.hdrGamut.rawValue)
             }
         } else {
             if !capabilities.availableSDRFormats.contains(export.sdrFormat) {
                 append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 7,
                        imageIndex: imageIndex, imageURL: item.sourceURL,
                        code: .unavailableSDRExportFormat(export.sdrFormat),
-                       message: "The configured SDR export format is unavailable.", technicalDetail: export.sdrFormat.rawValue)
+                       message: String(localized: "The configured SDR export format is unavailable."), technicalDetail: export.sdrFormat.rawValue)
             }
             if !capabilities.availableSDRGamuts.contains(export.sdrGamut) {
                 append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 7,
                        imageIndex: imageIndex, imageURL: item.sourceURL,
                        code: .unavailableSDRExportGamut(export.sdrGamut),
-                       message: "The configured SDR export gamut is unavailable.", technicalDetail: export.sdrGamut.rawValue)
+                       message: String(localized: "The configured SDR export gamut is unavailable."), technicalDetail: export.sdrGamut.rawValue)
             }
         }
 
@@ -952,15 +952,15 @@ nonisolated struct DeadlinePreflightService: Sendable {
             guard width > 0, height > 0 else {
                 append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 7,
                        imageIndex: imageIndex, imageURL: item.sourceURL, code: .invalidSourceDimensions,
-                       message: "The source image dimensions are invalid.", technicalDetail: "\(width) × \(height)")
+                       message: String(localized: "The source image dimensions are invalid."), technicalDetail: "\(width) × \(height)")
                 return
             }
             if let limit = maximumDimension(for: export.resolutionLimit), max(width, height) > limit {
                 append(&issues, occurrence: &occurrence, severity: .information, checkRank: 7,
                        imageIndex: imageIndex, imageURL: item.sourceURL,
                        code: .exportWillDownscale(maximumDimension: limit),
-                       message: "Export will downscale the image to a maximum dimension of \(limit) pixels.",
-                       technicalDetail: "Source: \(width) × \(height)")
+                       message: String(localized: "Export will downscale the image to a maximum dimension of \(limit) pixels."),
+                       technicalDetail: String(localized: "Source: \(width) × \(height)"))
             }
         }
 
@@ -982,15 +982,15 @@ nonisolated struct DeadlinePreflightService: Sendable {
                            estimatedBytes: estimate,
                            maximumBytes: maximum
                        ),
-                       message: "The estimated encoded output exceeds the configured per-file limit.",
-                       technicalDetail: "Estimated: \(estimate) bytes; maximum: \(maximum) bytes.")
+                       message: String(localized: "The estimated encoded output exceeds the configured per-file limit."),
+                       technicalDetail: String(localized: "Estimated: \(estimate) bytes; maximum: \(maximum) bytes."))
             }
         } else {
             append(&issues, occurrence: &occurrence, severity: .warning, checkRank: 7,
                    imageIndex: imageIndex, imageURL: item.sourceURL,
                    code: .outputSizeEstimateUnknown(maximumBytes: maximum),
-                   message: "The encoded output size cannot be predicted reliably before rendering.",
-                   technicalDetail: "The final staged file will be refused above \(maximum) bytes.")
+                   message: String(localized: "The encoded output size cannot be predicted reliably before rendering."),
+                   technicalDetail: String(localized: "The final staged file will be refused above \(maximum) bytes."))
         }
     }
 
@@ -1007,7 +1007,7 @@ nonisolated struct DeadlinePreflightService: Sendable {
                 severity: .blocker,
                 checkRank: 8,
                 code: .unsupportedDeliveryWriteStrategy(request.profile.metadataWriteStrategy),
-                message: "The live delivery adapter does not support this metadata write strategy.",
+                message: String(localized: "The live delivery adapter does not support this metadata write strategy."),
                 technicalDetail: request.profile.metadataWriteStrategy.rawValue
             )
         }
@@ -1016,37 +1016,37 @@ nonisolated struct DeadlinePreflightService: Sendable {
                 if required > available {
                     append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 8,
                            code: .insufficientDestinationSpace(requiredBytes: required, availableBytes: available),
-                           message: "The destination does not have enough free space.",
-                           technicalDetail: "Required: \(required) bytes; available: \(available) bytes.")
+                           message: String(localized: "The destination does not have enough free space."),
+                           technicalDetail: String(localized: "Required: \(required) bytes; available: \(available) bytes."))
                 }
             } else {
                 append(&issues, occurrence: &occurrence, severity: .warning, checkRank: 8,
                        code: .destinationSpaceUnknown,
-                       message: "Destination free space has not been measured.", technicalDetail: nil)
+                       message: String(localized: "Destination free space has not been measured."), technicalDetail: nil)
             }
         } else if request.profile.export != nil || request.profile.metadataWriteStrategy == .stagedCopies {
             append(&issues, occurrence: &occurrence, severity: .warning, checkRank: 8,
                    code: .deliverySizeUnknown,
-                   message: "The required delivery size has not been estimated.", technicalDetail: nil)
+                   message: String(localized: "The required delivery size has not been estimated."), technicalDetail: nil)
         }
 
         switch delivery.stagingState {
         case .notRequired where request.profile.metadataWriteStrategy == .stagedCopies:
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 8,
                    code: .stagingUnavailable,
-                   message: "The staged-copy workflow has no validated staging location.",
+                   message: String(localized: "The staged-copy workflow has no validated staging location."),
                    technicalDetail: nil)
         case .notRequired, .ready:
             break
         case let .unavailable(reason):
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 8,
-                   code: .stagingUnavailable, message: "The staging location is unavailable.",
+                   code: .stagingUnavailable, message: String(localized: "The staging location is unavailable."),
                    technicalDetail: reason)
         case let .insufficientSpace(required, available):
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 8,
                    code: .stagingInsufficientSpace(requiredBytes: required, availableBytes: available),
-                   message: "The staging location does not have enough free space.",
-                   technicalDetail: "Required: \(required) bytes; available: \(available) bytes.")
+                   message: String(localized: "The staging location does not have enough free space."),
+                   technicalDetail: String(localized: "Required: \(required) bytes; available: \(available) bytes."))
         }
 
         guard let destination = request.profile.destination else { return }
@@ -1055,33 +1055,33 @@ nonisolated struct DeadlinePreflightService: Sendable {
         case .notConfigured:
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 9,
                    code: .connectionNotConfigured(identifier: identifier),
-                   message: "The deadline destination connection is not configured.", technicalDetail: identifier)
+                   message: String(localized: "The deadline destination connection is not configured."), technicalDetail: identifier)
         case .configuredReachabilityUnknown:
             append(&issues, occurrence: &occurrence, severity: .warning, checkRank: 9,
                    code: .connectionReachabilityUnknown(identifier: identifier),
-                   message: "The deadline destination has not been reachability-checked.", technicalDetail: identifier)
+                   message: String(localized: "The deadline destination has not been reachability-checked."), technicalDetail: identifier)
         case .reachable:
             break
         case let .unreachable(reason):
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 9,
                    code: .connectionUnreachable(identifier: identifier),
-                   message: "The deadline destination is not reachable.", technicalDetail: reason)
+                   message: String(localized: "The deadline destination is not reachable."), technicalDetail: reason)
         }
 
         switch delivery.remotePathState {
         case nil:
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 10,
-                   code: .remotePathInvalid, message: "The remote delivery path has not been validated.",
+                   code: .remotePathInvalid, message: String(localized: "The remote delivery path has not been validated."),
                    technicalDetail: destination.remotePathTemplate)
         case .valid:
             break
         case let .invalid(reason):
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 10,
-                   code: .remotePathInvalid, message: "The remote delivery path is invalid.", technicalDetail: reason)
+                   code: .remotePathInvalid, message: String(localized: "The remote delivery path is invalid."), technicalDetail: reason)
         case let .unresolvedVariables(variables):
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 10,
                    code: .remotePathHasUnresolvedVariables(variables),
-                   message: "The remote delivery path contains unresolved variables.",
+                   message: String(localized: "The remote delivery path contains unresolved variables."),
                    technicalDetail: variables.joined(separator: ", "))
         }
     }
@@ -1096,14 +1096,14 @@ nonisolated struct DeadlinePreflightService: Sendable {
            !request.resources.metadataTemplateIdentifiers.contains(reference.identifier) {
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 0,
                    code: .missingMetadataTemplate(reference: reference.identifier),
-                   message: "The deadline metadata template is unavailable.",
+                   message: String(localized: "The deadline metadata template is unavailable."),
                    technicalDetail: reference.identifier)
         }
         for list in request.profile.requiredLists
             where !request.resources.listIdentifiers.contains(list.identifier) {
             append(&issues, occurrence: &occurrence, severity: .blocker, checkRank: 0,
                    code: .missingRequiredList(reference: list.identifier),
-                   message: "A required deadline list is unavailable.", technicalDetail: list.identifier)
+                   message: String(localized: "A required deadline list is unavailable."), technicalDetail: list.identifier)
         }
     }
 
@@ -1221,21 +1221,21 @@ nonisolated struct DeadlinePreflightService: Sendable {
 
     private func renameMessage(for kind: RenamePlanIssue.Kind) -> String {
         switch kind {
-        case .missingValue: return "The rename recipe is missing a required value."
-        case .recipeProblem: return "The rename recipe could not be evaluated."
-        case .invalidFilename: return "The rename recipe produced an invalid filename."
-        case .duplicateTarget: return "Multiple planned artifacts have the same destination."
-        case .existingDestination: return "A planned rename destination already exists."
-        case .caseInsensitiveCollision: return "A planned rename conflicts on a case-insensitive filesystem."
+        case .missingValue: return String(localized: "The rename recipe is missing a required value.")
+        case .recipeProblem: return String(localized: "The rename recipe could not be evaluated.")
+        case .invalidFilename: return String(localized: "The rename recipe produced an invalid filename.")
+        case .duplicateTarget: return String(localized: "Multiple planned artifacts have the same destination.")
+        case .existingDestination: return String(localized: "A planned rename destination already exists.")
+        case .caseInsensitiveCollision: return String(localized: "A planned rename conflicts on a case-insensitive filesystem.")
         case .unrecognizedImageExtension:
-            return "The rename removes the recognized image extension. The file will no longer appear in image views."
-        case .caseOnlyRename: return "The rename changes only filename capitalization."
-        case .deterministicSuffixApplied: return "A deterministic suffix will resolve a rename conflict."
-        case .deterministicSuffixExhausted: return "No available deterministic rename suffix was found."
+            return String(localized: "The rename removes the recognized image extension. The file will no longer appear in image views.")
+        case .caseOnlyRename: return String(localized: "The rename changes only filename capitalization.")
+        case .deterministicSuffixApplied: return String(localized: "A deterministic suffix will resolve a rename conflict.")
+        case .deterministicSuffixExhausted: return String(localized: "No available deterministic rename suffix was found.")
         case .originalFilenameXMPSidecarMissing:
-            return "Original-filename preservation requires an existing XMP sidecar for this RAW file."
+            return String(localized: "Original-filename preservation requires an existing XMP sidecar for this RAW file.")
         case .sharedArtifactSplit:
-            return "Files that share a sidecar would be renamed to different names."
+            return String(localized: "Files that share a sidecar would be renamed to different names.")
         }
     }
 

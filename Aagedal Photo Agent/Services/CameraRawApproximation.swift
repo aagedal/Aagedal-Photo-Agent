@@ -90,11 +90,11 @@ nonisolated struct EditRenderRefusedError: LocalizedError, Sendable, Equatable {
     let hasRedaction: Bool
 
     var errorDescription: String? {
-        let prefix = filename.map { "\($0): " } ?? ""
-        if hasRedaction {
-            return prefix + "The edit couldn't be rendered on the GPU; the photo has redactions, so it wasn't exported."
-        }
-        return prefix + "The edit couldn't be rendered on the GPU; the photo has masks or watermarks that can't be rendered without it, so it wasn't exported."
+        let message = hasRedaction
+            ? String(localized: "The edit couldn't be rendered on the GPU; the photo has redactions, so it wasn't exported.")
+            : String(localized: "The edit couldn't be rendered on the GPU; the photo has masks or watermarks that can't be rendered without it, so it wasn't exported.")
+        guard let filename else { return message }
+        return String(localized: "\(filename): \(message)", comment: "Error prefixed with the file name it applies to")
     }
 }
 

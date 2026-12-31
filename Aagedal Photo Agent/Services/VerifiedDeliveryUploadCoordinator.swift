@@ -234,12 +234,12 @@ nonisolated enum DeliveryUploadFailureCode: String, Codable, Equatable, Sendable
 
     var userMessage: String {
         switch self {
-        case .localArtifactInspectionFailed: "The staged file could not be read."
-        case .localArtifactChanged: "The staged file changed after verification."
+        case .localArtifactInspectionFailed: String(localized: "The staged file could not be read.")
+        case .localArtifactChanged: String(localized: "The staged file changed after verification.")
         case .uploadRejected: FTPFailureCategory.fileRejected.userMessage
-        case .remoteFileMissing: "The file was not visible on the server after upload."
-        case .remoteByteCountMismatch: "The file size on the server doesn't match the delivered file."
-        case .connectionUnavailable: "The saved delivery connection or its password is unavailable."
+        case .remoteFileMissing: String(localized: "The file was not visible on the server after upload.")
+        case .remoteByteCountMismatch: String(localized: "The file size on the server doesn't match the delivered file.")
+        case .connectionUnavailable: String(localized: "The saved delivery connection or its password is unavailable.")
         case .loginDenied: FTPFailureCategory.loginDenied.userMessage
         case .accessDenied: FTPFailureCategory.accessDenied.userMessage
         case .serverUnreachable: FTPFailureCategory.serverUnreachable.userMessage
@@ -479,26 +479,26 @@ nonisolated enum DeliveryUploadPreflightError: Error, Equatable, LocalizedError,
 
     var errorDescription: String? {
         switch self {
-        case .invalidPlan: "The frozen delivery plan is invalid or has been modified."
-        case .planFingerprintDrift: "The delivery plan changed after confirmation."
-        case .stagingPlanFingerprintMismatch: "The staged batch belongs to another delivery plan."
-        case .stagingBatchNotCompleted: "Every staged item must be verified before upload."
-        case .stagingItemCountMismatch: "The staged item count does not match the delivery plan."
+        case .invalidPlan: String(localized: "The frozen delivery plan is invalid or has been modified.")
+        case .planFingerprintDrift: String(localized: "The delivery plan changed after confirmation.")
+        case .stagingPlanFingerprintMismatch: String(localized: "The staged batch belongs to another delivery plan.")
+        case .stagingBatchNotCompleted: String(localized: "Every staged item must be verified before upload.")
+        case .stagingItemCountMismatch: String(localized: "The staged item count does not match the delivery plan.")
         case let .stagedArtifactNotVerified(index):
-            "Staged delivery item \(index) has not passed read-back verification."
+            String(localized: "Staged delivery item \(index) has not passed read-back verification.")
         case let .stagingArtifactMismatch(index):
-            "Staged delivery item \(index) does not match the frozen plan."
+            String(localized: "Staged delivery item \(index) does not match the frozen plan.")
         case let .stageFingerprintDrift(index):
-            "Staged delivery item \(index) has a stale input fingerprint."
+            String(localized: "Staged delivery item \(index) has a stale input fingerprint.")
         case let .unsafeStagedArtifact(index):
-            "Staged delivery item \(index) is outside the verified staging directory."
+            String(localized: "Staged delivery item \(index) is outside the verified staging directory.")
         case let .artifactInspectionFailed(index):
-            "Staged delivery item \(index) could not be inspected."
+            String(localized: "Staged delivery item \(index) could not be inspected.")
         case let .artifactEvidenceMismatch(index):
-            "Staged delivery item \(index) changed after read-back verification."
-        case .staleResumeCheckpoint: "The upload checkpoint belongs to another plan or staging batch."
-        case .invalidResumeCheckpoint: "The upload checkpoint is invalid or has been modified."
-        case .alreadyExecuting: "This upload coordinator is already executing a batch."
+            String(localized: "Staged delivery item \(index) changed after read-back verification.")
+        case .staleResumeCheckpoint: String(localized: "The upload checkpoint belongs to another plan or staging batch.")
+        case .invalidResumeCheckpoint: String(localized: "The upload checkpoint is invalid or has been modified.")
+        case .alreadyExecuting: String(localized: "This upload coordinator is already executing a batch.")
         }
     }
 }

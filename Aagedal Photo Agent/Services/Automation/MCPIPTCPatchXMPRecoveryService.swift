@@ -7,9 +7,9 @@ nonisolated struct MCPIPTCPatchXMPRecoveryService: Sendable {
         case missingPhotoPath, staleReview, unresolvedChanges
         var errorDescription: String? {
             switch self {
-            case .missingPhotoPath: "This older recovery record needs its original photo path for inspection."
-            case .staleReview: "Recovery or photo authorization changed. Inspect retained recovery again."
-            case .unresolvedChanges: "Original carrier identities could not be verified. Recovery remains retained for explicit restoration."
+            case .missingPhotoPath: String(localized: "This older recovery record needs its original photo path for inspection.")
+            case .staleReview: String(localized: "Recovery or photo authorization changed. Inspect retained recovery again.")
+            case .unresolvedChanges: String(localized: "Original carrier identities could not be verified. Recovery remains retained for explicit restoration.")
             }
         }
     }
@@ -70,15 +70,15 @@ nonisolated struct MCPIPTCPatchXMPRecoveryService: Sendable {
             installed: progress.installed, restored: progress.restored)
             && removalCleanupMatches(snapshot, material: material, removals: state.removals)
         let identityMessage = state.installed.map {
-            $0.appRevision == nil ? " Installed XMP identity is retained." : " Installed XMP and app history identities are retained."
+            " " + ($0.appRevision == nil ? String(localized: "Installed XMP identity is retained.") : String(localized: "Installed XMP and app history identities are retained."))
         } ?? ""
         return Review(photoPath: snapshot.target.url.path, materialID: material.id,
             installedCarriers: state.installed, preparedXMP: state.preparedXMP, preparedMutation: state.preparedMutation, removals: state.removals,
             canRestorePartialPublication: restorable,
             canResolveUnchanged: unchanged, restored: state.restored,
             message: unchanged
-                ? "The original photo, XMP and app history are unchanged. Resolve abandoned staging to allow a new publication review."
-                : (restorable ? "The retained original metadata can be restored after explicit confirmation." : "Publication or external changes may have occurred. Recovery is retained; automatic restoration is unavailable.") + identityMessage,
+                ? String(localized: "The original photo, XMP and app history are unchanged. Resolve abandoned staging to allow a new publication review.")
+                : (restorable ? String(localized: "The retained original metadata can be restored after explicit confirmation.") : String(localized: "Publication or external changes may have occurred. Recovery is retained; automatic restoration is unavailable.")) + identityMessage,
             material: material, snapshot: snapshot)
     }
 

@@ -10,25 +10,25 @@ enum MatchSetupTeamSlot: Equatable, Sendable {
 
     var editorTitle: String {
         switch self {
-        case .home: "New Home Team"
-        case .away: "New Away Team"
-        case .event: "New Event Startlist"
+        case .home: String(localized: "New Home Team")
+        case .away: String(localized: "New Away Team")
+        case .event: String(localized: "New Event Startlist")
         }
     }
 
     var saveButtonTitle: String {
         switch self {
-        case .home: "Save & Use as Home"
-        case .away: "Save & Use as Away"
-        case .event: "Save & Use Startlist"
+        case .home: String(localized: "Save & Use as Home")
+        case .away: String(localized: "Save & Use as Away")
+        case .event: String(localized: "Save & Use Startlist")
         }
     }
 
     var namePlaceholder: String {
         switch self {
-        case .home: "e.g. Home FC"
-        case .away: "e.g. Away United"
-        case .event: "e.g. Oslo Half Marathon"
+        case .home: String(localized: "e.g. Home FC")
+        case .away: String(localized: "e.g. Away United")
+        case .event: String(localized: "e.g. Oslo Half Marathon")
         }
     }
 
@@ -320,22 +320,24 @@ struct MatchSetupView: View {
     private var saveDisabledHint: String? {
         guard !canSave else { return nil }
         if activeCreationSlot != nil {
-            return "Save the new \(mode == .team ? "team" : "startlist") above first, or cancel."
+            return mode == .team
+                ? String(localized: "Save the new team above first, or cancel.")
+                : String(localized: "Save the new startlist above first, or cancel.")
         }
         if teams.isEmpty {
             return mode == .team
-                ? "Create at least one team above to resolve player names."
-                : "Create a startlist above to resolve athlete names."
+                ? String(localized: "Create at least one team above to resolve player names.")
+                : String(localized: "Create a startlist above to resolve athlete names.")
         }
         if mode == .team, let homeID, let awayID, homeID == awayID {
-            return "Home and Away must be different teams."
+            return String(localized: "Home and Away must be different teams.")
         }
         if mode == .team, hasSportMismatch {
-            return "Home and Away must play the same sport."
+            return String(localized: "Home and Away must play the same sport.")
         }
         return mode == .team
-            ? "Select or create at least one team."
-            : "Select or create a startlist."
+            ? String(localized: "Select or create at least one team.")
+            : String(localized: "Select or create a startlist.")
     }
 
     /// As large as is useful for two full squads, but never larger than the screen.
@@ -414,11 +416,11 @@ struct MatchSetupView: View {
 
                             HStack(alignment: .top, spacing: 12) {
                                 teamSlotCard(
-                                    title: "Home",
+                                    title: String(localized: "Home", comment: "Home team in a match"),
                                     selection: Binding(get: { homeID }, set: { setHome($0) }),
                                     slot: .home
                                 )
-                                teamSlotCard(title: "Away", selection: $awayID, slot: .away)
+                                teamSlotCard(title: String(localized: "Away", comment: "Away team in a match"), selection: $awayID, slot: .away)
                             }
 
                             Text(teams.isEmpty
@@ -443,7 +445,7 @@ struct MatchSetupView: View {
                                 .disabled(isSavingInlineTeam || isSavingMatch)
                             }
 
-                            teamSlotCard(title: "Athletes", selection: $eventID, slot: .event)
+                            teamSlotCard(title: String(localized: "Athletes"), selection: $eventID, slot: .event)
 
                             Text("Pick an existing startlist or click New… to paste bib numbers and athlete names directly.")
                                 .font(.caption)
@@ -554,7 +556,7 @@ struct MatchSetupView: View {
                     do {
                         try await saveKitEdits()
                     } catch {
-                        matchSaveErrorMessage = "Couldn't save the kit colour. \(UserFacingErrorCause.sentence(for: error))"
+                        matchSaveErrorMessage = String(localized: "Couldn't save the kit colour. \(UserFacingErrorCause.sentence(for: error))")
                         return
                     }
                     if swaps { swappedMatchup = matchup }
@@ -571,7 +573,7 @@ struct MatchSetupView: View {
                 viewModel.runSportsResolution()
                 if !saved {
                     matchSaveErrorMessage = viewModel.errorMessage
-                        ?? "The match setup for this folder couldn't be saved."
+                        ?? String(localized: "The match setup for this folder couldn't be saved.")
                     return
                 }
                 // Close automatically when persistence and resolution complete without needing
@@ -641,7 +643,9 @@ struct MatchSetupView: View {
                 Spacer(minLength: 4)
                 if let selectedTeam, !isCreatingHere {
                     let count = selectedTeam.roster.count
-                    Text("\(count) \(slot == .event ? "athlete" : "player")\(count == 1 ? "" : "s")")
+                    Text(slot == .event
+                         ? (count == 1 ? String(localized: "1 athlete") : String(localized: "\(count) athletes"))
+                         : (count == 1 ? String(localized: "1 player") : String(localized: "\(count) players")))
                         .font(.caption.monospacedDigit().weight(.medium))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
@@ -670,10 +674,12 @@ struct MatchSetupView: View {
                     }
                     .controlSize(.small)
                     .disabled(isCreatingHere || isSavingInlineTeam || isSavingMatch)
-                    .help("Create a new \(slot == .event ? "startlist" : "team") and assign it to \(title)")
+                    .help(slot == .event
+                          ? String(localized: "Create a new startlist and assign it to \(title)")
+                          : String(localized: "Create a new team and assign it to \(title)"))
                 }
                 if let opponent, opponent.effectiveSport != .other, selectedTeam == nil, !isCreatingHere {
-                    Text("Showing \(opponent.effectiveSport.displayName.lowercased()) teams, to match \(opponent.name)")
+                    Text("Showing \(opponent.effectiveSport.displayName.inlineNounForm) teams, to match \(opponent.name)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -689,8 +695,10 @@ struct MatchSetupView: View {
                 selectedTeamRosterPreview(selectedTeam, fallbackPrefix: fallbackPrefix, isEvent: slot == .event)
             } else if !teams.isEmpty {
                 Text(slot == .event
-                     ? "No startlist selected."
-                     : "No \(title.lowercased()) team selected yet.")
+                     ? String(localized: "No startlist selected.")
+                     : slot == .home
+                        ? String(localized: "No home team selected yet.")
+                        : String(localized: "No away team selected yet."))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, minHeight: 56, alignment: .center)
@@ -718,12 +726,12 @@ struct MatchSetupView: View {
         )
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 3) {
-                kitBand(Color(team.primaryColor), label: "Kit colour")
+                kitBand(Color(team.primaryColor), label: String(localized: "Kit colour"))
                 if let alternate = team.secondaryColor {
-                    kitBand(Color(alternate), label: "Alternate kit").frame(width: 52)
+                    kitBand(Color(alternate), label: String(localized: "Alternate kit")).frame(width: 52)
                 }
                 if let goalkeeper = team.goalkeeperColor {
-                    kitBand(Color(goalkeeper), label: "Goalkeeper kit").frame(width: 52)
+                    kitBand(Color(goalkeeper), label: String(localized: "Goalkeeper kit")).frame(width: 52)
                 }
             }
             .frame(height: 28)
@@ -787,7 +795,7 @@ struct MatchSetupView: View {
         }
     }
 
-    private func kitNote(_ text: String, symbol: String, tint: Color, seen: ColorRGB? = nil) -> some View {
+    private func kitNote(_ text: LocalizedStringKey, symbol: String, tint: Color, seen: ColorRGB? = nil) -> some View {
         HStack(alignment: .top, spacing: 6) {
             Image(systemName: symbol)
                 .foregroundStyle(tint)
@@ -821,7 +829,9 @@ struct MatchSetupView: View {
             }
 
             if sortedRoster.isEmpty {
-                Text("No \(isEvent ? "athletes" : "players") in roster yet. Add them in Manage All Teams…")
+                Text(isEvent
+                     ? String(localized: "No athletes in roster yet. Add them in Manage All Teams…")
+                     : String(localized: "No players in roster yet. Add them in Manage All Teams…"))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .padding(.vertical, 8)
@@ -966,7 +976,9 @@ struct MatchSetupView: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("\(parsedCount) \(slot == .event ? "athlete" : "player")\(parsedCount == 1 ? "" : "s")")
+                    Text(slot == .event
+                         ? (parsedCount == 1 ? String(localized: "1 athlete") : String(localized: "\(parsedCount) athletes"))
+                         : (parsedCount == 1 ? String(localized: "1 player") : String(localized: "\(parsedCount) players")))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(parsedCount > 0 ? .secondary : .tertiary)
                     Button("Import .txt…") {
@@ -1098,7 +1110,9 @@ struct MatchSetupView: View {
                 try await store.upsert(team)
                 guard inlineSaveRequestID == requestID else { return }
                 guard store.team(byID: team.id) != nil else {
-                    inlineErrorMessage = "Couldn't save \(slot == .event ? "startlist" : "team"): storage changed while saving. Please try again."
+                    inlineErrorMessage = slot == .event
+                        ? String(localized: "Couldn't save startlist: storage changed while saving. Please try again.")
+                        : String(localized: "Couldn't save team: storage changed while saving. Please try again.")
                     return
                 }
                 switch slot {
@@ -1115,7 +1129,10 @@ struct MatchSetupView: View {
                 draftParsedRosterCount = 0
             } catch {
                 guard inlineSaveRequestID == requestID else { return }
-                inlineErrorMessage = "Couldn't save \(slot == .event ? "startlist" : "team"). \(UserFacingErrorCause.sentence(for: error))"
+                let cause = UserFacingErrorCause.sentence(for: error)
+                inlineErrorMessage = slot == .event
+                    ? String(localized: "Couldn't save startlist. \(cause)")
+                    : String(localized: "Couldn't save team. \(cause)")
             }
         }
     }
@@ -1125,7 +1142,7 @@ struct MatchSetupView: View {
         panel.allowedContentTypes = [.plainText, .text]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.title = "Import Roster Text"
+        panel.title = String(localized: "Import Roster Text")
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         textImportTask?.cancel()
@@ -1143,7 +1160,7 @@ struct MatchSetupView: View {
                     if draft.mergeImportedText(snapshot.text) {
                         draftParsedRosterCount = draft.parsedRoster.count
                     } else {
-                        inlineErrorMessage = "No valid rows found in \(url.lastPathComponent). Expected one entry per line (number then name)."
+                        inlineErrorMessage = String(localized: "No valid rows found in \(url.lastPathComponent). Expected one entry per line (number then name).")
                     }
                 }
             } catch {
@@ -1228,11 +1245,11 @@ struct MatchSetupView: View {
     }
 
     private func homeName(_ number: Int) -> String {
-        viewModel.matchRoster?.homeTeamSnapshot?.player(forNumber: number)?.playerName ?? "Home"
+        viewModel.matchRoster?.homeTeamSnapshot?.player(forNumber: number)?.playerName ?? String(localized: "Home", comment: "Home team in a match")
     }
 
     private func awayName(_ number: Int) -> String {
-        viewModel.matchRoster?.awayTeamSnapshot?.player(forNumber: number)?.playerName ?? "Away"
+        viewModel.matchRoster?.awayTeamSnapshot?.player(forNumber: number)?.playerName ?? String(localized: "Away", comment: "Away team in a match")
     }
 }
 
@@ -1256,7 +1273,9 @@ struct RosterTextFormatInfoButton: View {
                 Text(isEventStartlist ? "Startlist .txt Format" : "Roster .txt Format")
                     .font(.headline)
 
-                Text("Use a plain text (.txt) file with one \(isEventStartlist ? "athlete" : "player") per line — number first, then name:")
+                Text(isEventStartlist
+                     ? String(localized: "Use a plain text (.txt) file with one athlete per line — number first, then name:")
+                     : String(localized: "Use a plain text (.txt) file with one player per line — number first, then name:"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
 

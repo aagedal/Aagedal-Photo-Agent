@@ -9,7 +9,7 @@ struct SourceFactsAnalyzer: AnalysisAnalyzer {
 
     let identifier = Self.analyzerIdentifier
     let version = 1
-    let displayName = "Source facts and metadata"
+    let displayName = String(localized: "Source facts and metadata")
     let cost = AnalysisAnalyzerCost.fast
     let sourceRepresentation = AnalysisInputRepresentation.originalBytes
 
@@ -41,7 +41,7 @@ struct SourceFactsAnalyzer: AnalysisAnalyzer {
         if !c2paIsPresent {
             validation = C2PAValidationResult(
                 status: .notPresent,
-                message: "No C2PA manifest was found."
+                message: String(localized: "No C2PA manifest was found.")
             )
         } else if C2PASigningService.isAvailable {
             do {
@@ -51,7 +51,7 @@ struct SourceFactsAnalyzer: AnalysisAnalyzer {
             } catch {
                 validation = C2PAValidationResult(
                     status: .validationFailed,
-                    message: "C2PA validation could not complete: \(error.localizedDescription)"
+                    message: String(localized: "C2PA validation could not complete: \(error.localizedDescription)")
                 )
             }
         } else {
@@ -396,12 +396,12 @@ nonisolated enum MetadataConsistencyRuleEngine {
                 "metadata.extension-container-mismatch",
                 category: .encoding,
                 severity: .caution,
-                title: "Filename extension and detected container differ",
-                explanation: "The file's extension does not match the container identified from its bytes.",
-                technicalDetail: "Extension: .\(facts.fileExtension); detected MIME type: \(mime).",
+                title: String(localized: "Filename extension and detected container differ"),
+                explanation: String(localized: "The file's extension does not match the container identified from its bytes."),
+                technicalDetail: String(localized: "Extension: .\(facts.fileExtension); detected MIME type: \(mime)."),
                 alternatives: [
-                    "A file can be renamed without changing its contents.",
-                    "Transport or publishing systems sometimes assign an incorrect extension.",
+                    String(localized: "A file can be renamed without changing its contents."),
+                    String(localized: "Transport or publishing systems sometimes assign an incorrect extension."),
                 ]
             ))
         }
@@ -410,10 +410,10 @@ nonisolated enum MetadataConsistencyRuleEngine {
             findings.append(finding(
                 "metadata.camera-without-capture-time",
                 severity: .notable,
-                title: "Camera information is present without a capture time",
-                explanation: "The file identifies a camera but does not provide an available capture timestamp.",
-                technicalDetail: "Camera: \(facts.camera ?? "unknown"); capture timestamp: absent.",
-                alternatives: ["Metadata may have been selectively stripped or omitted by the camera or export software."]
+                title: String(localized: "Camera information is present without a capture time"),
+                explanation: String(localized: "The file identifies a camera but does not provide an available capture timestamp."),
+                technicalDetail: String(localized: "Camera: \(facts.camera ?? String(localized: "unknown", comment: "Missing metadata value")); capture timestamp: absent."),
+                alternatives: [String(localized: "Metadata may have been selectively stripped or omitted by the camera or export software.")]
             ))
         }
 
@@ -425,10 +425,10 @@ nonisolated enum MetadataConsistencyRuleEngine {
                 "metadata.capture-after-file-modification",
                 category: .time,
                 severity: .caution,
-                title: "Capture time is later than file modification time",
-                explanation: "The timezone-qualified capture timestamp occurs after the file-system modification timestamp.",
-                technicalDetail: "Capture: \(facts.captureDate ?? "unknown"); file modification: \(modificationDate.ISO8601Format()).",
-                alternatives: ["File-system clocks, restored timestamps, or an incorrect camera clock can produce this order."]
+                title: String(localized: "Capture time is later than file modification time"),
+                explanation: String(localized: "The timezone-qualified capture timestamp occurs after the file-system modification timestamp."),
+                technicalDetail: String(localized: "Capture: \(facts.captureDate ?? String(localized: "unknown", comment: "Missing metadata value")); file modification: \(modificationDate.ISO8601Format())."),
+                alternatives: [String(localized: "File-system clocks, restored timestamps, or an incorrect camera clock can produce this order.")]
             ))
         }
 
@@ -437,10 +437,10 @@ nonisolated enum MetadataConsistencyRuleEngine {
                 "metadata.gps-without-time",
                 category: .location,
                 severity: .informational,
-                title: "GPS coordinates have no GPS timestamp",
-                explanation: "Coordinates are embedded, but no separate GPS date or time was found.",
-                technicalDetail: "Latitude and longitude are present; GPSDateStamp/GPSTimeStamp are absent.",
-                alternatives: ["Many cameras and phones legitimately omit a separate GPS timestamp."]
+                title: String(localized: "GPS coordinates have no GPS timestamp"),
+                explanation: String(localized: "Coordinates are embedded, but no separate GPS date or time was found."),
+                technicalDetail: String(localized: "Latitude and longitude are present; GPSDateStamp/GPSTimeStamp are absent."),
+                alternatives: [String(localized: "Many cameras and phones legitimately omit a separate GPS timestamp.")]
             ))
         }
 
@@ -448,10 +448,10 @@ nonisolated enum MetadataConsistencyRuleEngine {
             findings.append(finding(
                 "metadata.editing-software",
                 severity: .informational,
-                title: "Software is recorded in metadata",
-                explanation: "The file records software that created or processed this representation.",
-                technicalDetail: "Software: \(software).",
-                alternatives: ["Software metadata does not by itself establish deceptive manipulation."]
+                title: String(localized: "Software is recorded in metadata"),
+                explanation: String(localized: "The file records software that created or processed this representation."),
+                technicalDetail: String(localized: "Software: \(software)."),
+                alternatives: [String(localized: "Software metadata does not by itself establish deceptive manipulation.")]
             ))
         }
 
@@ -464,10 +464,10 @@ nonisolated enum MetadataConsistencyRuleEngine {
                 "metadata.digital-source-type",
                 category: .provenance,
                 severity: isSynthetic ? .notable : .informational,
-                title: "The file declares \(sourceType.displayName)",
-                explanation: "IPTC Digital Source Type is an explicit provenance declaration stored with the file.",
-                technicalDetail: "DigitalSourceType: \(sourceType.rawValue).",
-                alternatives: ["The declaration reports what the metadata says; analysis does not independently prove that declaration."]
+                title: String(localized: "The file declares \(sourceType.displayName)"),
+                explanation: String(localized: "IPTC Digital Source Type is an explicit provenance declaration stored with the file."),
+                technicalDetail: String(localized: "DigitalSourceType: \(sourceType.rawValue)."),
+                alternatives: [String(localized: "The declaration reports what the metadata says; analysis does not independently prove that declaration.")]
             ))
         }
 
@@ -479,10 +479,10 @@ nonisolated enum MetadataConsistencyRuleEngine {
                 "provenance.c2pa-manifest",
                 category: .provenance,
                 severity: severity,
-                title: "C2PA manifest is present",
-                explanation: "Credential validity and signer trust are reported separately; one is not substituted for the other.",
-                technicalDetail: "Validity: \(facts.c2pa.validity.rawValue); trust: \(facts.c2pa.trust.rawValue); validator status: \(facts.c2pa.validationStatus.rawValue). \(facts.c2pa.message)",
-                alternatives: ["A missing or untrusted credential does not establish that image pixels are inauthentic."]
+                title: String(localized: "C2PA manifest is present"),
+                explanation: String(localized: "Credential validity and signer trust are reported separately; one is not substituted for the other."),
+                technicalDetail: String(localized: "Validity: \(facts.c2pa.validity.rawValue); trust: \(facts.c2pa.trust.rawValue); validator status: \(facts.c2pa.validationStatus.rawValue). \(facts.c2pa.message)"),
+                alternatives: [String(localized: "A missing or untrusted credential does not establish that image pixels are inauthentic.")]
             ))
         }
 
@@ -490,11 +490,11 @@ nonisolated enum MetadataConsistencyRuleEngine {
             findings.append(finding(
                 "metadata.no-camera-information",
                 severity: .informational,
-                title: "No camera information was found",
-                explanation: "The available metadata does not identify a camera body.",
-                technicalDetail: "Camera make and model were absent from the parsed metadata.",
+                title: String(localized: "No camera information was found"),
+                explanation: String(localized: "The available metadata does not identify a camera body."),
+                technicalDetail: String(localized: "Camera make and model were absent from the parsed metadata."),
                 alternatives: [
-                    "Messaging, publishing, screenshot, scanning, and export workflows commonly remove or never create camera metadata."
+                    String(localized: "Messaging, publishing, screenshot, scanning, and export workflows commonly remove or never create camera metadata.")
                 ]
             ))
         }
@@ -504,10 +504,10 @@ nonisolated enum MetadataConsistencyRuleEngine {
                 "metadata.png-with-camera-information",
                 category: .encoding,
                 severity: .notable,
-                title: "PNG contains camera-style metadata",
-                explanation: "The PNG container also carries camera-identifying metadata.",
-                technicalDetail: "Container: PNG; camera: \(facts.camera ?? "unknown").",
-                alternatives: ["Edited photographs and conversion workflows can legitimately preserve EXIF when exporting PNG."]
+                title: String(localized: "PNG contains camera-style metadata"),
+                explanation: String(localized: "The PNG container also carries camera-identifying metadata."),
+                technicalDetail: String(localized: "Container: PNG; camera: \(facts.camera ?? String(localized: "unknown", comment: "Missing metadata value"))."),
+                alternatives: [String(localized: "Edited photographs and conversion workflows can legitimately preserve EXIF when exporting PNG.")]
             ))
         }
 
@@ -567,15 +567,27 @@ nonisolated enum MetadataConsistencyRuleEngine {
                     ? .caution
                     : .notable,
                 evidenceClass: .fact,
-                title: "Metadata namespaces disagree on \(semantic.replacingOccurrences(of: "-", with: " "))",
-                explanation: "More than one metadata namespace carries a different value for the same field.",
+                title: namespaceConflictTitle(for: semantic),
+                explanation: String(localized: "More than one metadata namespace carries a different value for the same field."),
                 technicalDetail: detail,
-                alternatives: ["Different applications may update one namespace while leaving another unchanged."],
+                alternatives: [String(localized: "Different applications may update one namespace while leaving another unchanged.")],
                 confidence: 1,
                 sourceRepresentation: .originalBytes,
                 computedAt: now,
                 includeInReport: true
             )
+        }
+    }
+
+    private static func namespaceConflictTitle(for semantic: String) -> String {
+        switch semantic {
+        case "capture-time": String(localized: "Metadata namespaces disagree on capture time")
+        case "orientation": String(localized: "Metadata namespaces disagree on orientation")
+        case "dimension-width": String(localized: "Metadata namespaces disagree on dimension width")
+        case "dimension-height": String(localized: "Metadata namespaces disagree on dimension height")
+        case "software": String(localized: "Metadata namespaces disagree on software")
+        default:
+            String(localized: "Metadata namespaces disagree on \(semantic.replacingOccurrences(of: "-", with: " "))")
         }
     }
 

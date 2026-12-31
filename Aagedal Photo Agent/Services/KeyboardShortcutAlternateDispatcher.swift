@@ -110,6 +110,12 @@ extension KeyboardShortcutCommand {
     func isMenuTitle(_ title: String) -> Bool {
         var base = title
         while let last = base.last, last == "." || last == "…" { base.removeLast() }
-        return self == .toggleCleanFeed ? base.hasSuffix("Clean Feed") : base == displayName
+        if self == .toggleCleanFeed {
+            // The View menu shows "Turn On/Off Clean Feed" in the UI language.
+            return base.hasSuffix("Clean Feed")
+                || base == String(localized: "Turn On Clean Feed")
+                || base == String(localized: "Turn Off Clean Feed")
+        }
+        return base == displayName
     }
 }

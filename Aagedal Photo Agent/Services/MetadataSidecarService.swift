@@ -95,13 +95,14 @@ struct MetadataSidecarService: Sendable {
     }
 
     private nonisolated func ownershipChanged(_ url: URL) -> CocoaError {
-        CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: url.path,
-            NSLocalizedDescriptionKey: "The saved edits for \(url.lastPathComponent.replacingOccurrences(of: ".meta.json", with: "")) changed while saving. Nothing was overwritten; reload the folder and try again."])
+        let photoName = url.lastPathComponent.replacingOccurrences(of: ".meta.json", with: "")
+        return CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: url.path,
+            NSLocalizedDescriptionKey: String(localized: "The saved edits for \(photoName) changed while saving. Nothing was overwritten; reload the folder and try again.")])
     }
 
     private nonisolated func invalidOwnership(_ url: URL) -> CocoaError {
         CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: url.path,
-            NSLocalizedDescriptionKey: "A saved edits file in the hidden .photo_metadata folder (\(url.lastPathComponent)) is damaged or doesn't match its photo, so it was left as it is."])
+            NSLocalizedDescriptionKey: String(localized: "A saved edits file in the hidden .photo_metadata folder (\(url.lastPathComponent)) is damaged or doesn't match its photo, so it was left as it is.")])
     }
 
     private nonisolated func requireRegularFile(_ url: URL) throws {
@@ -131,7 +132,7 @@ struct MetadataSidecarService: Sendable {
     private nonisolated func requireIncomingOwner(_ record: MetadataSidecar, imageURL: URL) throws {
         guard record.sourceFile == imageURL.lastPathComponent else { throw invalidOwnership(imageURL) }
         guard record.schemaVersion == MetadataSidecar.currentSchemaVersion else {
-            throw EditorialJSONSchemaError.newerSchemaRequiresReadOnly(document: "metadata sidecar",
+            throw EditorialJSONSchemaError.newerSchemaRequiresReadOnly(document: String(localized: "metadata sidecar"),
                 found: record.schemaVersion, supported: MetadataSidecar.currentSchemaVersion)
         }
     }
@@ -156,7 +157,7 @@ struct MetadataSidecarService: Sendable {
         decoder.dateDecodingStrategy = .iso8601
         return try snapshots.filter(\.isOwned).map { carrier in
             try EditorialJSONSchema.requireWritableVersion(in: carrier.data,
-                supportedVersion: MetadataSidecar.currentSchemaVersion, documentName: "metadata sidecar",
+                supportedVersion: MetadataSidecar.currentSchemaVersion, documentName: String(localized: "metadata sidecar"),
                 legacyKey: "version", unversionedLegacyVersion: 1)
             return try decoder.decode(MetadataSidecar.self, from: carrier.data)
         }
@@ -218,7 +219,7 @@ struct MetadataSidecarService: Sendable {
             }
             if !residuals.isEmpty {
                 throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey:
-                    "Metadata copy failed; incomplete owned copies need cleanup: \(residuals.joined(separator: ", "))"])
+                    String(localized: "Metadata copy failed; incomplete owned copies need cleanup: \(residuals.joined(separator: ", "))")])
             }
             throw error
         }
@@ -541,7 +542,7 @@ struct MetadataSidecarService: Sendable {
         try Task.checkCancellation()
         guard transcript.schemaVersion == VoiceMemoTranscriptRecord.currentSchemaVersion else {
             throw EditorialJSONSchemaError.newerSchemaRequiresReadOnly(
-                document: "voice-memo transcript",
+                document: String(localized: "voice-memo transcript"),
                 found: transcript.schemaVersion,
                 supported: VoiceMemoTranscriptRecord.currentSchemaVersion
             )
@@ -839,7 +840,7 @@ struct MetadataSidecarService: Sendable {
                 return installed
             }
             throw CocoaError(.fileWriteFileExists, userInfo: [
-                NSLocalizedDescriptionKey: "The metadata sidecar kept changing while the batch edit was being saved."
+                NSLocalizedDescriptionKey: String(localized: "The metadata sidecar kept changing while the batch edit was being saved.")
             ])
         }
     }
@@ -877,7 +878,7 @@ struct MetadataSidecarService: Sendable {
                 return readBack
             }
             throw CocoaError(.fileWriteFileExists, userInfo: [
-                NSLocalizedDescriptionKey: "The metadata sidecar kept changing while the edit was being saved."
+                NSLocalizedDescriptionKey: String(localized: "The metadata sidecar kept changing while the edit was being saved.")
             ])
         }
     }
@@ -1405,7 +1406,7 @@ struct MetadataSidecarService: Sendable {
                 guard let current = records.first,
                       Self.samePersistedRecord(current, request.expectedSidecar) else {
                     throw CocoaError(.fileWriteFileExists, userInfo: [NSLocalizedDescriptionKey:
-                        "The metadata draft changed before restore. Reload the photo and choose the history point again."])
+                        String(localized: "The metadata draft changed before restore. Reload the photo and choose the history point again.")])
                 }
                 let xmpService = XMPSidecarService()
                 let xmpURL = xmpService.sidecarURL(for: request.imageURL)
@@ -1421,7 +1422,7 @@ struct MetadataSidecarService: Sendable {
                 try Task.checkCancellation()
                 guard try self.contentTokens(for: request.imageURL, in: request.folderURL) == tokens else {
                     throw CocoaError(.fileWriteFileExists, userInfo: [NSLocalizedDescriptionKey:
-                        "The metadata draft changed while restore was prepared. Reload the photo before retrying."])
+                        String(localized: "The metadata draft changed while restore was prepared. Reload the photo before retrying.")])
                 }
                 if Self.samePersistedRecord(current, request.sidecar) {
                     installed = current
@@ -1504,7 +1505,7 @@ struct MetadataSidecarService: Sendable {
                 return readBack
             }
             throw CocoaError(.fileWriteFileExists, userInfo: [
-                NSLocalizedDescriptionKey: "The metadata sidecar kept changing while the edit was being saved."
+                NSLocalizedDescriptionKey: String(localized: "The metadata sidecar kept changing while the edit was being saved.")
             ])
         }
     }
@@ -1536,7 +1537,7 @@ struct MetadataSidecarService: Sendable {
             if let expected {
                 guard let current = records.first, Self.samePersistedRecord(current, expected) else {
                     throw CocoaError(.fileWriteFileExists, userInfo: [
-                        NSLocalizedDescriptionKey: "Pending metadata changed before the file write. Try again."
+                        NSLocalizedDescriptionKey: String(localized: "Pending metadata changed before the file write. Try again.")
                     ])
                 }
             }
@@ -1628,7 +1629,7 @@ struct MetadataSidecarService: Sendable {
                 return true
             }
             throw CocoaError(.fileWriteFileExists, userInfo: [
-                NSLocalizedDescriptionKey: "The metadata sidecar kept changing while cleanup was being prepared."
+                NSLocalizedDescriptionKey: String(localized: "The metadata sidecar kept changing while cleanup was being prepared.")
             ])
         }
     }
@@ -2139,7 +2140,7 @@ nonisolated struct MetadataSidecarPersistenceRequest: Sendable {
 /// The main actor consumes this value without needing to inspect the filesystem again.
 nonisolated struct MetadataSidecarReplayConflict: LocalizedError, Sendable {
     var errorDescription: String? {
-        "This queued caption conflicts with newer saved metadata. Newer metadata was preserved, and the queued edit remains retained. Retrying or reloading alone will not resolve this conflict."
+        String(localized: "This queued caption conflicts with newer saved metadata. Newer metadata was preserved, and the queued edit remains retained. Retrying or reloading alone will not resolve this conflict.")
     }
 }
 
@@ -2303,6 +2304,6 @@ actor MetadataSidecarPersistenceService {
 
 nonisolated struct PendingOrientationWriteError: LocalizedError, Sendable {
     var errorDescription: String? {
-        "This photo has a rotation that hasn't been written to the file yet. Choose Write Pending Rotation, then try again. Your rotation and caption are kept."
+        String(localized: "This photo has a rotation that hasn't been written to the file yet. Choose Write Pending Rotation, then try again. Your rotation and caption are kept.")
     }
 }

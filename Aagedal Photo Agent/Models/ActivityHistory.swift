@@ -222,42 +222,77 @@ struct ActivityEntry: Codable, Sendable, Identifiable {
 
     /// One-line headline for the completion banner and the Layer 1 row.
     var summary: String {
-        let noun = switch kind {
-        case .importJob: "Import"
-        case .upload: "Upload"
-        case .faceScan: "Face scan"
-        case .transcription: "Transcription"
-        case .autoDraft: "Auto Draft"
-        }
         if wasCancelled {
-            let item = (kind == .faceScan || kind == .transcription || kind == .autoDraft) ? "photo" : "file"
-            let suffix = persistenceError == nil ? "" : " (save failed)"
-            return "\(noun) cancelled — \(successCount) of \(totalCount) \(item)\(totalCount == 1 ? "" : "s")\(suffix)"
+            let one = totalCount == 1
+            let base: String = switch kind {
+            case .importJob: one
+                ? String(localized: "Import cancelled — \(successCount) of \(totalCount) file")
+                : String(localized: "Import cancelled — \(successCount) of \(totalCount) files")
+            case .upload: one
+                ? String(localized: "Upload cancelled — \(successCount) of \(totalCount) file")
+                : String(localized: "Upload cancelled — \(successCount) of \(totalCount) files")
+            case .faceScan: one
+                ? String(localized: "Face scan cancelled — \(successCount) of \(totalCount) photo")
+                : String(localized: "Face scan cancelled — \(successCount) of \(totalCount) photos")
+            case .transcription: one
+                ? String(localized: "Transcription cancelled — \(successCount) of \(totalCount) photo")
+                : String(localized: "Transcription cancelled — \(successCount) of \(totalCount) photos")
+            case .autoDraft: one
+                ? String(localized: "Auto Draft cancelled — \(successCount) of \(totalCount) photo")
+                : String(localized: "Auto Draft cancelled — \(successCount) of \(totalCount) photos")
+            }
+            guard persistenceError != nil else { return base }
+            return String(localized: "\(base) (save failed)", comment: "Activity summary: a cancelled run whose results could not be saved")
         }
-        var line: String
-        if kind == .transcription {
-            line = "Transcription of \(successCount) voice memo\(successCount == 1 ? "" : "s") completed"
-        } else if kind == .faceScan {
-            line = "Face scan of \(successCount) photo\(successCount == 1 ? "" : "s") completed"
-        } else if kind == .autoDraft {
-            line = "Auto Draft of \(successCount) photo\(successCount == 1 ? "" : "s") completed"
-        } else {
-            line = "\(noun) of \(successCount) file\(successCount == 1 ? "" : "s") completed"
-        }
-        if kind == .importJob && verificationEnabled && verificationFailures == 0 && failureCount == 0
-            && backupFailureCount == 0 {
-            line += " with copy verification"
+        let one = successCount == 1
+        let withVerification = kind == .importJob && verificationEnabled && verificationFailures == 0
+            && failureCount == 0 && backupFailureCount == 0
+        var line: String = switch kind {
+        case .transcription: one
+            ? String(localized: "Transcription of \(successCount) voice memo completed")
+            : String(localized: "Transcription of \(successCount) voice memos completed")
+        case .faceScan: one
+            ? String(localized: "Face scan of \(successCount) photo completed")
+            : String(localized: "Face scan of \(successCount) photos completed")
+        case .autoDraft: one
+            ? String(localized: "Auto Draft of \(successCount) photo completed")
+            : String(localized: "Auto Draft of \(successCount) photos completed")
+        case .upload: one
+            ? String(localized: "Upload of \(successCount) file completed")
+            : String(localized: "Upload of \(successCount) files completed")
+        case .importJob:
+            switch (one, withVerification) {
+            case (true, false): String(localized: "Import of \(successCount) file completed")
+            case (false, false): String(localized: "Import of \(successCount) files completed")
+            case (true, true): String(localized: "Import of \(successCount) file completed with copy verification")
+            case (false, true): String(localized: "Import of \(successCount) files completed with copy verification")
+            }
         }
         var problems: [String] = []
-        if let skipped = importResultCounts?.skipped, skipped > 0 { problems.append("\(skipped) skipped") }
+        if let skipped = importResultCounts?.skipped, skipped > 0 {
+            problems.append(String(localized: "\(skipped) skipped", comment: "Activity summary problem: number of files skipped"))
+        }
         // A verification failure is also a failed file; name it once, as a verification issue.
         let otherFailureCount = max(0, failureCount - verificationFailures)
-        if otherFailureCount > 0 { problems.append("\(otherFailureCount) failed") }
-        if verificationFailures > 0 { problems.append("\(verificationFailures) verification issue\(verificationFailures == 1 ? "" : "s")") }
-        if backupFailureCount > 0 { problems.append("backup failed for \(backupFailureCount)") }
-        if metadataFailureCount > 0 { problems.append("metadata failed for \(metadataFailureCount)") }
-        if persistenceError != nil { problems.append(kind == .importJob ? "stopped early" : "save failed") }
-        if !problems.isEmpty { line += " (\(problems.joined(separator: ", ")))" }
+        if otherFailureCount > 0 {
+            problems.append(String(localized: "\(otherFailureCount) failed", comment: "Activity summary problem: number of files that failed"))
+        }
+        if verificationFailures > 0 {
+            problems.append(verificationFailures == 1
+                ? String(localized: "\(verificationFailures) verification issue")
+                : String(localized: "\(verificationFailures) verification issues"))
+        }
+        if backupFailureCount > 0 { problems.append(String(localized: "backup failed for \(backupFailureCount)")) }
+        if metadataFailureCount > 0 { problems.append(String(localized: "metadata failed for \(metadataFailureCount)")) }
+        if persistenceError != nil {
+            problems.append(kind == .importJob
+                ? String(localized: "stopped early", comment: "Activity summary problem: the import stopped before finishing")
+                : String(localized: "save failed", comment: "Activity summary problem: results could not be saved"))
+        }
+        if !problems.isEmpty {
+            let joined = problems.joined(separator: String(localized: ", ", comment: "Separator between problems in an activity summary"))
+            line = String(localized: "\(line) (\(joined))", comment: "Activity summary followed by a parenthesised list of problems")
+        }
         return line
     }
 

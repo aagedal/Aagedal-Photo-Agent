@@ -11,13 +11,13 @@ nonisolated enum DeliveryWorkflowActivityError: Error, Equatable, LocalizedError
     var errorDescription: String? {
         switch self {
         case .catalogUnavailable:
-            "Saved delivery workflows are unavailable."
+            String(localized: "Saved delivery workflows are unavailable.")
         case .resumeUnavailable:
-            "This delivery no longer has verified retained staging available to resume."
+            String(localized: "This delivery no longer has verified retained staging available to resume.")
         case .workflowBusy:
-            "This delivery is currently executing."
+            String(localized: "This delivery is currently executing.")
         case .cleanupFailed:
-            "The saved delivery workflow could not be removed."
+            String(localized: "The saved delivery workflow could not be removed.")
         }
     }
 }
@@ -40,34 +40,34 @@ nonisolated struct DeliveryWorkflowActivitySummary: Codable, Equatable, Identifi
 
     var stageTitle: String {
         switch stage {
-        case .queued: "Queued"
-        case .staging: "Staging"
-        case .writing: "Writing metadata"
-        case .verifying: "Verifying metadata"
-        case .preservationVerifying: "Verifying preservation"
-        case .uploading: "Uploading"
-        case .remoteConfirming: "Confirming remote file"
-        case .recordingReceipt: "Recording receipt"
-        case .sent: "Sent"
-        case .failed: "Failed"
-        case .cancelled: "Cancelled"
+        case .queued: String(localized: "Queued")
+        case .staging: String(localized: "Staging")
+        case .writing: String(localized: "Writing metadata")
+        case .verifying: String(localized: "Verifying metadata")
+        case .preservationVerifying: String(localized: "Verifying preservation")
+        case .uploading: String(localized: "Uploading")
+        case .remoteConfirming: String(localized: "Confirming remote file")
+        case .recordingReceipt: String(localized: "Recording receipt")
+        case .sent: String(localized: "Sent")
+        case .failed: String(localized: "Failed")
+        case .cancelled: String(localized: "Cancelled")
         }
     }
 
     var failureTitle: String? {
         guard let failureCode else { return nil }
         return switch failureCode {
-        case .invalidPlan: "Invalid frozen plan"
-        case .profileDrift: "Profile changed"
-        case .manifestPersistenceFailed: "Progress recording failed"
-        case .stagingEvidencePersistenceFailed: "Staging evidence recording failed"
-        case .stagingRefused: "Staging refused"
-        case .stagingFailed: "Staging failed"
-        case .uploadRefused: "Upload refused"
-        case .uploadFailed: "Upload failed"
-        case .receiptAssemblyFailed: "Receipt creation failed"
-        case .receiptPersistenceFailed: "Receipt recording failed"
-        case .resumeEvidenceMismatch: "Retained evidence mismatch"
+        case .invalidPlan: String(localized: "Invalid frozen plan")
+        case .profileDrift: String(localized: "Profile changed")
+        case .manifestPersistenceFailed: String(localized: "Progress recording failed")
+        case .stagingEvidencePersistenceFailed: String(localized: "Staging evidence recording failed")
+        case .stagingRefused: String(localized: "Staging refused")
+        case .stagingFailed: String(localized: "Staging failed")
+        case .uploadRefused: String(localized: "Upload refused")
+        case .uploadFailed: String(localized: "Upload failed")
+        case .receiptAssemblyFailed: String(localized: "Receipt creation failed")
+        case .receiptPersistenceFailed: String(localized: "Receipt recording failed")
+        case .resumeEvidenceMismatch: String(localized: "Retained evidence mismatch")
         }
     }
 

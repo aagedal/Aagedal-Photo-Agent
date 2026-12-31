@@ -22,7 +22,7 @@ enum AnalysisRenameQuiescenceError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .persistenceFailed(let detail):
-            "Analysis changes could not be made durable before rename: \(detail)"
+            String(localized: "Analysis changes could not be made durable before rename: \(detail)")
         }
     }
 }
@@ -33,7 +33,7 @@ nonisolated enum AnalysisAnnotationPasteError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .photoStillLoading(let name):
-            "“\(name)” is still loading. Paste again once it is shown."
+            String(localized: "“\(name)” is still loading. Paste again once it is shown.")
         }
     }
 }
@@ -342,7 +342,7 @@ final class AnalysisWorkspaceModel {
             photoAnnotationHistory.record(
                 before: before,
                 after: liveCase.annotations,
-                actionName: "Edit Annotation"
+                actionName: String(localized: "Edit Annotation")
             )
             persist(liveCase)
             return
@@ -429,11 +429,11 @@ final class AnalysisWorkspaceModel {
                     self.recordBackgroundSaveFailure(error, for: failedCase, repository: targetRepository)
                 } else {
                     let detail = error.localizedDescription.isEmpty
-                        ? "The analysis case could not be saved."
+                        ? String(localized: "The analysis case could not be saved.")
                         : error.localizedDescription
                     self.recordSaveFailure(
                         AnalysisTerminationSaveError(
-                            message: "Changes to \(image.filename) could not be saved: \(detail)"
+                            message: String(localized: "Changes to \(image.filename) could not be saved: \(detail)")
                         ),
                         isFolderMap: false
                     )
@@ -490,7 +490,7 @@ final class AnalysisWorkspaceModel {
             photoAnnotationHistory.record(
                 before: before,
                 after: liveCase.annotations,
-                actionName: "Paste Annotations"
+                actionName: String(localized: "Paste Annotations")
             )
             persist(liveCase)
             await saveTask?.value
@@ -665,7 +665,7 @@ final class AnalysisWorkspaceModel {
                             id: analysisCase.id,
                             kind: .marker,
                             geometry: .point(location.coordinate),
-                            text: location.placeName ?? "Photo location",
+                            text: location.placeName ?? String(localized: "Photo location"),
                             style: AnalysisMapAnnotationStyle(
                                 color: .palette(.orange),
                                 lineWidthPoints: AnalysisMapAnnotationStyle.default.lineWidthPoints,
@@ -1153,7 +1153,7 @@ final class AnalysisWorkspaceModel {
                 guard !Task.isCancelled, let self, self.workspaceGeneration == generation else { return }
                 self.loadState = .failed(
                     error.localizedDescription.isEmpty
-                        ? "The analysis case could not be opened."
+                        ? String(localized: "The analysis case could not be opened.")
                         : error.localizedDescription
                 )
             }
@@ -1362,7 +1362,7 @@ final class AnalysisWorkspaceModel {
     }
 
     private static func backgroundFailureMessage(for failedCase: AnalysisCase, detail: String) -> String {
-        "Changes to \(failedCase.source.filenameAtCreation) could not be saved: \(detail)"
+        String(localized: "Changes to \(failedCase.source.filenameAtCreation) could not be saved: \(detail)")
     }
 
     private func recordBackgroundSaveFailure(
@@ -1371,7 +1371,7 @@ final class AnalysisWorkspaceModel {
         repository: AnalysisCaseRepository
     ) {
         let detail = error.localizedDescription.isEmpty
-            ? "The analysis case could not be saved."
+            ? String(localized: "The analysis case could not be saved.")
             : error.localizedDescription
         failedBackgroundCaseSaves[failedCase.id] = BackgroundCaseSaveFailure(
             analysisCase: failedCase,
@@ -1383,7 +1383,7 @@ final class AnalysisWorkspaceModel {
 
     private func recordSaveFailure(_ error: Error, isFolderMap: Bool) {
         let message = error.localizedDescription.isEmpty
-            ? "Analysis changes could not be saved."
+            ? String(localized: "Analysis changes could not be saved.")
             : error.localizedDescription
         if isFolderMap {
             folderMapSaveFailure = message
@@ -1699,7 +1699,7 @@ final class AnalysisWorkspaceModel {
         mapAnnotationHistory.record(
             before: before,
             after: updatedCase.mapState.annotations,
-            actionName: existing == nil ? "Add Map Annotation" : "Edit Map Annotation"
+            actionName: existing == nil ? String(localized: "Add Map Annotation") : String(localized: "Edit Map Annotation")
         )
         persist(updatedCase)
     }
@@ -1717,7 +1717,7 @@ final class AnalysisWorkspaceModel {
         mapAnnotationHistory.record(
             before: before,
             after: updatedCase.mapState.annotations,
-            actionName: "Delete Map Annotation"
+            actionName: String(localized: "Delete Map Annotation")
         )
         persist(updatedCase)
     }
@@ -1743,7 +1743,7 @@ final class AnalysisWorkspaceModel {
         mapAnnotationHistory.record(
             before: before,
             after: after,
-            actionName: isVisible ? "Show All Map Annotations" : "Hide All Map Annotations"
+            actionName: isVisible ? String(localized: "Show All Map Annotations") : String(localized: "Hide All Map Annotations")
         )
         persist(updatedCase)
     }
@@ -1789,7 +1789,7 @@ final class AnalysisWorkspaceModel {
         globalMapAnnotationHistory.record(
             before: before,
             after: document.annotations,
-            actionName: existing == nil ? "Add Folder Map Annotation" : "Edit Folder Map Annotation"
+            actionName: existing == nil ? String(localized: "Add Folder Map Annotation") : String(localized: "Edit Folder Map Annotation")
         )
         persistFolderMapDocument(document)
     }
@@ -1805,7 +1805,7 @@ final class AnalysisWorkspaceModel {
         globalMapAnnotationHistory.record(
             before: before,
             after: document.annotations,
-            actionName: "Copy Map Annotation to Global Map"
+            actionName: String(localized: "Copy Map Annotation to Global Map")
         )
         persistFolderMapDocument(document)
     }
@@ -1821,7 +1821,7 @@ final class AnalysisWorkspaceModel {
         mapAnnotationHistory.record(
             before: before,
             after: updatedCase.mapState.annotations,
-            actionName: "Copy Global Map Annotation to Photo"
+            actionName: String(localized: "Copy Global Map Annotation to Photo")
         )
         persist(updatedCase)
     }
@@ -1834,7 +1834,7 @@ final class AnalysisWorkspaceModel {
         globalMapAnnotationHistory.record(
             before: before,
             after: document.annotations,
-            actionName: "Delete Folder Map Annotation"
+            actionName: String(localized: "Delete Folder Map Annotation")
         )
         persistFolderMapDocument(document)
     }
@@ -1861,7 +1861,7 @@ final class AnalysisWorkspaceModel {
         globalMapAnnotationHistory.record(
             before: before,
             after: after,
-            actionName: isVisible ? "Show All Folder Map Annotations" : "Hide All Folder Map Annotations"
+            actionName: isVisible ? String(localized: "Show All Folder Map Annotations") : String(localized: "Hide All Folder Map Annotations")
         )
         persistFolderMapDocument(document)
     }
@@ -1889,7 +1889,7 @@ final class AnalysisWorkspaceModel {
         globalMapAnnotationHistory.record(
             before: before,
             after: document.annotations,
-            actionName: isLinked ? "Link Photo Annotation" : "Unlink Photo Annotation"
+            actionName: isLinked ? String(localized: "Link Photo Annotation") : String(localized: "Unlink Photo Annotation")
         )
         persistFolderMapDocument(document)
     }
@@ -1948,7 +1948,7 @@ final class AnalysisWorkspaceModel {
               annotation.setFindingLinked(findingID, isLinked: isLinked) else { return }
         setAnnotation(
             annotation,
-            actionName: isLinked ? "Link Finding" : "Unlink Finding"
+            actionName: isLinked ? String(localized: "Link Finding") : String(localized: "Unlink Finding")
         )
     }
 
@@ -1962,7 +1962,7 @@ final class AnalysisWorkspaceModel {
         annotation.isVisible = isVisible
         setAnnotation(
             annotation,
-            actionName: isVisible ? "Show Annotation" : "Hide Annotation"
+            actionName: isVisible ? String(localized: "Show Annotation") : String(localized: "Hide Annotation")
         )
     }
 
@@ -1986,7 +1986,7 @@ final class AnalysisWorkspaceModel {
         photoAnnotationHistory.record(
             before: before,
             after: after,
-            actionName: isVisible ? "Show Annotations" : "Hide Annotations"
+            actionName: isVisible ? String(localized: "Show Annotations") : String(localized: "Hide Annotations")
         )
         persist(updatedCase)
     }
@@ -2015,8 +2015,8 @@ final class AnalysisWorkspaceModel {
             before: before,
             after: updatedCase.annotations,
             actionName: calibration == nil
-                ? "Remove Measurement Calibration"
-                : "Set Measurement Calibration"
+                ? String(localized: "Remove Measurement Calibration")
+                : String(localized: "Set Measurement Calibration")
         )
         persist(updatedCase)
     }
@@ -2026,7 +2026,7 @@ final class AnalysisWorkspaceModel {
     func setAnnotationStyle(_ annotation: AnalysisAnnotation) {
         setAnnotation(
             annotation,
-            actionName: "Change Annotation Style",
+            actionName: String(localized: "Change Annotation Style"),
             coalescingKey: "style.\(annotation.id.uuidString)"
         )
     }
@@ -2048,7 +2048,7 @@ final class AnalysisWorkspaceModel {
         photoAnnotationHistory.record(
             before: before,
             after: updatedCase.annotations,
-            actionName: ids.count == 1 ? "Change Annotation Style" : "Change Annotation Styles",
+            actionName: ids.count == 1 ? String(localized: "Change Annotation Style") : String(localized: "Change Annotation Styles"),
             coalescingKey: "style.\(sortedKey)"
         )
         persist(updatedCase)
@@ -2056,7 +2056,7 @@ final class AnalysisWorkspaceModel {
 
     func setAnnotations(
         _ updatedAnnotations: [AnalysisAnnotation],
-        actionName: String = "Move Annotations"
+        actionName: String = String(localized: "Move Annotations")
     ) {
         guard !updatedAnnotations.isEmpty, var updatedCase = analysisCase, !sourceChanged else { return }
         let before = updatedCase.annotations
@@ -2106,7 +2106,7 @@ final class AnalysisWorkspaceModel {
         photoAnnotationHistory.record(
             before: before,
             after: updatedCase.annotations,
-            actionName: actionName ?? (existing == nil ? "Add Annotation" : "Edit Annotation"),
+            actionName: actionName ?? (existing == nil ? String(localized: "Add Annotation") : String(localized: "Edit Annotation")),
             coalescingKey: coalescingKey
         )
         persist(updatedCase)
@@ -2135,7 +2135,7 @@ final class AnalysisWorkspaceModel {
         photoAnnotationHistory.record(
             before: before,
             after: updatedCase.annotations,
-            actionName: removedCount == 1 ? "Delete Annotation" : "Delete Annotations"
+            actionName: removedCount == 1 ? String(localized: "Delete Annotation") : String(localized: "Delete Annotations")
         )
         persist(updatedCase)
     }
@@ -2300,7 +2300,7 @@ final class AnalysisWorkspaceModel {
             } catch {
                 throw AnalysisRenameQuiescenceError.persistenceFailed(
                     error.localizedDescription.isEmpty
-                        ? "The analysis case could not be saved."
+                        ? String(localized: "The analysis case could not be saved.")
                         : error.localizedDescription
                 )
             }
@@ -2442,7 +2442,7 @@ final class AnalysisWorkspaceTerminationFlush {
         for model in closedWindowModels where !all.contains(where: { $0 === model }) { all.append(model) }
         for model in all {
             if await !model.savePendingChanges(waitingForLoad: false) {
-                failures.append(model.saveError ?? "Analysis changes could not be saved.")
+                failures.append(model.saveError ?? String(localized: "Analysis changes could not be saved."))
             } else if !model.hasPendingTerminationWork {
                 closedWindowModels.removeAll { $0 === model }
             }

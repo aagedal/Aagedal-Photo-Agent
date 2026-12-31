@@ -11,11 +11,11 @@ enum AnalysisEvidenceJPEGError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .sourceImageUnavailable:
-            "The source image could not be decoded for evidence export."
+            String(localized: "The source image could not be decoded for evidence export.")
         case .bitmapCreationFailed:
-            "The annotated evidence bitmap could not be created."
+            String(localized: "The annotated evidence bitmap could not be created.")
         case .encodingFailed:
-            "The annotated evidence bitmap could not be encoded as JPEG."
+            String(localized: "The annotated evidence bitmap could not be encoded as JPEG.")
         }
     }
 }
@@ -908,8 +908,8 @@ enum AnalysisEvidenceJPEGRenderer {
 
     nonisolated private static func drawMapAttribution(hasBasemap: Bool, in rect: CGRect) {
         let text = hasBasemap
-            ? "North up | OpenStreetMap | © OpenStreetMap contributors"
-            : "North up | Schematic WGS 84 viewport"
+            ? String(localized: "North up | OpenStreetMap | © OpenStreetMap contributors")
+            : String(localized: "North up | Schematic WGS 84 viewport")
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 14, weight: .medium),
             .foregroundColor: NSColor.white,

@@ -41,25 +41,21 @@ nonisolated enum BatchRenameRecipeValidationError: Error, Equatable, LocalizedEr
     var errorDescription: String? {
         switch self {
         case .emptyName:
-            "A rename recipe must have a name."
+            String(localized: "A rename recipe must have a name.")
         case .emptyComponents:
-            "A rename recipe must contain at least one component."
+            String(localized: "A rename recipe must contain at least one component.")
         case let .unsupportedRecipeSchema(found, supported):
-            "Rename recipe schema " + String(found) + " is not supported; this app supports "
-                + String(supported) + "."
+            String(localized: "Rename recipe schema \(found) is not supported; this app supports \(supported).")
         case let .invalidTimeZone(identifier):
-            "The rename recipe timezone is invalid: " + identifier
+            String(localized: "The rename recipe timezone is invalid: \(identifier)")
         case let .negativeSequencePadding(index):
-            "Rename component " + String(index + 1) + " has negative sequence padding."
+            String(localized: "Rename component \(index + 1) has negative sequence padding.")
         case let .sequenceOutOfRange(index):
-            "Rename component " + String(index + 1) + " has a sequence start or step beyond "
-                + String(BatchRenameSequence.maximumMagnitude) + " or padding over "
-                + String(BatchRenameSequence.maximumPadding) + " digits."
+            String(localized: "Rename component \(index + 1) has a sequence start or step beyond \(BatchRenameSequence.maximumMagnitude) or padding over \(BatchRenameSequence.maximumPadding) digits.")
         case let .emptyDateFormat(index):
-            "Rename component " + String(index + 1) + " has an empty date format."
+            String(localized: "Rename component \(index + 1) has an empty date format.")
         case let .invalidRegularExpression(index, pattern):
-            "Rename substitution " + String(index + 1)
-                + " has an invalid regular expression: " + pattern
+            String(localized: "Rename substitution \(index + 1) has an invalid regular expression: \(pattern)")
         }
     }
 }
@@ -78,25 +74,23 @@ nonisolated enum BatchRenameRecipeRepositoryError: Error, Equatable, LocalizedEr
     var errorDescription: String? {
         switch self {
         case let .presetNotFound(id):
-            "No rename preset exists with ID " + id.uuidString.lowercased() + "."
+            String(localized: "No rename preset exists with ID \(id.uuidString.lowercased()).")
         case let .presetAlreadyExists(id):
-            "A rename preset with ID " + id.uuidString.lowercased() + " already exists."
+            String(localized: "A rename preset with ID \(id.uuidString.lowercased()) already exists.")
         case let .duplicatePresetName(name):
-            "A rename preset named “" + name + "” already exists."
+            String(localized: "A rename preset named “\(name)” already exists.")
         case let .selectedPresetMissing(id):
-            "The selected rename preset " + id.uuidString.lowercased() + " does not exist."
+            String(localized: "The selected rename preset \(id.uuidString.lowercased()) does not exist.")
         case .selectionRequired:
-            "A non-empty rename recipe library must have a selected preset."
+            String(localized: "A non-empty rename recipe library must have a selected preset.")
         case let .exportDestinationExists(url):
-            "The export destination already exists: " + url.path
+            String(localized: "The export destination already exists: \(url.path)")
         case let .fileTooLarge(found, limit):
-            "The rename preset file is " + String(found) + " bytes; the limit is "
-                + String(limit) + " bytes."
+            String(localized: "The rename preset file is \(found) bytes; the limit is \(limit) bytes.")
         case .invalidExportDocument:
-            "The rename preset file is not a supported JSON document."
+            String(localized: "The rename preset file is not a supported JSON document.")
         case let .unsupportedExportSchema(found, supported):
-            "Rename preset file schema " + String(found)
-                + " is not supported; this app supports " + String(supported) + "."
+            String(localized: "Rename preset file schema \(found) is not supported; this app supports \(supported).")
         }
     }
 }
@@ -495,7 +489,7 @@ actor BatchRenameRecipeRepository {
                   let version = recipe["schemaVersion"] as? Int,
                   version > BatchRenameRecipe.currentSchemaVersion else { continue }
             throw EditorialJSONSchemaError.newerSchemaRequiresReadOnly(
-                document: "batch rename recipe",
+                document: String(localized: "batch rename recipe"),
                 found: version,
                 supported: BatchRenameRecipe.currentSchemaVersion
             )

@@ -121,15 +121,15 @@ nonisolated enum AutoDevelopBatchError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .iCloudDownloadPending:
-            return "Photo is still downloading from iCloud."
+            return String(localized: "Photo is still downloading from iCloud.")
         case .unsupportedFormat:
-            return "File format does not support Auto Draft."
+            return String(localized: "File format does not support Auto Draft.")
         case .fileMissing:
-            return "Photo is no longer at its original location."
+            return String(localized: "Photo is no longer at its original location.")
         case .decodeFailed:
-            return "Could not decode image for Auto Draft."
+            return String(localized: "Could not decode image for Auto Draft.")
         case .solverFailed:
-            return "Could not compute Auto Draft adjustments."
+            return String(localized: "Could not compute Auto Draft adjustments.")
         case .writeRefused(let message):
             return message
         }

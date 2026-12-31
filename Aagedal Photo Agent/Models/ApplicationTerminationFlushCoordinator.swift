@@ -20,10 +20,10 @@ nonisolated enum ApplicationTerminationFlushStage: String, CaseIterable, Equatab
     /// What this stage is writing, for the "still saving" prompt.
     var activityDescription: String {
         switch self {
-        case .browserEditor: "metadata writes"
-        case .caption: "Caption Workspace and Metadata Review drafts"
-        case .analysis: "Image Analysis case and map edits"
-        case .develop: "Develop edits"
+        case .browserEditor: String(localized: "metadata writes")
+        case .caption: String(localized: "Caption Workspace and Metadata Review drafts")
+        case .analysis: String(localized: "Image Analysis case and map edits")
+        case .develop: String(localized: "Develop edits")
         }
     }
 }
@@ -73,28 +73,28 @@ nonisolated struct ApplicationTerminationFailurePresentation: Equatable, Sendabl
         switch failure.stage {
         case .browserEditor:
             return .init(
-                title: "Metadata Edits Not Saved",
-                message: "\(failure.message)\n\nThe metadata panel's edits could not be written or kept as a pending draft. Retry saving, keep the app open, or explicitly quit without saving them.",
+                title: String(localized: "Metadata Edits Not Saved"),
+                message: String(localized: "\(failure.message)\n\nThe metadata panel's edits could not be written or kept as a pending draft. Retry saving, keep the app open, or explicitly quit without saving them."),
                 offersRetryAndQuit: true)
         case .caption:
             return .init(
-                title: "Caption Save Failed",
-                message: "Caption Workspace or Metadata Review changes could not be saved: \(failure.message)\n\nRetry the retained drafts, keep the app open, or explicitly quit without saving them.",
+                title: String(localized: "Caption Save Failed"),
+                message: String(localized: "Caption Workspace or Metadata Review changes could not be saved: \(failure.message)\n\nRetry the retained drafts, keep the app open, or explicitly quit without saving them."),
                 offersRetryAndQuit: true)
         case .analysis:
             return .init(
-                title: "Analysis Save Failed",
-                message: "The latest Image Analysis case or map edits could not be saved: \(failure.message)\n\nRetry saving, keep the app open, or explicitly quit without saving these changes.",
+                title: String(localized: "Analysis Save Failed"),
+                message: String(localized: "The latest Image Analysis case or map edits could not be saved: \(failure.message)\n\nRetry saving, keep the app open, or explicitly quit without saving these changes."),
                 offersRetryAndQuit: true)
         case .develop where developHasPendingPrimaryWork:
             return .init(
-                title: "Develop Save Failed",
-                message: "Captured Primary Develop edits still need attention: \(failure.message)\n\nKeep the app open and use Retry Develop Writes, or Review Develop Conflicts to export the captured edits before discarding them.",
+                title: String(localized: "Develop Save Failed"),
+                message: String(localized: "Captured Primary Develop edits still need attention: \(failure.message)\n\nKeep the app open and use Retry Develop Writes, or Review Develop Conflicts to export the captured edits before discarding them."),
                 offersRetryAndQuit: false)
         case .develop:
             return .init(
-                title: "Named Version Save Failed",
-                message: "The active Develop version could not be saved: \(failure.message)\n\nRetry saving, keep the app open, or explicitly quit without saving these changes.",
+                title: String(localized: "Named Version Save Failed"),
+                message: String(localized: "The active Develop version could not be saved: \(failure.message)\n\nRetry saving, keep the app open, or explicitly quit without saving these changes."),
                 offersRetryAndQuit: true)
         }
     }
@@ -126,7 +126,7 @@ final class ApplicationTerminationWaitContext {
         self.stage = stage
         self.activityDescription = activityDescription
             ?? stage?.activityDescription
-            ?? "changes from the earlier quit attempt"
+            ?? String(localized: "changes from the earlier quit attempt")
         self.allowsQuitWithoutSaving = allowsQuitWithoutSaving
     }
 

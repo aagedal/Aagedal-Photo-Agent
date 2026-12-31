@@ -174,29 +174,29 @@ nonisolated enum DeliveryStagingPreflightError: Error, Equatable, LocalizedError
     var errorDescription: String? {
         switch self {
         case .invalidPlan:
-            "The frozen delivery plan is invalid or has been modified."
+            String(localized: "The frozen delivery plan is invalid or has been modified.")
         case .planFingerprintDrift:
-            "The delivery plan changed after confirmation."
+            String(localized: "The delivery plan changed after confirmation.")
         case .profileDrift:
-            "The deadline profile changed after the delivery plan was frozen."
+            String(localized: "The deadline profile changed after the delivery plan was frozen.")
         case let .sourceInspectionFailed(index):
-            "The source for delivery item \(index) could not be inspected."
+            String(localized: "The source for delivery item \(index) could not be inspected.")
         case let .sourceDrift(index):
-            "The source bytes for delivery item \(index) changed after confirmation."
+            String(localized: "The source bytes for delivery item \(index) changed after confirmation.")
         case .stagingSizeEstimateUnavailable:
-            "A reliable staging-space estimate could not be produced."
+            String(localized: "A reliable staging-space estimate could not be produced.")
         case .invalidStagingSizeEstimate:
-            "The staging-space estimate is invalid."
+            String(localized: "The staging-space estimate is invalid.")
         case .freeSpaceUnknown:
-            "Available staging space could not be determined."
+            String(localized: "Available staging space could not be determined.")
         case let .insufficientSpace(required, available):
-            "Staging requires \(required) bytes, but only \(available) bytes are available."
+            String(localized: "Staging requires \(required) bytes, but only \(available) bytes are available.")
         case .stagingDirectoryCreationFailed:
-            "A unique delivery staging directory could not be created."
+            String(localized: "A unique delivery staging directory could not be created.")
         case .unsafeStagingDirectory:
-            "The staging filesystem returned an unsafe batch directory."
+            String(localized: "The staging filesystem returned an unsafe batch directory.")
         case .alreadyExecuting:
-            "This staging coordinator is already executing a batch."
+            String(localized: "This staging coordinator is already executing a batch.")
         }
     }
 }
@@ -207,8 +207,8 @@ nonisolated enum DeliveryStagingCleanupError: Error, Equatable, LocalizedError, 
 
     var errorDescription: String? {
         switch self {
-        case .invalidToken: "The delivery cleanup token does not identify a safe batch directory."
-        case .removalFailed: "The delivery staging directory could not be removed."
+        case .invalidToken: String(localized: "The delivery cleanup token does not identify a safe batch directory.")
+        case .removalFailed: String(localized: "The delivery staging directory could not be removed.")
         }
     }
 }
@@ -594,7 +594,9 @@ actor StagedDeliveryCoordinator {
                     results[index].stage = .failed
                     results[index].failure = DeliveryStagingItemFailure(
                         code: .metadataMismatch,
-                        message: "Read-back metadata did not match \(report.differences.count) controlled field(s)."
+                        message: report.differences.count == 1
+                            ? String(localized: "Read-back metadata did not match 1 controlled field.")
+                            : String(localized: "Read-back metadata did not match \(report.differences.count) controlled fields.")
                     )
                     await publish(
                         progress,
@@ -641,12 +643,16 @@ actor StagedDeliveryCoordinator {
                     if preservation.hasProvenMismatch {
                         results[index].failure = DeliveryStagingItemFailure(
                             code: .metadataPreservationMismatch,
-                            message: "Unrelated metadata did not match in \(preservation.mismatchedDomains.count) supported domain(s)."
+                            message: preservation.mismatchedDomains.count == 1
+                                ? String(localized: "Unrelated metadata did not match in 1 supported domain.")
+                                : String(localized: "Unrelated metadata did not match in \(preservation.mismatchedDomains.count) supported domains.")
                         )
                     } else {
                         results[index].failure = DeliveryStagingItemFailure(
                             code: .metadataPreservationUnconfirmed,
-                            message: "Unrelated metadata preservation could not be confirmed in \(unconfirmedCount) domain(s)."
+                            message: unconfirmedCount == 1
+                                ? String(localized: "Unrelated metadata preservation could not be confirmed in 1 domain.")
+                                : String(localized: "Unrelated metadata preservation could not be confirmed in \(unconfirmedCount) domains.")
                         )
                     }
                     await publish(
@@ -674,7 +680,7 @@ actor StagedDeliveryCoordinator {
                     results[index].stage = .failed
                     results[index].failure = DeliveryStagingItemFailure(
                         code: .outputExceedsMaximumByteCount,
-                        message: "The final encoded output is \(stagedBytes.count) bytes; the configured maximum is \(maximum) bytes."
+                        message: String(localized: "The final encoded output is \(stagedBytes.count) bytes; the configured maximum is \(maximum) bytes.")
                     )
                     await publish(
                         progress,
@@ -723,7 +729,7 @@ actor StagedDeliveryCoordinator {
                           stagedMemoSHA256 == memo.sourceRevision.sha256 else {
                         results[index].failure = DeliveryStagingItemFailure(
                             code: .voiceMemoVerificationFailed,
-                            message: "The staged voice memo did not match the exact approved source bytes."
+                            message: String(localized: "The staged voice memo did not match the exact approved source bytes.")
                         )
                         throw DeliveryVoiceMemoStagingError.verificationFailed
                     }
@@ -923,20 +929,20 @@ actor StagedDeliveryCoordinator {
     ) -> String {
         if let preflightError = error as? DeliveryStagingPreflightError {
             switch preflightError {
-            case .sourceDrift: return "The source bytes changed after confirmation."
-            case .sourceInspectionFailed: return "The source could not be inspected."
+            case .sourceDrift: return String(localized: "The source bytes changed after confirmation.")
+            case .sourceInspectionFailed: return String(localized: "The source could not be inspected.")
             default: break
             }
         }
         switch stage {
-        case .validatingSource: return "Source validation failed."
-        case .renderingOrCopying: return "The staged render or copy failed."
-        case .writingMetadata: return "Writing resolved metadata to the staged file failed."
-        case .readingStagedBytes: return "Reading the completed staged bytes failed."
-        case .verifyingMetadata: return "Read-back metadata verification failed."
-        case .verifyingPreservation: return "Unrelated metadata preservation verification failed."
-        case .copyingVoiceMemo: return "The voice-memo WAV could not be copied and verified."
-        case .pending, .verified, .failed, .cancelled: return "Staging failed."
+        case .validatingSource: return String(localized: "Source validation failed.")
+        case .renderingOrCopying: return String(localized: "The staged render or copy failed.")
+        case .writingMetadata: return String(localized: "Writing resolved metadata to the staged file failed.")
+        case .readingStagedBytes: return String(localized: "Reading the completed staged bytes failed.")
+        case .verifyingMetadata: return String(localized: "Read-back metadata verification failed.")
+        case .verifyingPreservation: return String(localized: "Unrelated metadata preservation verification failed.")
+        case .copyingVoiceMemo: return String(localized: "The voice-memo WAV could not be copied and verified.")
+        case .pending, .verified, .failed, .cancelled: return String(localized: "Staging failed.")
         }
     }
 

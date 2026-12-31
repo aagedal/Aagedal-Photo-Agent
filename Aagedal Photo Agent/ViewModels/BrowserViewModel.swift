@@ -613,7 +613,8 @@ final class BrowserViewModel {
     /// "Ratings/labels: 120 remaining" for the quit "Saving Changes…" prompt, or nil when idle.
     var fieldMutationActivityDescription: String? {
         guard hasFieldMutationWritesInFlight else { return nil }
-        return "Ratings/labels: \(max(pendingFieldMutationWriteCount, 1)) remaining"
+        let remaining = max(pendingFieldMutationWriteCount, 1)
+        return String(localized: "Ratings/labels: \(remaining) remaining")
     }
     @ObservationIgnored private var fieldMutationDisplayID = UUID()
     @ObservationIgnored private var tagReadRevisions: [URL: UUID] = [:]
@@ -652,7 +653,7 @@ final class BrowserViewModel {
     @ObservationIgnored private var autoDevelopCompletedCount: Int = 0
     @ObservationIgnored private var autoDevelopTotalCount: Int = 0
     @ObservationIgnored private var autoDevelopCurrentFilename: String = ""
-    @ObservationIgnored private var autoDevelopCurrentActionName: String = "Auto Draft"
+    @ObservationIgnored private var autoDevelopCurrentActionName: String = String(localized: "Auto Draft")
     var autoDevelopBatchProgress: AutoDevelopBatchProgress?
     var isRunningAutoDevelopBatch: Bool { autoDevelopBatchProgress != nil }
 
@@ -1877,8 +1878,7 @@ final class BrowserViewModel {
                 return error.code == Int(EPERM) || error.code == Int(EACCES)
             }
         guard denied else { return message }
-        return message + " If you declined access, allow Aagedal Photo Agent in System Settings \u{2192} "
-            + "Privacy & Security \u{2192} Files and Folders (or Full Disk Access), then open the folder again."
+        return message + " " + String(localized: "If you declined access, allow Aagedal Photo Agent in System Settings \u{2192} Privacy & Security \u{2192} Files and Folders (or Full Disk Access), then open the folder again.")
     }
 
     /// Stable identity of a file's bytes, from the scan's size+mtime (no extra I/O).
@@ -1891,9 +1891,9 @@ final class BrowserViewModel {
 
     nonisolated private static func iCloudDownloadMessage(for deferredItemCount: Int) -> String {
         if deferredItemCount == 1 {
-            return "An iCloud file is downloading. Thumbnails will appear as soon as the file is ready."
+            return String(localized: "An iCloud file is downloading. Thumbnails will appear as soon as the file is ready.")
         }
-        return "\(deferredItemCount) iCloud files are downloading. Thumbnails will appear as soon as the files are ready."
+        return String(localized: "\(deferredItemCount) iCloud files are downloading. Thumbnails will appear as soon as the files are ready.")
     }
 
     /// Drop URL-keyed thumbnail caches for files whose bytes changed since we last
@@ -1912,7 +1912,7 @@ final class BrowserViewModel {
         }
     }
 
-    static let folderUnavailableMessage = "This folder is no longer available — the volume may have been ejected."
+    static let folderUnavailableMessage = String(localized: "This folder is no longer available — the volume may have been ejected.")
 
     nonisolated enum FolderAvailability: Equatable, Sendable {
         case available
@@ -3319,7 +3319,12 @@ final class BrowserViewModel {
         updateMetadataFieldPresentation(urls: capturedImages.map(\.url), updateImage: updateImage,
             affectsSortKey: affectsSortKey, affectsFilterKey: affectsFilterKey)
         guard let folder else {
-            errorMessage = "The current folder is unavailable; the \(field) could not be saved."
+            switch field {
+            case "rating": errorMessage = String(localized: "The current folder is unavailable; the rating could not be saved.")
+            case "label": errorMessage = String(localized: "The current folder is unavailable; the label could not be saved.")
+            case "orientation": errorMessage = String(localized: "The current folder is unavailable; the orientation could not be saved.")
+            default: errorMessage = String(localized: "The current folder is unavailable; the change could not be saved.")
+            }
             return
         }
         for (request, original) in zip(requests, capturedImages) {
@@ -3557,7 +3562,7 @@ final class BrowserViewModel {
         guard let folderURL = currentFolderURL else { return }
         let rejectedURLs = visibleImages.filter { $0.colorLabel == .trash }.map(\.url)
         guard !rejectedURLs.isEmpty else {
-            fileOperationNotice = FileOperationNotice(message: "No visible photos are labeled Rejected.")
+            fileOperationNotice = FileOperationNotice(message: String(localized: "No visible photos are labeled Rejected."))
             return
         }
 
@@ -3573,8 +3578,12 @@ final class BrowserViewModel {
             if !result.failedFiles.isEmpty {
                 let shown = result.failedFiles.prefix(20).map { "\($0.0.lastPathComponent): \($0.1)" }
                 let remainder = result.failedFiles.count - shown.count
-                errorMessage = (["Failed to move \(result.failedFiles.count) rejected file(s) to \(folderName)/."]
-                    + shown + (remainder > 0 ? ["…and \(remainder) more."] : []))
+                let failedCount = result.failedFiles.count
+                let header = failedCount == 1
+                    ? String(localized: "Failed to move 1 rejected file to \(folderName)/.")
+                    : String(localized: "Failed to move \(failedCount) rejected files to \(folderName)/.")
+                errorMessage = ([header]
+                    + shown + (remainder > 0 ? [String(localized: "…and \(remainder) more.")] : []))
                     .joined(separator: "\n")
             }
             if !result.movedFiles.isEmpty {
@@ -3585,7 +3594,9 @@ final class BrowserViewModel {
                 if !movedSources.isEmpty { onImagesDeleted?(movedSources) }
                 let count = result.movedFiles.count
                 fileOperationNotice = FileOperationNotice(
-                    message: "Moved \(count) rejected photo\(count == 1 ? "" : "s") to \(folderName)",
+                    message: count == 1
+                        ? String(localized: "Moved 1 rejected photo to \(folderName)")
+                        : String(localized: "Moved \(count) rejected photos to \(folderName)"),
                     revealURL: result.rejectedFolder
                 )
             }
@@ -4471,7 +4482,7 @@ final class BrowserViewModel {
             } catch is CancellationError {
                 return
             } catch {
-                reportFolderOperationError("Failed to trash folder: \(error.localizedDescription)")
+                reportFolderOperationError(String(localized: "Failed to trash folder: \(error.localizedDescription)"))
                 return
             }
 
@@ -4564,7 +4575,7 @@ final class BrowserViewModel {
                       evidence.requestedCandidateCount == 1,
                       evidence.checkedCandidateCount == 1,
                       evidence.escapingCandidate == nil else {
-                    reportFolderOperationError("Folder name resolves outside its current parent.")
+                    reportFolderOperationError(String(localized: "Folder name resolves outside its current parent."))
                     return
                 }
             case .cancelled:
@@ -4576,10 +4587,10 @@ final class BrowserViewModel {
             } catch is CancellationError {
                 return
             } catch FileSystemService.Error.destinationAlreadyExists {
-                reportFolderOperationError("A folder named \"\(trimmed)\" already exists.")
+                reportFolderOperationError(String(localized: "A folder named \"\(trimmed)\" already exists."))
                 return
             } catch {
-                reportFolderOperationError("Failed to rename folder: \(error.localizedDescription)")
+                reportFolderOperationError(String(localized: "Failed to rename folder: \(error.localizedDescription)"))
                 return
             }
 
@@ -4638,7 +4649,7 @@ final class BrowserViewModel {
         pendingNewSubfolderParentURL = nil
         let trimmed: String
         do {
-            trimmed = try SafePathComponent.validate(newSubfolderName, label: "Subfolder name")
+            trimmed = try SafePathComponent.validate(newSubfolderName, label: String(localized: "Subfolder name"))
         } catch {
             reportFolderOperationError(error.localizedDescription)
             return
@@ -4653,10 +4664,10 @@ final class BrowserViewModel {
             } catch is CancellationError {
                 return
             } catch FileSystemService.Error.destinationAlreadyExists {
-                reportFolderOperationError("A folder named \"\(trimmed)\" already exists.")
+                reportFolderOperationError(String(localized: "A folder named \"\(trimmed)\" already exists."))
                 return
             } catch {
-                reportFolderOperationError("Failed to create subfolder: \(error.localizedDescription)")
+                reportFolderOperationError(String(localized: "Failed to create subfolder: \(error.localizedDescription)"))
                 return
             }
 
@@ -4698,7 +4709,7 @@ final class BrowserViewModel {
         guard sourceKey != destinationKey else { return }
         // Can't move into own descendant
         guard !isFolder(destinationURL, atOrBelow: sourceURL) else {
-            reportFolderOperationError("Cannot move a folder into its own subfolder.")
+            reportFolderOperationError(String(localized: "Cannot move a folder into its own subfolder."))
             return
         }
         // Already in that parent — no-op
@@ -4714,10 +4725,10 @@ final class BrowserViewModel {
             } catch is CancellationError {
                 return
             } catch FileSystemService.Error.destinationAlreadyExists {
-                reportFolderOperationError("A folder named \"\(sourceURL.lastPathComponent)\" already exists in \"\(destinationURL.lastPathComponent)\".")
+                reportFolderOperationError(String(localized: "A folder named \"\(sourceURL.lastPathComponent)\" already exists in \"\(destinationURL.lastPathComponent)\"."))
                 return
             } catch {
-                reportFolderOperationError("Failed to move folder: \(error.localizedDescription)")
+                reportFolderOperationError(String(localized: "Failed to move folder: \(error.localizedDescription)"))
                 return
             }
 
@@ -5050,7 +5061,7 @@ final class BrowserViewModel {
                 }.value
                 let after = try await SourceImageRevision.capture(at: url)
                 guard before.relationship(to: after) == .exactRevision else {
-                    throw CaptionWorkspaceFlushError.persistenceFailed("The photo changed while loading. Reload its metadata before editing.")
+                    throw CaptionWorkspaceFlushError.persistenceFailed(String(localized: "The photo changed while loading. Reload its metadata before editing."))
                 }
                 baseline = MetadataReviewLoadedBaseline(metadata: loaded.0, sidecar: sidecar,
                     creationEvidence: sidecar == nil ? .init(sourceRevision: after, xmpData: loaded.1) : nil)
@@ -5102,7 +5113,7 @@ final class BrowserViewModel {
             description: metadataReviewText(for: .description, imageURL: url),
             metadata: DescriptionAssistantMetadata(metadata)) else { return false }
         guard Self.metadataReviewCompositionIsCommitted else {
-            throw CaptionWorkspaceFlushError.persistenceFailed("Finish the active text composition before saving or reviewing queued edits.")
+            throw CaptionWorkspaceFlushError.persistenceFailed(String(localized: "Finish the active text composition before saving or reviewing queued edits."))
         }
         editor.draft = metadata
         editor.draft.description = text
@@ -5160,7 +5171,7 @@ final class BrowserViewModel {
     /// Retained row buffers are captured before navigation/quit or review, even after lazy rows unmount.
     func captureMetadataReviewDrafts(for photo: URL? = nil) throws {
         guard !metadataReviewHasActiveComposition else {
-            throw CaptionWorkspaceFlushError.persistenceFailed("Finish the active text composition before saving or reviewing queued edits.")
+            throw CaptionWorkspaceFlushError.persistenceFailed(String(localized: "Finish the active text composition before saving or reviewing queued edits."))
         }
         let key = photo.map(Self.metadataReviewKey)
         for editor in metadataReviewEditors.values.sorted(by: { $0.imageURL.path < $1.imageURL.path })
@@ -5184,7 +5195,7 @@ final class BrowserViewModel {
                 creationEvidence: editor.creationEvidence) else { return }
         guard currentFolderURL.map(Self.metadataReviewKey) != Self.metadataReviewKey(editor.folderURL)
             || metadataReviewImageIndex(for: editor.imageURL) != nil else {
-            throw CaptionWorkspaceFlushError.persistenceFailed("This photo is no longer in the current folder. Its unsaved Review draft was retained.")
+            throw CaptionWorkspaceFlushError.persistenceFailed(String(localized: "This photo is no longer in the current folder. Its unsaved Review draft was retained."))
         }
         let editorID = editor.id
         let captureID = UUID()
@@ -5220,7 +5231,7 @@ final class BrowserViewModel {
             field.setHistoryValue(field.historyValue(in: editor.draft), in: &draft)
             return true
         }) else {
-            editor.error = "Saved metadata changed while this row was edited. The visible draft was retained."
+            editor.error = String(localized: "Saved metadata changed while this row was edited. The visible draft was retained.")
             metadataReviewEditors[key] = editor
             return
         }
@@ -5310,11 +5321,11 @@ final class BrowserViewModel {
                     // An admitted draft still finishes; obsolete commands never reach the files.
                 } catch {
                     guard isCurrent() else { return }
-                    errorMessage = "Queued Metadata Review edits must be saved or reviewed before changing these files. \(error.localizedDescription)"
+                    errorMessage = String(localized: "Queued Metadata Review edits must be saved or reviewed before changing these files. \(error.localizedDescription)")
                 }
             }
         } catch {
-            errorMessage = "Queued Metadata Review edits must be saved or reviewed before changing these files. \(error.localizedDescription)"
+            errorMessage = String(localized: "Queued Metadata Review edits must be saved or reviewed before changing these files. \(error.localizedDescription)")
         }
         return false
     }
@@ -5488,26 +5499,26 @@ final class BrowserViewModel {
         guard !selectedImageIDs.isEmpty else { return }
 
         let alert = NSAlert()
-        alert.messageText = "Add to Subfolder"
-        alert.informativeText = "Enter a name for the subfolder."
+        alert.messageText = String(localized: "Add to Subfolder")
+        alert.informativeText = String(localized: "Enter a name for the subfolder.")
 
         let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        input.placeholderString = "Subfolder name"
+        input.placeholderString = String(localized: "Subfolder name")
         alert.accessoryView = input
 
-        alert.addButton(withTitle: "Add")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "Add"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
 
         let response = alert.runModal()
         guard response == .alertFirstButtonReturn else { return }
 
         let name = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty {
-            presentMoveErrorAlert(message: "Subfolder name can't be empty.")
+            presentMoveErrorAlert(message: String(localized: "Subfolder name can't be empty."))
             return
         }
         if name.rangeOfCharacter(from: CharacterSet(charactersIn: "/:")) != nil {
-            presentMoveErrorAlert(message: "Subfolder name can't contain / or : characters.")
+            presentMoveErrorAlert(message: String(localized: "Subfolder name can't contain / or : characters."))
             return
         }
 
@@ -5545,10 +5556,10 @@ final class BrowserViewModel {
                 reportMoveCancellation(moved: 0, requested: urlsToMove.count)
                 return
             } catch FileSystemService.Error.destinationIsNotDirectory {
-                presentMoveErrorAlert(message: "A file named \"\(name)\" already exists in this folder.")
+                presentMoveErrorAlert(message: String(localized: "A file named \"\(name)\" already exists in this folder."))
                 return
             } catch {
-                presentMoveErrorAlert(message: "Failed to create subfolder: \(error.localizedDescription)")
+                presentMoveErrorAlert(message: String(localized: "Failed to create subfolder: \(error.localizedDescription)"))
                 return
             }
 
@@ -5597,14 +5608,17 @@ final class BrowserViewModel {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
-        panel.message = "Choose a destination folder to move \(selectedImageIDs.count) file(s)"
-        panel.prompt = "Move Here"
+        let moveCount = selectedImageIDs.count
+        panel.message = moveCount == 1
+            ? String(localized: "Choose a destination folder to move 1 file")
+            : String(localized: "Choose a destination folder to move \(moveCount) files")
+        panel.prompt = String(localized: "Move Here")
 
         guard panel.runModal() == .OK, let destinationFolder = panel.url else { return }
 
         // Don't move to the same folder
         if destinationFolder.standardizedFileURL == folderURL.standardizedFileURL {
-            presentMoveErrorAlert(message: "Destination is the same as the current folder.")
+            presentMoveErrorAlert(message: String(localized: "Destination is the same as the current folder."))
             return
         }
 
@@ -5674,7 +5688,7 @@ final class BrowserViewModel {
             } catch is CancellationError {
                 reportMoveCancellation(moved: 0, requested: urlsToMove.count)
             } catch {
-                presentMoveErrorAlert(message: "Failed to move items: \(error.localizedDescription)")
+                presentMoveErrorAlert(message: String(localized: "Failed to move items: \(error.localizedDescription)"))
             }
         }
     }
@@ -5688,7 +5702,9 @@ final class BrowserViewModel {
     }
 
     private func reportMoveCancellation(moved: Int, requested: Int) {
-        reportFolderOperationError("Move cancelled: \(moved) of \(requested) photo(s) moved; the rest stayed in place.")
+        reportFolderOperationError(requested == 1
+            ? String(localized: "Move cancelled: \(moved) of 1 photo moved; the rest stayed in place.")
+            : String(localized: "Move cancelled: \(moved) of \(requested) photos moved; the rest stayed in place."))
     }
 
     private func presentMoveIssues(_ result: FileSystemService.ImageMoveResult) {
@@ -5696,18 +5712,25 @@ final class BrowserViewModel {
         let details = result.failures.prefix(5).map {
             "\($0.sourceURL.lastPathComponent): \($0.message)"
         }.joined(separator: "\n")
-        let summary = "\(moved) photo(s) moved; \(result.failures.count) issue(s) need attention."
+        let issueCount = result.failures.count
+        let movedText = moved == 1
+            ? String(localized: "1 photo moved;")
+            : String(localized: "\(moved) photos moved;")
+        let issueText = issueCount == 1
+            ? String(localized: "1 issue needs attention.")
+            : String(localized: "\(issueCount) issues need attention.")
+        let summary = movedText + " " + issueText
         presentMoveErrorAlert(
             message: summary + "\n\n" + details,
-            title: moved == 0 ? "Move Failed" : "Move Needs Attention"
+            title: moved == 0 ? String(localized: "Move Failed") : String(localized: "Move Needs Attention")
         )
     }
 
-    private func presentMoveErrorAlert(message: String, title: String = "Move Failed") {
+    private func presentMoveErrorAlert(message: String, title: String = String(localized: "Move Failed")) {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: String(localized: "OK"))
         alert.runModal()
     }
 
@@ -5755,13 +5778,13 @@ final class BrowserViewModel {
             self.isPreparingRename = false
             guard self.currentFolderURL == folderURL,
                   self.selectedImageIDs == selectedURLs else {
-                self.errorMessage = "Rename was not opened because the folder or selection changed while it was being prepared. Choose Rename… again."
+                self.errorMessage = String(localized: "Rename was not opened because the folder or selection changed while it was being prepared. Choose Rename… again.")
                 return
             }
             switch snapshot.completion {
             case .complete:
                 guard snapshot.items.count == items.count else {
-                    self.errorMessage = "Rename could not be prepared for every selected photo. Choose Rename… again."
+                    self.errorMessage = String(localized: "Rename could not be prepared for every selected photo. Choose Rename… again.")
                     return
                 }
                 self.batchRenameSheetRequest = BatchRenameSheetRequest(
@@ -5870,7 +5893,8 @@ final class BrowserViewModel {
         values[.country] = metadata?.country
         values[.countryCode] = metadata?.countryCode
         values[.rating] = String(image.starRating.rawValue)
-        values[.colorLabel] = image.colorLabel.displayName
+        // File-name data: stable English label names, never the UI language.
+        values[.colorLabel] = image.colorLabel == .none ? "None" : image.colorLabel.rawValue
         return values
     }
 
@@ -5916,10 +5940,15 @@ final class BrowserViewModel {
                 metadataSidecarService: metaService
             )
             if let firstFailure = result.failures.first {
-                let suffix = result.failures.count == 1
-                    ? ""
-                    : " and \(result.failures.count - 1) other operation(s)"
-                errorMessage = "Couldn’t fully duplicate \(firstFailure.sourceURL.lastPathComponent)\(suffix): \(firstFailure.message)"
+                let name = firstFailure.sourceURL.lastPathComponent
+                let otherCount = result.failures.count - 1
+                if otherCount == 0 {
+                    errorMessage = String(localized: "Couldn’t fully duplicate \(name): \(firstFailure.message)")
+                } else if otherCount == 1 {
+                    errorMessage = String(localized: "Couldn’t fully duplicate \(name) and 1 other operation: \(firstFailure.message)")
+                } else {
+                    errorMessage = String(localized: "Couldn’t fully duplicate \(name) and \(otherCount) other operations: \(firstFailure.message)")
+                }
             }
             // A queued duplicate can finish after the user opened another folder; the
             // copies are on disk there and appear when that folder is shown again.
@@ -6054,8 +6083,8 @@ final class BrowserViewModel {
             let hasPendingCloud = fallbackSelection.contains(where: \.isICloudDownloadPending)
             fileOperationNotice = FileOperationNotice(
                 message: hasPendingCloud
-                    ? "Wait for iCloud photos to finish downloading before running Auto Draft."
-                    : "Select at least one supported photo to run Auto Draft.",
+                    ? String(localized: "Wait for iCloud photos to finish downloading before running Auto Draft.")
+                    : String(localized: "Select at least one supported photo to run Auto Draft."),
                 systemImage: "info.circle"
             )
             return
@@ -6146,7 +6175,7 @@ final class BrowserViewModel {
         guard !newItems.isEmpty else {
             if notifyOnAlreadyQueued {
                 fileOperationNotice = FileOperationNotice(
-                    message: "Selected photos are already in the Auto Draft queue.",
+                    message: String(localized: "Selected photos are already in the Auto Draft queue."),
                     systemImage: "wand.and.stars"
                 )
             }
@@ -6172,7 +6201,9 @@ final class BrowserViewModel {
             )
             let added = newItems.count
             fileOperationNotice = FileOperationNotice(
-                message: "Added \(added) \(added == 1 ? "photo" : "photos") to Auto Draft queue.",
+                message: added == 1
+                    ? String(localized: "Added 1 photo to Auto Draft queue.")
+                    : String(localized: "Added \(added) photos to Auto Draft queue."),
                 systemImage: "wand.and.stars"
             )
             return true
@@ -6304,8 +6335,8 @@ final class BrowserViewModel {
             owner.hasMultiFolderAutoDevelopBatch = false
 
             let batchTitle: String = {
-                if sawAdvanced && !sawFast { return "Auto Draft (Advanced)" }
-                return "Auto Draft"
+                if sawAdvanced && !sawFast { return String(localized: "Auto Draft (Advanced)") }
+                return String(localized: "Auto Draft")
             }()
             let outcome: BatchOperationResult.Outcome
             if wasCancelled {
@@ -6518,10 +6549,12 @@ final class BrowserViewModel {
         var parts: [String] = []
         if !unexplained.isEmpty {
             let names = unexplained.map(\.key.lastPathComponent).joined(separator: ", ")
-            parts.append("Couldn't reset \(names). \(UserFacingErrorCause.sentence(for: unexplained[0].value)) Their edits are kept.")
+            let cause = UserFacingErrorCause.sentence(for: unexplained[0].value)
+            parts.append(String(localized: "Couldn't reset \(names). \(cause) Their edits are kept."))
         }
         if let refusalMessage { parts.append(refusalMessage) }
-        errorMessage = "Reset All Edits: " + parts.joined(separator: " ")
+        let resetDetails = parts.joined(separator: " ")
+        errorMessage = String(localized: "Reset All Edits: \(resetDetails)")
     }
 
     /// Waits for Reset All Edits writes, including resets queued while waiting.
@@ -6593,7 +6626,7 @@ final class BrowserViewModel {
                 do {
                     try await xmpSidecarService.stripIPTCFromSidecarSerialized(for: url)
                 } catch {
-                    errorMessage = "Failed to remove IPTC metadata from \(url.lastPathComponent): \(error.localizedDescription)"
+                    errorMessage = String(localized: "Failed to remove IPTC metadata from \(url.lastPathComponent): \(error.localizedDescription)")
                     return
                 }
             }
@@ -6613,7 +6646,7 @@ final class BrowserViewModel {
                 do {
                     try await xmpSidecarService.stripIPTCFromSidecarSerialized(for: url)
                 } catch {
-                    errorMessage = "Failed to remove IPTC metadata from \(url.lastPathComponent): \(error.localizedDescription)"
+                    errorMessage = String(localized: "Failed to remove IPTC metadata from \(url.lastPathComponent): \(error.localizedDescription)")
                     return
                 }
             }
@@ -6626,7 +6659,7 @@ final class BrowserViewModel {
         do {
             try await writeEngine.stripIPTCAndXMP(from: urls)
         } catch {
-            errorMessage = "Failed to remove IPTC metadata: \(error.localizedDescription)"
+            errorMessage = String(localized: "Failed to remove IPTC metadata: \(error.localizedDescription)")
             return false
         }
 
@@ -6659,7 +6692,7 @@ final class BrowserViewModel {
         }
         if let draftError {
             let names = draftsKept.map(\.lastPathComponent).joined(separator: ", ")
-            errorMessage = "Removed the metadata from the files, but couldn't discard the unsaved edits for \(names). \(UserFacingErrorCause.sentence(for: draftError))"
+            errorMessage = String(localized: "Removed the metadata from the files, but couldn't discard the unsaved edits for \(names). \(UserFacingErrorCause.sentence(for: draftError))")
         }
         return true
     }
@@ -6778,15 +6811,15 @@ final class BrowserViewModel {
 
         func overlayDescription(reversed: Bool) -> String {
             switch self {
-            case .name: return reversed ? "Name Z → A" : "Name A → Z"
-            case .dateCreated: return reversed ? "Date Created Oldest First" : "Date Created Newest First"
-            case .dateModified: return reversed ? "Date Modified Oldest First" : "Date Modified Newest First"
-            case .dateAdded: return reversed ? "Date Added Oldest First" : "Date Added Newest First"
-            case .rating: return reversed ? "Rating Lowest First" : "Rating Highest First"
-            case .label: return reversed ? "Label Reversed" : "Label"
-            case .fileType: return reversed ? "File Type Z → A" : "File Type A → Z"
-            case .similarity: return reversed ? "Least Similar First" : "Most Similar First"
-            case .manual: return "Manual Order"
+            case .name: return reversed ? String(localized: "Name Z → A") : String(localized: "Name A → Z")
+            case .dateCreated: return reversed ? String(localized: "Date Created Oldest First") : String(localized: "Date Created Newest First")
+            case .dateModified: return reversed ? String(localized: "Date Modified Oldest First") : String(localized: "Date Modified Newest First")
+            case .dateAdded: return reversed ? String(localized: "Date Added Oldest First") : String(localized: "Date Added Newest First")
+            case .rating: return reversed ? String(localized: "Rating Lowest First") : String(localized: "Rating Highest First")
+            case .label: return reversed ? String(localized: "Label Reversed") : String(localized: "Label", comment: "Sort order: by colour label")
+            case .fileType: return reversed ? String(localized: "File Type Z → A") : String(localized: "File Type A → Z")
+            case .similarity: return reversed ? String(localized: "Least Similar First") : String(localized: "Most Similar First")
+            case .manual: return String(localized: "Manual Order")
             }
         }
     }
@@ -6798,7 +6831,15 @@ final class BrowserViewModel {
         case missingCaption = "Missing Caption"
         case hasC2PA = "Has C2PA Credentials"
 
-        var displayName: String { rawValue }
+        var displayName: String {
+            switch self {
+            case .all: return String(localized: "All Images")
+            case .rawOnly: return String(localized: "RAW Only")
+            case .hasMetadata: return String(localized: "Has Metadata")
+            case .missingCaption: return String(localized: "Missing Caption")
+            case .hasC2PA: return String(localized: "Has C2PA Credentials")
+            }
+        }
     }
 
     enum PersonShownFilter: String, CaseIterable {
@@ -6808,9 +6849,9 @@ final class BrowserViewModel {
 
         var displayName: String {
             switch self {
-            case .any: return "Any"
-            case .missing: return "Missing Person Shown"
-            case .present: return "Has Person Shown"
+            case .any: return String(localized: "Any", comment: "Filter option: no restriction")
+            case .missing: return String(localized: "Missing Person Shown")
+            case .present: return String(localized: "Has Person Shown")
             }
         }
     }
@@ -6822,9 +6863,9 @@ final class BrowserViewModel {
 
         var displayName: String {
             switch self {
-            case .any: return "Any"
-            case .edited: return "Is Edited"
-            case .unedited: return "Not Edited"
+            case .any: return String(localized: "Any", comment: "Filter option: no restriction")
+            case .edited: return String(localized: "Is Edited")
+            case .unedited: return String(localized: "Not Edited")
             }
         }
     }
@@ -6836,9 +6877,9 @@ final class BrowserViewModel {
 
         var displayName: String {
             switch self {
-            case .any: return "Any"
-            case .complete: return "Has Required Metadata"
-            case .incomplete: return "Missing Required Metadata"
+            case .any: return String(localized: "Any", comment: "Filter option: no restriction")
+            case .complete: return String(localized: "Has Required Metadata")
+            case .incomplete: return String(localized: "Missing Required Metadata")
             }
         }
     }
@@ -6899,17 +6940,34 @@ nonisolated enum MetadataFieldMutationFeedback {
         let failures = results.filter { !$0.completed }
         guard !failures.isEmpty else { return nil }
         let details = failures.map { result in
-            var detail = "\(result.imageURL.lastPathComponent): \(result.failure?.message ?? (result.wasCancelled ? "The write was cancelled." : "The requested write did not complete."))"
+            let name = result.imageURL.lastPathComponent
+            let reason = result.failure?.message ?? (result.wasCancelled
+                ? String(localized: "The write was cancelled.")
+                : String(localized: "The requested write did not complete."))
+            var detail = "\(name): \(reason)"
             var destinations: [String] = []
-            if result.didWriteEmbedded { destinations.append("image metadata") }
-            if result.didWriteXMP { destinations.append("XMP sidecar") }
-            if !destinations.isEmpty { detail += " Already written: " + destinations.joined(separator: ", ") + "." }
-            if result.embeddedWriteMayHaveOccurred { detail += " Image metadata may already have changed; verify it before retrying." }
-            if let url = result.committedButUnverifiedSidecarURL { detail += " The app's saved edits for \(url.lastPathComponent.replacingOccurrences(of: ".meta.json", with: "")) couldn't be checked after saving. Reload the folder before editing it again." }
-            if result.failure?.kind == .conflict { detail += " The displayed metadata may be stale. Reload this photo to read its current saved values." }
-            else if result.installedSidecar?.pendingChanges == true { detail += " Pending edits were retained." }
+            if result.didWriteEmbedded { destinations.append(String(localized: "image metadata")) }
+            if result.didWriteXMP { destinations.append(String(localized: "XMP sidecar")) }
+            if !destinations.isEmpty {
+                let written = destinations.joined(separator: ", ")
+                detail += " " + String(localized: "Already written: \(written).")
+            }
+            if result.embeddedWriteMayHaveOccurred {
+                detail += " " + String(localized: "Image metadata may already have changed; verify it before retrying.")
+            }
+            if let url = result.committedButUnverifiedSidecarURL {
+                let photoName = url.lastPathComponent.replacingOccurrences(of: ".meta.json", with: "")
+                detail += " " + String(localized: "The app's saved edits for \(photoName) couldn't be checked after saving. Reload the folder before editing it again.")
+            }
+            if result.failure?.kind == .conflict {
+                detail += " " + String(localized: "The displayed metadata may be stale. Reload this photo to read its current saved values.")
+            } else if result.installedSidecar?.pendingChanges == true {
+                detail += " " + String(localized: "Pending edits were retained.")
+            }
             return detail
         }
-        return "\(results.count - failures.count) of \(results.count) photo metadata edits completed.\n" + details.joined(separator: "\n")
+        let completedCount = results.count - failures.count
+        let totalCount = results.count
+        return String(localized: "\(completedCount) of \(totalCount) photo metadata edits completed.") + "\n" + details.joined(separator: "\n")
     }
 }

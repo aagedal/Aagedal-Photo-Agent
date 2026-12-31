@@ -33,57 +33,57 @@ nonisolated enum DeliveryPlanningError: Error, Equatable, LocalizedError, Sendab
 
     var errorDescription: String? {
         switch self {
-        case .emptySelection: "A delivery plan requires at least one selected image."
-        case .stalePreflight: "The preflight result is stale. Run preflight again."
+        case .emptySelection: String(localized: "A delivery plan requires at least one selected image.")
+        case .stalePreflight: String(localized: "The preflight result is stale. Run preflight again.")
         case .profileChangedAfterPreflight:
-            "The deadline profile changed after preflight. Run preflight again."
+            String(localized: "The deadline profile changed after preflight. Run preflight again.")
         case let .preflightBlocked(count):
-            "The delivery plan cannot be frozen while preflight has \(count) blocker(s)."
+            String(localized: "The delivery plan cannot be frozen while preflight has \(count) blocker(s).")
         case let .unacceptedWarnings(ids):
-            "Every warning must be accepted before freezing the plan: \(ids.joined(separator: ", "))."
+            String(localized: "Every warning must be accepted before freezing the plan: \(ids.joined(separator: ", ")).")
         case let .unexpectedAcceptedWarnings(ids):
-            "The warning acceptance contains stale or unknown issues: \(ids.joined(separator: ", "))."
+            String(localized: "The warning acceptance contains stale or unknown issues: \(ids.joined(separator: ", ")).")
         case let .itemCountMismatch(expected, found):
-            "Preflight contains \(expected) item(s), but \(found) delivery input(s) were supplied."
+            String(localized: "Preflight contains \(expected) item(s), but \(found) delivery input(s) were supplied.")
         case .preflightResultMismatch:
-            "The preflight result does not describe the supplied preflight request."
+            String(localized: "The preflight result does not describe the supplied preflight request.")
         case let .sourceURLMismatch(index):
-            "The source identity for item \(index) does not match its preflight URL."
+            String(localized: "The source identity for item \(index) does not match its preflight URL.")
         case let .invalidSourceRevision(index):
-            "The source revision for item \(index) is incomplete or invalid."
+            String(localized: "The source revision for item \(index) is incomplete or invalid.")
         case let .sourceChangedAfterPreflight(index):
-            "The source bytes for item \(index) changed after preflight."
+            String(localized: "The source bytes for item \(index) changed after preflight.")
         case let .metadataChangedAfterPreflight(index):
-            "Resolved metadata for item \(index) changed after preflight."
+            String(localized: "Resolved metadata for item \(index) changed after preflight.")
         case let .developSettingsChangedAfterPreflight(index):
-            "Develop settings for item \(index) changed after preflight."
+            String(localized: "Develop settings for item \(index) changed after preflight.")
         case let .invalidDevelopSnapshot(index):
-            "The Develop snapshot for item \(index) is incomplete."
+            String(localized: "The Develop snapshot for item \(index) is incomplete.")
         case .missingExportConfiguration:
-            "The selected profile has no resolved export configuration."
-        case .missingDestination: "The selected profile has no delivery destination."
+            String(localized: "The selected profile has no resolved export configuration.")
+        case .missingDestination: String(localized: "The selected profile has no delivery destination.")
         case .destinationMismatch:
-            "The resolved destination does not match the selected profile."
+            String(localized: "The resolved destination does not match the selected profile.")
         case .unresolvedDestinationPath:
-            "The remote delivery path is not fully resolved."
+            String(localized: "The remote delivery path is not fully resolved.")
         case .unsafeDestinationPath:
-            "The resolved destination path is not a safe remote path."
+            String(localized: "The resolved destination path is not a safe remote path.")
         case .missingRenamePlan:
-            "The selected profile requires rename output, but preflight has no rename plan."
+            String(localized: "The selected profile requires rename output, but preflight has no rename plan.")
         case let .incompleteRenamePlan(index):
-            "The rename output for item \(index) is incomplete."
+            String(localized: "The rename output for item \(index) is incomplete.")
         case let .invalidOutputFilename(index):
-            "The planned output filename for item \(index) is invalid."
+            String(localized: "The planned output filename for item \(index) is invalid.")
         case let .duplicateOutputFilename(filename):
-            "More than one staged output would be named \(filename)."
+            String(localized: "More than one staged output would be named \(filename).")
         case let .duplicateSource(url):
-            "The source \(url.lastPathComponent) occurs more than once in the delivery plan."
-        case .invalidFingerprint: "The delivery-plan fingerprint does not match its frozen inputs."
+            String(localized: "The source \(url.lastPathComponent) occurs more than once in the delivery plan.")
+        case .invalidFingerprint: String(localized: "The delivery-plan fingerprint does not match its frozen inputs.")
         case .exportSnapshotMismatch:
-            "The frozen export settings do not match the selected profile."
+            String(localized: "The frozen export settings do not match the selected profile.")
         case .writeSnapshotMismatch:
-            "The frozen metadata-write settings do not match the selected profile."
-        case .persistedPlanInvalid: "The persisted delivery plan is structurally invalid."
+            String(localized: "The frozen metadata-write settings do not match the selected profile.")
+        case .persistedPlanInvalid: String(localized: "The persisted delivery plan is structurally invalid.")
         }
     }
 }

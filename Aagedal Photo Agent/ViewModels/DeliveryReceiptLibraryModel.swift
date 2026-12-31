@@ -16,10 +16,10 @@ nonisolated enum DeliveryReceiptActivityStatus: String, Equatable, Sendable {
 
     var title: String {
         switch self {
-        case .complete: "Complete evidence"
-        case .warnings: "Completed with accepted warnings"
-        case .incomplete: "Evidence incomplete"
-        case .needsReview: "Needs review"
+        case .complete: String(localized: "Complete evidence")
+        case .warnings: String(localized: "Completed with accepted warnings")
+        case .incomplete: String(localized: "Evidence incomplete")
+        case .needsReview: String(localized: "Needs review")
         }
     }
 }
@@ -41,8 +41,9 @@ nonisolated struct DeliveryReceiptActivitySummary: Equatable, Identifiable, Send
     let status: DeliveryReceiptActivityStatus
 
     var evidenceSummary: String {
-        let itemWord = itemCount == 1 ? "item" : "items"
-        return "\(itemCount) \(itemWord) · \(uploadAcknowledgedCount)/\(itemCount) upload acknowledged · \(remoteSizeMatchedCount)/\(itemCount) remote size matched"
+        itemCount == 1
+            ? String(localized: "1 item · \(uploadAcknowledgedCount)/1 upload acknowledged · \(remoteSizeMatchedCount)/1 remote size matched")
+            : String(localized: "\(itemCount) items · \(uploadAcknowledgedCount)/\(itemCount) upload acknowledged · \(remoteSizeMatchedCount)/\(itemCount) remote size matched")
     }
 }
 
@@ -98,15 +99,15 @@ nonisolated enum DeliveryReceiptLibraryError: Error, Equatable, LocalizedError, 
     var errorDescription: String? {
         switch self {
         case let .loadFailed(reason):
-            "Delivery receipts could not be loaded. \(reason)"
+            String(localized: "Delivery receipts could not be loaded. \(reason)")
         case let .detailLoadFailed(receiptID, reason):
-            "Receipt \(receiptID.uuidString.lowercased()) could not be opened. \(reason)"
+            String(localized: "Receipt \(receiptID.uuidString.lowercased()) could not be opened. \(reason)")
         case let .deleteFailed(receiptID, reason):
-            "Receipt \(receiptID.uuidString.lowercased()) could not be deleted. \(reason)"
+            String(localized: "Receipt \(receiptID.uuidString.lowercased()) could not be deleted. \(reason)")
         case let .summaryExportFailed(receiptID, reason):
-            "The summary for receipt \(receiptID.uuidString.lowercased()) could not be exported. \(reason)"
+            String(localized: "The summary for receipt \(receiptID.uuidString.lowercased()) could not be exported. \(reason)")
         case let .summaryExportCancelled(receiptID):
-            "The summary export for receipt \(receiptID.uuidString.lowercased()) was cancelled."
+            String(localized: "The summary export for receipt \(receiptID.uuidString.lowercased()) was cancelled.")
         }
     }
 }

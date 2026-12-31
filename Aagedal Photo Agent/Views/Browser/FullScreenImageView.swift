@@ -60,7 +60,9 @@ private struct ImageDeletionConfirmationModifier: ViewModifier {
                 }
             } message: {
                 let count = viewModel.deleteConfirmationCount
-                Text("Are you sure you want to move \(count) \(count == 1 ? "image" : "images") to the Trash?\n\n\(TrashOperationFeedback.recoveryGuidance)")
+                Text(count == 1
+                     ? "Are you sure you want to move 1 image to the Trash?\n\n\(TrashOperationFeedback.recoveryGuidance)"
+                     : "Are you sure you want to move \(count) images to the Trash?\n\n\(TrashOperationFeedback.recoveryGuidance)")
             }
     }
 }
@@ -226,7 +228,7 @@ enum FullScreenNumberShortcut: Equatable, Sendable {
 // MARK: - Full-screen loading presentation
 
 enum FullScreenLoadingGuidance {
-    static let editedPreview = "Edited previews can take longer. Press E to turn off edits when faster high-resolution loading matters."
+    static let editedPreview = String(localized: "Edited previews can take longer. Press E to turn off edits when faster high-resolution loading matters.")
 
     static func message(isRenderingEdits: Bool, hasEdits: Bool) -> String? {
         guard isRenderingEdits, hasEdits else { return nil }
@@ -410,13 +412,13 @@ enum FullScreenLoadingIndicatorState: Equatable, Sendable {
         case .idle, .loadingHighResolution:
             return nil
         case .loadingCold:
-            return "Loading\u{2026}"
+            return String(localized: "Loading\u{2026}")
         case .renderingEdits(let showCenter):
-            return showCenter ? "Rendering edits\u{2026}" : nil
+            return showCenter ? String(localized: "Rendering edits\u{2026}") : nil
         case .mutingEdits(let showCenter):
-            return showCenter ? "Muting edits\u{2026}" : nil
+            return showCenter ? String(localized: "Muting edits\u{2026}") : nil
         case .loadingOriginal(let showCenter):
-            return showCenter ? "Loading original\u{2026}" : nil
+            return showCenter ? String(localized: "Loading original\u{2026}") : nil
         }
     }
 
@@ -436,15 +438,15 @@ enum FullScreenLoadingIndicatorState: Equatable, Sendable {
         case .idle:
             return nil
         case .loadingCold:
-            return "Loading\u{2026}"
+            return String(localized: "Loading\u{2026}")
         case .renderingEdits:
-            return "Rendering edits\u{2026}"
+            return String(localized: "Rendering edits\u{2026}")
         case .mutingEdits:
-            return "Muting edits\u{2026}"
+            return String(localized: "Muting edits\u{2026}")
         case .loadingOriginal:
-            return "Loading original\u{2026}"
+            return String(localized: "Loading original\u{2026}")
         case .loadingHighResolution:
-            return "Loading high-res\u{2026}"
+            return String(localized: "Loading high-res\u{2026}")
         }
     }
 
@@ -456,13 +458,13 @@ enum FullScreenLoadingIndicatorState: Equatable, Sendable {
         zoomScale: CGFloat
     ) -> String? {
         if isVideo {
-            return isVideoLoading ? "Loading video\u{2026}" : nil
+            return isVideoLoading ? String(localized: "Loading video\u{2026}") : nil
         }
         if let text = imageState.compactStatusText {
             return text
         }
         if isLoadingHires && zoomScale > 1.0 {
-            return "Loading hires\u{2026}"
+            return String(localized: "Loading hires\u{2026}")
         }
         return nil
     }
@@ -504,7 +506,7 @@ struct FullScreenLoadFailure: Equatable, Sendable {
     let isRenderingEdits: Bool
 
     var message: String {
-        "Unable to load this image at high resolution."
+        String(localized: "Unable to load this image at high resolution.")
     }
 
     var details: String {
@@ -1398,7 +1400,7 @@ struct FullScreenImageView: View {
                 } else {
                     if isCurrentVideo {
                         if videoController.isLoading {
-                            loadingOverlay(text: "Loading video\u{2026}", guidance: nil)
+                            loadingOverlay(text: String(localized: "Loading video\u{2026}"), guidance: nil)
                         }
                     } else if let overlayText = loadingState.centerOverlayText {
                         loadingOverlay(
@@ -1410,7 +1412,7 @@ struct FullScreenImageView: View {
                         // already sharp enough, so this overlay only appears when the
                         // user has zoomed in and is waiting for full detail.
                         loadingOverlay(
-                            text: "Loading hires\u{2026}",
+                            text: String(localized: "Loading hires\u{2026}"),
                             guidance: highResolutionLoadingGuidance
                         )
                     }
@@ -1427,15 +1429,15 @@ struct FullScreenImageView: View {
                             }
                             let badgeText: String = if loadingState.showsBadgeSpinner {
                                 switch effectiveEditRenderMode {
-                                case .edited: "Rendering edits\u{2026}"
-                                case .cropOnly: "Muting edits\u{2026}"
-                                case .original: "Loading original\u{2026}"
+                                case .edited: String(localized: "Rendering edits\u{2026}")
+                                case .cropOnly: String(localized: "Muting edits\u{2026}")
+                                case .original: String(localized: "Loading original\u{2026}")
                                 }
                             } else {
                                 switch effectiveEditRenderMode {
-                                case .edited: "Viewing edits"
-                                case .cropOnly: file.hasCropEdits ? "Edits muted (crop)" : "Edits muted"
-                                case .original: "Viewing original"
+                                case .edited: String(localized: "Viewing edits")
+                                case .cropOnly: file.hasCropEdits ? String(localized: "Edits muted (crop)") : String(localized: "Edits muted")
+                                case .original: String(localized: "Viewing original")
                                 }
                             }
                             let badgeColor: Color = effectiveEditRenderMode == .edited ? .orange : .gray
@@ -1578,7 +1580,7 @@ struct FullScreenImageView: View {
                                         }
                                     }
 
-                                    Text("Scaling: \(scaling.useNearestNeighbor ? "Nearest Neighbour" : "Bilinear")")
+                                    Text(scaling.useNearestNeighbor ? "Scaling: Nearest Neighbour" : "Scaling: Bilinear")
                                         .font(.caption2)
                                         .foregroundStyle(.white.opacity(0.7))
                                 }
@@ -2113,7 +2115,7 @@ struct FullScreenImageView: View {
         }
     }
 
-    private func shortcutRow(_ key: String, _ label: String) -> some View {
+    private func shortcutRow(_ key: String, _ label: LocalizedStringKey) -> some View {
         HStack(spacing: 8) {
             Text(key)
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
@@ -4456,7 +4458,7 @@ struct FullScreenImageView: View {
                                 renamingFace = RenamingFace(id: face.id, groupID: groupID, initialName: faceVM.groupName(groupID) ?? "")
                             }
                             .accessibilityElement()
-                            .accessibilityLabel(faceVM.groupName(groupID).map { "Face: \($0)" } ?? "Unnamed face")
+                            .accessibilityLabel(faceVM.groupName(groupID).map { String(localized: "Face: \($0)") } ?? String(localized: "Unnamed face"))
                             .accessibilityAddTraits(.isButton)
                             .accessibilityHint("Name or rename this person")
                             .accessibilityAction {
@@ -4593,7 +4595,9 @@ struct FullScreenImageView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Color label")
             .accessibilityValue(
-                "\(file.colorLabel.displayName), picker \(showLabelPicker ? "expanded" : "collapsed")"
+                showLabelPicker
+                    ? String(localized: "\(file.colorLabel.displayName), picker expanded")
+                    : String(localized: "\(file.colorLabel.displayName), picker collapsed")
             )
             .accessibilityHint(showLabelPicker ? "Close the color label picker" : "Open the color label picker")
             .accessibilityIdentifier("fullScreen.colorLabelPicker")

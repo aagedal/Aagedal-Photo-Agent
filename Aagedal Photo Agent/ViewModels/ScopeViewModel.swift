@@ -12,10 +12,10 @@ final class ScopeViewModel {
 
         var fullDisplayName: String {
             switch self {
-            case .waveform: "Waveform"
-            case .parade: "RGB Parade"
-            case .vectorscope: "Vectorscope"
-            case .chromaticity: "Chromaticity"
+            case .waveform: String(localized: "Waveform")
+            case .parade: String(localized: "RGB Parade")
+            case .vectorscope: String(localized: "Vectorscope")
+            case .chromaticity: String(localized: "Chromaticity")
             }
         }
     }

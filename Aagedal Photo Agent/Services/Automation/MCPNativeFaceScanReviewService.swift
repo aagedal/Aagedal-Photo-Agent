@@ -88,11 +88,11 @@ nonisolated final class MCPNativeFaceScanReviewService: @unchecked Sendable {
         let checkedAt = monotonicClock()
         guard checkedAt >= preparedAt, checkedAt < deadline else { throw Failure.expiredApproval }
         var consequences = [
-            "Scans every listed immediate photo locally for faces; optional jersey recognition uses the exact reviewed options.",
-            "Execution can create face thumbnails, embeddings and folder face data. Cancellation does not undo committed effects."
+            String(localized: "Scans every listed immediate photo locally for faces; optional jersey recognition uses the exact reviewed options."),
+            String(localized: "Execution can create face thumbnails, embeddings and folder face data. Cancellation does not undo committed effects.")
         ]
         if intent.prepared.forceFullScan {
-            consequences.append("A full scan resets existing folder face results and may delete their thumbnails before replacing results.")
+            consequences.append(String(localized: "A full scan resets existing folder face results and may delete their thumbnails before replacing results."))
         }
         return try lock.withLock {
             guard generation == preparationGeneration else { throw Failure.changedReview }

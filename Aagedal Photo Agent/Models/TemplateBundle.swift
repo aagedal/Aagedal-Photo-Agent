@@ -28,7 +28,7 @@ nonisolated struct TemplateBundle: Codable, Sendable {
         }
         guard decodedVersion <= Self.currentSchemaVersion else {
             throw EditorialJSONSchemaError.newerSchemaRequiresReadOnly(
-                document: "template bundle",
+                document: String(localized: "template bundle"),
                 found: decodedVersion,
                 supported: Self.currentSchemaVersion
             )
@@ -114,7 +114,7 @@ nonisolated struct DevelopTemplateBundle: Codable, Sendable {
         }
         guard decodedVersion <= Self.currentSchemaVersion else {
             throw EditorialJSONSchemaError.newerSchemaRequiresReadOnly(
-                document: "develop template bundle",
+                document: String(localized: "develop template bundle"),
                 found: decodedVersion,
                 supported: Self.currentSchemaVersion
             )

@@ -257,7 +257,7 @@ final class CleanFeedController {
         var seen: [String: Int] = [:]
         return screens.enumerated().compactMap { index, screen in
             guard let id = screen.displayID else { return nil }
-            let base = screen.localizedName.isEmpty ? "Display \(index + 1)" : screen.localizedName
+            let base = screen.localizedName.isEmpty ? String(localized: "Display \(index + 1)") : screen.localizedName
             var name = base
             if (nameCounts[base] ?? 0) > 1 {
                 let w = Int(screen.frame.width), h = Int(screen.frame.height)

@@ -7,19 +7,19 @@ nonisolated enum IPTCMediaTopicsLanguage: String, CaseIterable, Codable, Sendabl
 
     var displayName: String {
         switch self {
-        case .arabic: "العربية — Arabic"
-        case .chinese: "简体中文 — Chinese (Simplified)"
-        case .danish: "Dansk — Danish"
-        case .englishUK: "English (UK)"
-        case .englishUS: "English (US)"
-        case .french: "Français — French"
-        case .german: "Deutsch — German"
-        case .norwegianBokmal: "Norsk bokmål — Norwegian Bokmål"
-        case .norwegianNynorsk: "Norsk nynorsk — Norwegian Nynorsk"
-        case .portuguese: "Português — Portuguese"
-        case .portugueseBrazil: "Português (Brasil) — Portuguese (Brazil)"
-        case .spanish: "Español — Spanish"
-        case .swedish: "Svenska — Swedish"
+        case .arabic: String(localized: "العربية — Arabic")
+        case .chinese: String(localized: "简体中文 — Chinese (Simplified)")
+        case .danish: String(localized: "Dansk — Danish")
+        case .englishUK: String(localized: "English (UK)")
+        case .englishUS: String(localized: "English (US)")
+        case .french: String(localized: "Français — French")
+        case .german: String(localized: "Deutsch — German")
+        case .norwegianBokmal: String(localized: "Norsk bokmål — Norwegian Bokmål")
+        case .norwegianNynorsk: String(localized: "Norsk nynorsk — Norwegian Nynorsk")
+        case .portuguese: String(localized: "Português — Portuguese")
+        case .portugueseBrazil: String(localized: "Português (Brasil) — Portuguese (Brazil)")
+        case .spanish: String(localized: "Español — Spanish")
+        case .swedish: String(localized: "Svenska — Swedish")
         }
     }
 

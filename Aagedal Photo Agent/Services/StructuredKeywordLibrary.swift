@@ -290,11 +290,11 @@ final class StructuredKeywordLibrary {
                     refreshLanguage()
                 }
                 iptcUpdateMessage = current.release == result.vocabulary.release
-                    ? "IPTC Media Topics is up to date."
-                    : "Updated IPTC Media Topics to \(iptcRelease)."
+                    ? String(localized: "IPTC Media Topics is up to date.")
+                    : String(localized: "Updated IPTC Media Topics to \(iptcRelease).")
             }
         } catch {
-            iptcUpdateMessage = "Could not update IPTC Media Topics: \(error.localizedDescription) The current list is still available."
+            iptcUpdateMessage = String(localized: "Could not update IPTC Media Topics: \(error.localizedDescription) The current list is still available.")
         }
     }
 

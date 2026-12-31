@@ -124,25 +124,25 @@ nonisolated enum MetadataValidationProfileIOError: Error, Equatable, LocalizedEr
     var errorDescription: String? {
         switch self {
         case let .fileTooLarge(found, limit):
-            "The validation profile is \(found) bytes; the maximum supported size is \(limit) bytes."
+            String(localized: "The validation profile is \(found) bytes; the maximum supported size is \(limit) bytes.")
         case .emptyProfileName:
-            "The validation profile must have a name."
+            String(localized: "The validation profile must have a name.")
         case let .emptyRuleID(index):
-            "Validation rule \(index + 1) must have a stable identifier."
+            String(localized: "Validation rule \(index + 1) must have a stable identifier.")
         case let .duplicateRuleID(id):
-            "The validation profile contains the rule identifier “\(id)” more than once."
+            String(localized: "The validation profile contains the rule identifier “\(id)” more than once.")
         case let .invalidMinimumLength(ruleID, count):
-            "Rule “\(ruleID)” has invalid minimum length \(count); it must be greater than zero."
+            String(localized: "Rule “\(ruleID)” has invalid minimum length \(count); it must be greater than zero.")
         case let .invalidMaximumLength(ruleID, count):
-            "Rule “\(ruleID)” has invalid maximum length \(count); it cannot be negative."
+            String(localized: "Rule “\(ruleID)” has invalid maximum length \(count); it cannot be negative.")
         case let .invalidPattern(ruleID, detail):
-            "Rule “\(ruleID)” has an invalid pattern: \(detail)"
+            String(localized: "Rule “\(ruleID)” has an invalid pattern: \(detail)")
         case let .emptyAllowedValues(ruleID):
-            "Rule “\(ruleID)” must contain at least one allowed value."
+            String(localized: "Rule “\(ruleID)” must contain at least one allowed value.")
         case let .emptyAllowedValue(ruleID):
-            "Rule “\(ruleID)” contains an empty allowed value."
+            String(localized: "Rule “\(ruleID)” contains an empty allowed value.")
         case let .selfDependency(ruleID, field):
-            "Rule “\(ruleID)” cannot require \(field.displayName) when that same field is present."
+            String(localized: "Rule “\(ruleID)” cannot require \(field.displayName) when that same field is present.")
         }
     }
 }

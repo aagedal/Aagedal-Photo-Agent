@@ -212,7 +212,7 @@ struct KeywordListBackupsSheet: View {
                         .foregroundStyle(.orange)
                         .help(reason.message)
                 } else if let count = version.entryCount {
-                    Text("\(Self.relativeFormatter.localizedString(for: version.date, relativeTo: Date())) · \(count) \(count == 1 ? "entry" : "entries") · \(byteString(version.byteCount))")
+                    Text("\(Self.relativeFormatter.localizedString(for: version.date, relativeTo: Date())) · \(count == 1 ? String(localized: "1 entry") : String(localized: "\(count) entries")) · \(byteString(version.byteCount))")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -382,21 +382,21 @@ struct KeywordListBackupsSheet: View {
                 restoreRequestID = nil
                 switch result {
                 case .restored:
-                    feedback = "Restored “\(version.key.displayName)” from \(Self.dateFormatter.string(from: version.date))"
+                    feedback = String(localized: "Restored “\(version.key.displayName)” from \(Self.dateFormatter.string(from: version.date))")
                     reload()
                 case .cancelledBeforeRead, .cancelledAfterRead:
-                    feedback = "Restore cancelled."
+                    feedback = String(localized: "Restore cancelled.")
                 }
             } catch is CancellationError {
                 guard restoreRequestID == requestID else { return }
                 restoreTask = nil
                 restoreRequestID = nil
-                feedback = "Restore cancelled."
+                feedback = String(localized: "Restore cancelled.")
             } catch {
                 guard restoreRequestID == requestID else { return }
                 restoreTask = nil
                 restoreRequestID = nil
-                feedback = "Restore failed."
+                feedback = String(localized: "Restore failed.")
             }
         }
     }

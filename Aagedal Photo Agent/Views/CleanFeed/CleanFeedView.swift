@@ -174,8 +174,8 @@ struct CleanFeedRenderView: NSViewRepresentable {
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.image)
         view.setAccessibilityIdentifier("cleanFeed.preview")
-        view.setAccessibilityLabel("Clean Feed image preview")
-        view.setAccessibilityHelp("A chrome-free preview shown on the selected external display.")
+        view.setAccessibilityLabel(String(localized: "Clean Feed image preview"))
+        view.setAccessibilityHelp(String(localized: "A chrome-free preview shown on the selected external display."))
         if let layer = view.layer as? CAMetalLayer {
             layer.colorspace = MetalPreviewView.Coordinator.colorSpace
             // Configure EDR eagerly so the first draw can show HDR content on the feed.
@@ -207,8 +207,8 @@ struct CleanFeedRenderView: NSViewRepresentable {
         context.coordinator.comparisonLayout = comparisonLayout
         view.setAccessibilityLabel(
             comparisonPresentation == nil
-                ? "Clean Feed image preview"
-                : "Clean Feed comparison, \(comparisonLayout.accessibilityName)"
+                ? String(localized: "Clean Feed image preview")
+                : String(localized: "Clean Feed comparison, \(comparisonLayout.accessibilityName)")
         )
         if let layer = view.layer as? CAMetalLayer {
             // wantsExtendedDynamicRangeContent is the fundamental CAMetalLayer EDR enabler;
@@ -525,9 +525,9 @@ struct CleanFeedRenderView: NSViewRepresentable {
 private extension ComparisonLayout {
     var accessibilityName: String {
         switch self {
-        case .sideBySide: "side by side"
-        case .stacked: "stacked"
-        case .wipe: "wipe"
+        case .sideBySide: String(localized: "side by side")
+        case .stacked: String(localized: "stacked")
+        case .wipe: String(localized: "wipe")
         }
     }
 }

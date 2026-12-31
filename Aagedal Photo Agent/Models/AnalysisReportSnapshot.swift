@@ -10,11 +10,11 @@ nonisolated enum AnalysisReportSnapshotError: Error, Equatable, LocalizedError, 
     var errorDescription: String? {
         switch self {
         case .invalidCase:
-            "The analysis case is not valid and cannot be frozen for a report."
+            String(localized: "The analysis case is not valid and cannot be frozen for a report.")
         case .sourceRevisionChanged:
-            "The source bytes no longer match the revision used by this analysis case."
+            String(localized: "The source bytes no longer match the revision used by this analysis case.")
         case .solarCalculationFailed(let detail):
-            "The saved solar-position calculation could not be reproduced: \(detail)"
+            String(localized: "The saved solar-position calculation could not be reproduced: \(detail)")
         }
     }
 }
@@ -69,7 +69,7 @@ nonisolated struct AnalysisReportSolarEvidence: Codable, Equatable, Sendable {
         )
         guard day.method == overlay.calculationMethod else {
             throw AnalysisReportSnapshotError.solarCalculationFailed(
-                "The calculator returned a different method version."
+                String(localized: "The calculator returned a different method version.")
             )
         }
 
@@ -92,7 +92,7 @@ nonisolated struct AnalysisReportSolarEvidence: Codable, Equatable, Sendable {
 nonisolated struct AnalysisReportMapEvidence: Codable, Equatable, Sendable {
     static let coordinateReferenceSystem = "WGS 84 (EPSG:4326)"
     static let imageryDisclosure =
-        "Schematic map generated from case coordinates. No Apple Maps tiles or imagery are embedded."
+        String(localized: "Schematic map generated from case coordinates. No Apple Maps tiles or imagery are embedded.")
 
     let rendering: AnalysisReportMapRendering
     private(set) var viewport: AnalysisMapViewport
@@ -224,8 +224,8 @@ nonisolated struct AnalysisReportPixelRect: Codable, Equatable, Sendable {
 /// The crop is extracted at one decoded source pixel per crop pixel. Report layout may visually
 /// scale the embedded raster to fit the paper, but the extraction itself never interpolates.
 nonisolated struct AnalysisReportEvidenceCrop: Codable, Equatable, Sendable {
-    static let scaleLabel = "1:1 source-pixel extraction"
-    static let interpolationLabel = "No interpolation"
+    static let scaleLabel = String(localized: "1:1 source-pixel extraction")
+    static let interpolationLabel = String(localized: "No interpolation")
 
     let displayPixelRect: AnalysisReportPixelRect
     let sourcePixelRect: AnalysisReportPixelRect

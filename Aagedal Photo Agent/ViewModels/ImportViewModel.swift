@@ -589,12 +589,12 @@ nonisolated enum ImportTimeEstimate {
     }
 
     static func text(forSecondsLeft seconds: TimeInterval) -> String {
-        if seconds < 60 { return "Less than a minute left" }
+        if seconds < 60 { return String(localized: "Less than a minute left") }
         let minutes = Int((seconds / 60).rounded())
-        if minutes < 60 { return "About \(minutes) min left" }
+        if minutes < 60 { return String(localized: "About \(minutes) min left") }
         let hours = Int(seconds / 3600)
         let remainder = Int((seconds - Double(hours) * 3600) / 60)
-        return remainder == 0 ? "About \(hours) h left" : "About \(hours) h \(remainder) min left"
+        return remainder == 0 ? String(localized: "About \(hours) h left") : String(localized: "About \(hours) h \(remainder) min left")
     }
 }
 
@@ -620,8 +620,8 @@ nonisolated struct EjectableVolume: Equatable, Sendable {
     var displayName: String {
         switch companions.count {
         case 0: name
-        case 1: "\(name) and \(companions[0].name)"
-        default: "\(name) and \(companions.count) others"
+        case 1: String(localized: "\(name) and \(companions[0].name)")
+        default: String(localized: "\(name) and \(companions.count) others")
         }
     }
 
@@ -1142,12 +1142,12 @@ final class ImportViewModel {
         let multiExtra = configuration.additionalSourceURLs.count > 1
         if multiExtra {
             return count == 1
-                ? "1 file on an additional source is a copy of an earlier file and is imported once."
-                : "\(count) files on additional sources are copies of earlier files and are imported once."
+                ? String(localized: "1 file on an additional source is a copy of an earlier file and is imported once.")
+                : String(localized: "\(count) files on additional sources are copies of earlier files and are imported once.")
         }
         return count == 1
-            ? "1 file on the second source is a copy of one on the first and is imported once."
-            : "\(count) files on the second source are copies of ones on the first and are imported once."
+            ? String(localized: "1 file on the second source is a copy of one on the first and is imported once.")
+            : String(localized: "\(count) files on the second source are copies of ones on the first and are imported once.")
     }
 
     /// "N other files won't be imported (videos, sidecars…)" for the source section, or nil.
@@ -1161,13 +1161,16 @@ final class ImportViewModel {
         let sidecarExtensions: Set<String> = ["xmp", "thm", "xml", "lrv"]
         var kinds: [String] = []
         let extensions = Set(files.map { $0.pathExtension.lowercased() })
-        if !extensions.isDisjoint(with: videoExtensions) { kinds.append("videos") }
-        if !extensions.isDisjoint(with: sidecarExtensions) { kinds.append("sidecars") }
+        if !extensions.isDisjoint(with: videoExtensions) { kinds.append(String(localized: "videos")) }
+        if !extensions.isDisjoint(with: sidecarExtensions) { kinds.append(String(localized: "sidecars")) }
         if !extensions.subtracting(videoExtensions).subtracting(sidecarExtensions).isEmpty {
-            kinds.append("other files")
+            kinds.append(String(localized: "other files"))
         }
         let count = files.count
-        return "\(count) other file\(count == 1 ? "" : "s") won’t be imported (\(kinds.joined(separator: ", ")))."
+        let kindList = kinds.joined(separator: ", ")
+        return count == 1
+            ? String(localized: "1 other file won’t be imported (\(kindList)).")
+            : String(localized: "\(count) other files won’t be imported (\(kindList)).")
     }
 
     /// Copies each copied photo's stem-named `.xmp` sidecar next to its primary and backup copy,
@@ -1247,7 +1250,7 @@ final class ImportViewModel {
                 try PhotoSidecarOwnership.copyPreservingSource(from: sourceSidecar, to: destination.url)
                 writtenThisRun.insert(key)
             } catch {
-                failures.append((result.source, "The XMP file wasn't copied: \(error.localizedDescription)"))
+                failures.append((result.source, String(localized: "The XMP file wasn't copied: \(error.localizedDescription)")))
             }
         }
         return failures
@@ -1320,36 +1323,36 @@ final class ImportViewModel {
     /// cannot drift apart.
     var importBlockingReason: String? {
         if importPhase == .scanning {
-            return "Scanning the source folder…"
+            return String(localized: "Scanning the source folder…")
         }
         if isDiscoveringVoiceMemoSource {
-            return "Scanning additional source folders…"
+            return String(localized: "Scanning additional source folders…")
         }
         if isScanningVoiceMemoSource {
-            return "Analyzing image and voice-memo matches…"
+            return String(localized: "Analyzing image and voice-memo matches…")
         }
         if configuration.sourceURL == nil {
-            return "Choose a memory card or folder to import from."
+            return String(localized: "Choose a memory card or folder to import from.")
         }
         if allSourceImages.isEmpty {
-            return "No supported images were found in the source folder."
+            return String(localized: "No supported images were found in the source folder.")
         }
         if filteredSourceFiles.isEmpty {
-            return "No images match the \(configuration.fileTypeFilter.rawValue) filter."
+            return String(localized: "No images match the \(configuration.fileTypeFilter.displayName) filter.")
         }
 
         if sortByDate {
             if isScanningDates {
-                return "Scanning capture dates…"
+                return String(localized: "Scanning capture dates…")
             }
             if dateGroups.isEmpty {
-                return "Scan capture dates before importing."
+                return String(localized: "Scan capture dates before importing.")
             }
             if selectedSourceFiles.isEmpty {
-                return "Select at least one date folder to import."
+                return String(localized: "Select at least one date folder to import.")
             }
         } else if configuration.importTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "Enter an import title."
+            return String(localized: "Enter an import title.")
         }
 
         return nil
@@ -1362,7 +1365,7 @@ final class ImportViewModel {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Select a memory card or folder to import photos from"
+        panel.message = String(localized: "Select a memory card or folder to import photos from")
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         setPrimarySource(url)
@@ -1448,7 +1451,7 @@ final class ImportViewModel {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.message = "Select one or more additional memory cards or media folders"
+        panel.message = String(localized: "Select one or more additional memory cards or media folders")
 
         guard panel.runModal() == .OK else { return }
         addAdditionalSources(panel.urls)
@@ -1477,7 +1480,7 @@ final class ImportViewModel {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Select a replacement memory card or media folder"
+        panel.message = String(localized: "Select a replacement memory card or media folder")
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         replaceAdditionalSource(at: index, with: url)
@@ -1525,7 +1528,7 @@ final class ImportViewModel {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Select an optional second memory card or media folder"
+        panel.message = String(localized: "Select an optional second memory card or media folder")
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         setVoiceMemoSource(url)
@@ -1746,7 +1749,7 @@ final class ImportViewModel {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Select the destination root folder for imports"
+        panel.message = String(localized: "Select the destination root folder for imports")
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         scheduleDestinationBookmarkCreation(for: url)
@@ -2200,15 +2203,15 @@ final class ImportViewModel {
         do {
             destURL = try SafePathComponent.appending(
                 configuration.destinationFolderName,
-                label: "Import folder name",
+                label: String(localized: "Import folder name"),
                 to: baseURL
             )
             if sortByDate {
                 for group in dateGroups where group.isIncluded {
-                    _ = try SafePathComponent.validate(group.folderName, label: "Date folder name")
+                    _ = try SafePathComponent.validate(group.folderName, label: String(localized: "Date folder name"))
                     if let shoot = group.shootFolderName,
                        !shoot.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        _ = try SafePathComponent.validate(shoot, label: "Shoot folder name")
+                        _ = try SafePathComponent.validate(shoot, label: String(localized: "Shoot folder name"))
                     }
                 }
             }
@@ -2632,7 +2635,7 @@ final class ImportViewModel {
                     if skipPreviouslyImported {
                         await MainActor.run {
                             guard self.importRequestID == requestID else { return }
-                            self.currentFile = "Checking for previously imported files…"
+                            self.currentFile = String(localized: "Checking for previously imported files…")
                         }
                     }
                     let preflightResult = try await preflightService.prepare(preflightRequest)
@@ -2957,7 +2960,7 @@ final class ImportViewModel {
                                             )
                                         }
                                     } catch {
-                                        let detail = "Mission context not saved: \(error.localizedDescription)"
+                                        let detail = String(localized: "Mission context not saved: \(error.localizedDescription)")
                                         await MainActor.run {
                                             guard self.importRequestID == requestID else { return }
                                             self.recordMetadataFailure(source: standardizedFolder, detail: detail)
@@ -2980,7 +2983,7 @@ final class ImportViewModel {
                                         results: results
                                     )
                                 } catch {
-                                    let detail = "Voice memo link not saved: \(error.localizedDescription)"
+                                    let detail = String(localized: "Voice memo link not saved: \(error.localizedDescription)")
                                     await MainActor.run {
                                         guard self.importRequestID == requestID else { return }
                                         self.recordMetadataFailure(source: association.imageURL, detail: detail)
@@ -3211,7 +3214,7 @@ final class ImportViewModel {
                 )
             }
         } catch {
-            failureDetail = "Metadata not written: \(error.localizedDescription)"
+            failureDetail = String(localized: "Metadata not written: \(error.localizedDescription)")
         }
         await MainActor.run {
             guard self.importRequestID == requestID else { return }
@@ -3323,7 +3326,7 @@ final class ImportViewModel {
             failureRecords.append(ImportFailureRecord(
                 source: result.source,
                 kind: .renamedConflict,
-                detail: "A different photo named \(result.source.lastPathComponent) was already at the destination; copied as \(url.lastPathComponent)"
+                detail: String(localized: "A different photo named \(result.source.lastPathComponent) was already at the destination; copied as \(url.lastPathComponent)")
             ))
         }
 
@@ -3335,7 +3338,7 @@ final class ImportViewModel {
             failureRecords.append(ImportFailureRecord(
                 source: result.source,
                 kind: .verificationMismatch,
-                detail: "expected \(expected.shortHex), got \(got.shortHex)"
+                detail: String(localized: "expected \(expected.shortHex), got \(got.shortHex)")
             ))
         case .skipped, .failed:
             break
@@ -3438,19 +3441,19 @@ final class ImportViewModel {
             break
         case .skipped(let reason):
             switch reason {
-            case .destinationExists: parts.append("Skipped: already exists at the destination")
-            case .previouslyImported: parts.append("Skipped: already imported")
-            case .associatedImageFailed: parts.append("Skipped: its photo was not imported")
+            case .destinationExists: parts.append(String(localized: "Skipped: already exists at the destination"))
+            case .previouslyImported: parts.append(String(localized: "Skipped: already imported"))
+            case .associatedImageFailed: parts.append(String(localized: "Skipped: its photo was not imported"))
             }
         case .failed(let detail):
             parts.append(detail)
         }
         if result.renamedAwayFromDifferentFile, case let .copied(url, _, _, _) = result.primary {
-            parts.append("Renamed to \(url.lastPathComponent): a different photo with this name was already at the destination")
+            parts.append(String(localized: "Renamed to \(url.lastPathComponent): a different photo with this name was already at the destination"))
         }
         for backupLeg in result.allBackupResults {
             if case .failed(let detail) = backupLeg.outcome {
-                parts.append("Backup failed: \(detail)")
+                parts.append(String(localized: "Backup failed: \(detail)"))
             }
         }
         if let metadataDetail = metadataFailureDetailBySource[result.source.standardizedFileURL] {
@@ -3492,11 +3495,11 @@ final class ImportViewModel {
         var errorDescription: String? {
             switch self {
             case .incompleteBundleEvidence:
-                return "Voice memo destination planning did not complete. No files were imported."
+                return String(localized: "Voice memo destination planning did not complete. No files were imported.")
             case .imageDestinationEscaped:
-                return "An import folder name resolves outside the selected destination."
+                return String(localized: "An import folder name resolves outside the selected destination.")
             case .voiceMemoDestinationEscaped:
-                return "A voice memo destination resolves outside the selected destination."
+                return String(localized: "A voice memo destination resolves outside the selected destination.")
             }
         }
     }
@@ -3508,9 +3511,9 @@ final class ImportViewModel {
         var errorDescription: String? {
             switch self {
             case .incompleteEvidence:
-                return "Destination-folder preparation returned incomplete evidence. No files were imported."
+                return String(localized: "Destination-folder preparation returned incomplete evidence. No files were imported.")
             case .failed(let message):
-                return "Could not prepare the import destination: \(message)"
+                return String(localized: "Could not prepare the import destination: \(message)")
             }
         }
     }
@@ -3535,24 +3538,26 @@ final class ImportViewModel {
     private func buildImportSummary() -> String {
         var parts: [String] = []
         let copiedPhotos = copiedFiles - voiceMemoCopiedFiles
-        parts.append("Imported \(copiedPhotos) photo\(copiedPhotos == 1 ? "" : "s")")
+        parts.append(copiedPhotos == 1
+            ? String(localized: "Imported 1 photo")
+            : String(localized: "Imported \(copiedPhotos) photos"))
         if voiceMemoCopiedFiles > 0 {
-            parts.append("voice memos \(voiceMemoCopiedFiles)")
+            parts.append(String(localized: "voice memos \(voiceMemoCopiedFiles)"))
         }
         // A conflict rename is also counted in `renamedFiles`; list it once, in its own part.
         let otherRenamed = renamedFiles - conflictRenamedFiles
-        if otherRenamed > 0 { parts.append("renamed \(otherRenamed)") }
+        if otherRenamed > 0 { parts.append(String(localized: "renamed \(otherRenamed)")) }
         if conflictRenamedFiles > 0 {
-            parts.append("\(conflictRenamedFiles) kept under a new name (a different photo had the same name)")
+            parts.append(String(localized: "\(conflictRenamedFiles) kept under a new name (a different photo had the same name)"))
         }
         let otherSkipped = skippedFiles - duplicateSkippedFiles
-        if otherSkipped > 0 { parts.append("skipped \(otherSkipped)") }
-        if duplicateSkippedFiles > 0 { parts.append("already imported \(duplicateSkippedFiles)") }
-        if failedFiles > 0 { parts.append("failed \(failedFiles)") }
-        if mismatchedFiles > 0 { parts.append("verification failures \(mismatchedFiles)") }
-        if metadataFailedFiles > 0 { parts.append("metadata failed \(metadataFailedFiles)") }
+        if otherSkipped > 0 { parts.append(String(localized: "skipped \(otherSkipped)")) }
+        if duplicateSkippedFiles > 0 { parts.append(String(localized: "already imported \(duplicateSkippedFiles)")) }
+        if failedFiles > 0 { parts.append(String(localized: "failed \(failedFiles)")) }
+        if mismatchedFiles > 0 { parts.append(String(localized: "verification failures \(mismatchedFiles)")) }
+        if metadataFailedFiles > 0 { parts.append(String(localized: "metadata failed \(metadataFailedFiles)")) }
         if backupCopiedFiles > 0 || backupFailedFiles > 0 {
-            parts.append("backup \(backupCopiedFiles) of \(backupCopiedFiles + backupFailedFiles)")
+            parts.append(String(localized: "backup \(backupCopiedFiles) of \(backupCopiedFiles + backupFailedFiles)"))
         }
         return parts.joined(separator: ", ") + "."
     }
@@ -4369,8 +4374,8 @@ final class ImportViewModel {
                 self.sourceVolumeEjectState = .failed(failure)
             } else {
                 self.sourceVolumeEjectState = .ejected(volume.companions.isEmpty
-                    ? "\(volume.name) was ejected. You can remove it now."
-                    : "\(volume.displayName) were ejected. You can remove them now.")
+                    ? String(localized: "\(volume.name) was ejected. You can remove it now.")
+                    : String(localized: "\(volume.displayName) were ejected. You can remove them now."))
                 self.ejectableSourceVolume = nil
             }
         }
@@ -4381,7 +4386,9 @@ final class ImportViewModel {
     @concurrent nonisolated private static func eject(_ volume: EjectableVolume) async -> String? {
         let present = volume.allVolumes.filter { FileManager.default.fileExists(atPath: $0.url.path) }
         guard !present.isEmpty else {
-            return "\(volume.displayName) \(volume.companions.isEmpty ? "is" : "are") no longer connected."
+            return volume.companions.isEmpty
+                ? String(localized: "\(volume.displayName) is no longer connected.")
+                : String(localized: "\(volume.displayName) are no longer connected.")
         }
         // Ejecting one slot can take the whole camera offline, so a volume gone by its turn is done.
         let failed = present.filter {
@@ -4391,7 +4398,7 @@ final class ImportViewModel {
         }
         guard !failed.isEmpty else { return nil }
         let names = ListFormatter.localizedString(byJoining: failed.map(\.name))
-        return "\(names) couldn't be ejected, usually because something is still using it. Close any folders on it in Photo Agent, Finder or other apps, then try again."
+        return String(localized: "\(names) couldn't be ejected, usually because something is still using it. Close any folders on it in Photo Agent, Finder or other apps, then try again.")
     }
 
     private func resetSourceVolumeEject() {
@@ -4517,7 +4524,7 @@ final class ImportViewModel {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.message = "Select one or more backup folders (second drive, RAID, or NAS)"
+        panel.message = String(localized: "Select one or more backup folders (second drive, RAID, or NAS)")
 
         guard panel.runModal() == .OK else { return }
         for url in panel.urls {
@@ -4536,7 +4543,7 @@ final class ImportViewModel {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Select a replacement backup folder"
+        panel.message = String(localized: "Select a replacement backup folder")
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         scheduleReplaceBackupBookmarkCreation(at: index, with: url)
@@ -4560,7 +4567,7 @@ final class ImportViewModel {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Select a folder for the additional import copy"
+        panel.message = String(localized: "Select a folder for the additional import copy")
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         scheduleBackupBookmarkCreation(for: url)

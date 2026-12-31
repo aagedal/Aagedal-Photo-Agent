@@ -84,16 +84,16 @@ nonisolated enum TeamSport: String, Codable, Sendable, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .football: "Football"
-        case .handball: "Handball"
-        case .basketball: "Basketball"
-        case .iceHockey: "Ice hockey"
-        case .volleyball: "Volleyball"
-        case .rugby: "Rugby"
-        case .americanFootball: "American football"
-        case .athletics: "Athletics"
-        case .cycling: "Cycling"
-        case .other: "Other"
+        case .football: String(localized: "Football")
+        case .handball: String(localized: "Handball")
+        case .basketball: String(localized: "Basketball")
+        case .iceHockey: String(localized: "Ice hockey")
+        case .volleyball: String(localized: "Volleyball")
+        case .rugby: String(localized: "Rugby")
+        case .americanFootball: String(localized: "American football")
+        case .athletics: String(localized: "Athletics")
+        case .cycling: String(localized: "Cycling")
+        case .other: String(localized: "Other", comment: "Sport category: any other sport")
         }
     }
 

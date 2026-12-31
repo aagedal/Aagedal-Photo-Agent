@@ -22,38 +22,38 @@ nonisolated enum UserFacingErrorCause {
         if error is DecodingError { return damaged }
         if ns.domain == NSCocoaErrorDomain {
             switch ns.code {
-            case NSFileWriteOutOfSpaceError: return "The disk is full."
+            case NSFileWriteOutOfSpaceError: return String(localized: "The disk is full.")
             case NSFileWriteNoPermissionError, NSFileReadNoPermissionError, NSFileWriteVolumeReadOnlyError:
-                return "The folder is read-only or access was denied."
-            case NSFileNoSuchFileError, NSFileReadNoSuchFileError: return "The file is no longer there."
-            case NSFileWriteFileExistsError: return "A file with that name already exists."
+                return String(localized: "The folder is read-only or access was denied.")
+            case NSFileNoSuchFileError, NSFileReadNoSuchFileError: return String(localized: "The file is no longer there.")
+            case NSFileWriteFileExistsError: return String(localized: "A file with that name already exists.")
             case NSFileReadCorruptFileError, NSPropertyListReadCorruptError, NSCoderReadCorruptError:
                 return damaged
             default: break
             }
         }
-        if posix(ENOSPC, EDQUOT) { return "The disk is full." }
-        if posix(EACCES, EPERM, EROFS) { return "The folder is read-only or access was denied." }
-        if posix(ENOENT) { return "The file is no longer there." }
-        if posix(EIO) { return "The disk couldn't be read or written. Check that the drive is still connected." }
+        if posix(ENOSPC, EDQUOT) { return String(localized: "The disk is full.") }
+        if posix(EACCES, EPERM, EROFS) { return String(localized: "The folder is read-only or access was denied.") }
+        if posix(ENOENT) { return String(localized: "The file is no longer there.") }
+        if posix(EIO) { return String(localized: "The disk couldn't be read or written. Check that the drive is still connected.") }
         if ns.domain == NSCocoaErrorDomain {
             if ns.code == NSFileWriteUnknownError || ns.code == NSFileReadUnknownError {
-                return "The file couldn't be written or checked afterwards."
+                return String(localized: "The file couldn't be written or checked afterwards.")
             }
             // Foundation's own descriptions are written for users.
             return withPeriod(error.localizedDescription)
         }
         if ns.domain == NSPOSIXErrorDomain || ns.domain == NSOSStatusErrorDomain {
-            return "The file couldn't be read or written."
+            return String(localized: "The file couldn't be read or written.")
         }
         return withPeriod(error.localizedDescription)
     }
 
-    private static let damaged = "The saved data is damaged or in an unexpected format."
+    private static var damaged: String { String(localized: "The saved data is damaged or in an unexpected format.") }
 
     private static func withPeriod(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "The file couldn't be read or written." }
+        guard !trimmed.isEmpty else { return String(localized: "The file couldn't be read or written.") }
         return trimmed.hasSuffix(".") ? trimmed : trimmed + "."
     }
 }

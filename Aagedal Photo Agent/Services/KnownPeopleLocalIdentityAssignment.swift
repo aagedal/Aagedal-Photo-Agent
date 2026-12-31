@@ -4,7 +4,7 @@ nonisolated enum KnownPeopleLocalIdentityAssignmentFailure: Error, LocalizedErro
     case attemptInProgress
 
     var errorDescription: String? {
-        "This Known People identity assignment is already running. Wait for its retained result."
+        String(localized: "This Known People identity assignment is already running. Wait for its retained result.")
     }
 }
 

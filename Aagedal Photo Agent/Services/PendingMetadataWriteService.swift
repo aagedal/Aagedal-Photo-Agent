@@ -118,7 +118,7 @@ nonisolated struct PendingMetadataWriteService: Sendable {
             if target.writesEmbedded {
                 guard let engine = writeEngine as? any PendingMetadataWriting else {
                     throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey:
-                        "This writer cannot verify a complete pending record. The pending draft was retained."])
+                        String(localized: "This writer cannot verify a complete pending record. The pending draft was retained.")])
                 }
                 let receipt = try await engine.writePendingMetadata(request.expectedSidecar.metadata,
                     to: request.imageURL, validatePreparedIntent: {
@@ -236,7 +236,7 @@ nonisolated struct PendingMetadataWriteService: Sendable {
         }
         guard try data(actual) == data(expected) else {
             throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
-                "The file's metadata didn't match your edits after saving. Your edits are kept — try again."])
+                String(localized: "The file's metadata didn't match your edits after saving. Your edits are kept — try again.")])
         }
     }
 }

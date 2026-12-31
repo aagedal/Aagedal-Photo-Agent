@@ -647,13 +647,13 @@ enum KeywordListsArchive {
         var errorDescription: String? {
             switch self {
             case .dittoFailed(let code):
-                return "ditto exited with status \(code)"
+                return String(localized: "ditto exited with status \(code)")
             case .manifestMissing:
-                return "Archive does not contain a manifest.json"
+                return String(localized: "Archive does not contain a manifest.json")
             case .manifestDecodeFailed(let reason):
-                return "Could not parse manifest.json: \(reason)"
+                return String(localized: "Could not parse manifest.json: \(reason)")
             case .unsupportedSchemaVersion(let v):
-                return "Archive schema version \(v) is newer than this app supports."
+                return String(localized: "Archive schema version \(v) is newer than this app supports.")
             }
         }
     }

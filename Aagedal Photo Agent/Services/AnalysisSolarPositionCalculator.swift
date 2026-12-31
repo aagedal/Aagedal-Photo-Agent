@@ -74,15 +74,15 @@ nonisolated enum AnalysisSolarCalculationError: Error, Equatable, Sendable, Loca
     var errorDescription: String? {
         switch self {
         case .invalidCoordinate:
-            "The solar calculation requires a finite WGS-84 coordinate."
+            String(localized: "The solar calculation requires a finite WGS-84 coordinate.")
         case .invalidInstant:
-            "The solar calculation requires a finite absolute instant."
+            String(localized: "The solar calculation requires a finite absolute instant.")
         case .invalidUTCOffset:
-            "The civil-day UTC offset must be between UTC-14:00 and UTC+14:00."
+            String(localized: "The civil-day UTC offset must be between UTC-14:00 and UTC+14:00.")
         case .unsupportedYear(let year):
-            "The year \(year) is outside the supported 1800–2100 calculation range."
+            String(localized: "The year \(year) is outside the supported 1800–2100 calculation range.")
         case .nonConvergence(let event):
-            "The \(event) calculation did not converge."
+            String(localized: "The \(event) calculation did not converge.")
         }
     }
 }

@@ -150,9 +150,9 @@ actor ImportCopyService {
         var errorDescription: String? {
             switch self {
             case .renameSuffixExhausted(let url):
-                return "Could not resolve filename conflict for \(url.lastPathComponent) after 10000 attempts."
+                return String(localized: "Could not resolve filename conflict for \(url.lastPathComponent) after 10000 attempts.")
             case .overwritePreflightChanged:
-                return "Destination files changed after overwrite confirmation. Review the updated preflight before importing."
+                return String(localized: "Destination files changed after overwrite confirmation. Review the updated preflight before importing.")
             }
         }
     }
@@ -280,8 +280,8 @@ actor ImportCopyService {
                 for leg in backupLegs {
                     if cancelled {
                         legResults.append(BackupLegResult(
-                            outcome: .failed("Backup cancelled."),
-                            verification: .failed("Backup cancelled.")
+                            outcome: .failed(String(localized: "Backup cancelled.")),
+                            verification: .failed(String(localized: "Backup cancelled."))
                         ))
                         continue
                     }
@@ -311,8 +311,8 @@ actor ImportCopyService {
                             // reconcile every committed file.
                             cancelled = true
                             legResults.append(BackupLegResult(
-                                outcome: .failed("Backup cancelled."),
-                                verification: .failed("Backup cancelled.")
+                                outcome: .failed(String(localized: "Backup cancelled.")),
+                                verification: .failed(String(localized: "Backup cancelled."))
                             ))
                         } else {
                             throw CancellationError()
@@ -369,7 +369,7 @@ actor ImportCopyService {
             return CopyResult(
                 id: job.id,
                 source: job.source,
-                primary: .failed("Could not resolve destination."),
+                primary: .failed(String(localized: "Could not resolve destination.")),
                 primaryVerification: .skipped,
                 backup: nil,
                 backupVerification: nil
@@ -442,8 +442,8 @@ actor ImportCopyService {
                     // Primary promotion is durable. Publish it before `run` propagates
                     // cancellation, so callers can reconcile files that already exist on disk.
                     legResults.append(BackupLegResult(
-                        outcome: .failed("Backup cancelled."),
-                        verification: .failed("Backup cancelled.")
+                        outcome: .failed(String(localized: "Backup cancelled.")),
+                        verification: .failed(String(localized: "Backup cancelled."))
                     ))
                 } catch {
                     copyLog.warning("Backup copy failed for \(job.source.lastPathComponent, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)")
@@ -489,7 +489,7 @@ actor ImportCopyService {
         try Task.checkCancellation()
         if Self.filesReferToSameItem(source, destination) {
             return (
-                .failed("Source and destination refer to the same file."),
+                .failed(String(localized: "Source and destination refer to the same file.")),
                 .skipped
             )
         }
@@ -507,7 +507,7 @@ actor ImportCopyService {
         if let expectedSourceHash, staged.hash != expectedSourceHash {
             try? FileManager.default.removeItem(at: staged.temporaryURL)
             return (
-                .failed("The backup copy didn't match the original. Check the card and card reader, then import this file again."),
+                .failed(String(localized: "The backup copy didn't match the original. Check the card and card reader, then import this file again.")),
                 .mismatch(expected: expectedSourceHash, got: staged.hash)
             )
         }
@@ -527,10 +527,10 @@ actor ImportCopyService {
         switch verification {
         case .mismatch:
             try? FileManager.default.removeItem(at: staged.temporaryURL)
-            return (.failed("The copy didn't match the original. Check the card and card reader, then import this file again."), verification)
+            return (.failed(String(localized: "The copy didn't match the original. Check the card and card reader, then import this file again.")), verification)
         case .failed(let detail):
             try? FileManager.default.removeItem(at: staged.temporaryURL)
-            return (.failed("Verification failed: \(detail)"), verification)
+            return (.failed(String(localized: "Verification failed: \(detail)")), verification)
         case .verified, .skipped:
             do {
                 try Self.promote(
@@ -573,7 +573,7 @@ actor ImportCopyService {
             throw NSError(
                 domain: "ImportCopyService",
                 code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Couldn't create a file in \(partialURL.deletingLastPathComponent().lastPathComponent). Check that the destination disk has space and that you can write to it."]
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "Couldn't create a file in \(partialURL.deletingLastPathComponent().lastPathComponent). Check that the destination disk has space and that you can write to it.")]
             )
         }
 
@@ -809,7 +809,7 @@ actor ImportCopyService {
             throw NSError(
                 domain: NSPOSIXErrorDomain,
                 code: Int(code),
-                userInfo: [NSLocalizedDescriptionKey: "Could not atomically replace \(destination.lastPathComponent): \(String(cString: strerror(code)))"]
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "Could not atomically replace \(destination.lastPathComponent): \(String(cString: strerror(code)))")]
             )
         }
     }

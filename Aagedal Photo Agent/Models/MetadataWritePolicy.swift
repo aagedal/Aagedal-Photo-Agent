@@ -15,26 +15,26 @@ enum MetadataWriteMode: String, CaseIterable, Identifiable, Sendable {
     var displayName: String {
         switch self {
         case .historyOnly:
-            return "Save History Only"
+            return String(localized: "Save History Only")
         case .writeToFile:
-            return "Write To Image File"
+            return String(localized: "Write To Image File")
         case .writeToXMPSidecar:
-            return "Write To XMP Sidecar"
+            return String(localized: "Write To XMP Sidecar")
         case .writeToFileAndXMPSidecar:
-            return "Write To Image File + XMP Sidecar"
+            return String(localized: "Write To Image File + XMP Sidecar")
         }
     }
 
     var description: String {
         switch self {
         case .historyOnly:
-            return "Save edits to the app's history sidecar only. Metadata is not written to image files automatically."
+            return String(localized: "Save edits to the app's history sidecar only. Metadata is not written to image files automatically.")
         case .writeToFile:
-            return "Write metadata to the image file as soon as you leave a field. This may invalidate C2PA signatures."
+            return String(localized: "Write metadata to the image file as soon as you leave a field. This may invalidate C2PA signatures.")
         case .writeToXMPSidecar:
-            return "Write metadata to a .xmp sidecar for Adobe-compatible workflows. The image file itself is not modified automatically."
+            return String(localized: "Write metadata to a .xmp sidecar for Adobe-compatible workflows. The image file itself is not modified automatically.")
         case .writeToFileAndXMPSidecar:
-            return "Write metadata to the image file and also keep a matching .xmp sidecar."
+            return String(localized: "Write metadata to the image file and also keep a matching .xmp sidecar.")
         }
     }
 

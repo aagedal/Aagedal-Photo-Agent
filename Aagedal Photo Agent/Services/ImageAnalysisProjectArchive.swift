@@ -69,31 +69,31 @@ nonisolated enum ImageAnalysisProjectArchive {
         var errorDescription: String? {
             switch self {
             case .noImages:
-                "The working folder has no images to export."
+                String(localized: "The working folder has no images to export.")
             case .sourceOutsideWorkingFolder(let name):
-                "\(name) is outside the working folder, so it can't be included."
+                String(localized: "\(name) is outside the working folder, so it can't be included.")
             case .invalidSource(let name):
-                "\(name) can't be included because it isn't a normal file (for example, it's an alias)."
+                String(localized: "\(name) can't be included because it isn't a normal file (for example, it's an alias).")
             case .archiveCommandFailed(let status):
-                "The archive couldn't be created or opened (error \(status)). Check that there is enough disk space, then try again."
+                String(localized: "The archive couldn't be created or opened (error \(Int(status))). Check that there is enough disk space, then try again.")
             case .manifestMissing:
-                "This file isn't a Photo Agent analysis archive."
+                String(localized: "This file isn't a Photo Agent analysis archive.")
             case .malformedManifest(let reason):
-                "The archive is damaged and can't be opened. \(reason)"
+                String(localized: "The archive is damaged and can't be opened. \(reason)")
             case .unsupportedSchemaVersion(let version):
-                "This archive was made by a newer version of Photo Agent (format \(version)). Update Photo Agent to open it."
+                String(localized: "This archive was made by a newer version of Photo Agent (format \(version)). Update Photo Agent to open it.")
             case .unsafePath(let path):
-                "A file path in the archive (\(path)) points outside it, so it can't be used."
+                String(localized: "A file path in the archive (\(path)) points outside it, so it can't be used.")
             case .missingPayloadFile(let path):
-                "The archive is incomplete: \(path) is missing."
+                String(localized: "The archive is incomplete: \(path) is missing.")
             case .unexpectedPayloadFile(let path):
-                "The archive contains an unexpected file (\(path)), so it wasn't opened."
+                String(localized: "The archive contains an unexpected file (\(path)), so it wasn't opened.")
             case .fileSizeMismatch(let path):
-                "\(path) in the archive is damaged or incomplete."
+                String(localized: "\(path) in the archive is damaged or incomplete.")
             case .checksumMismatch(let path):
-                "\(path) in the archive is damaged or was changed."
+                String(localized: "\(path) in the archive is damaged or was changed.")
             case .destinationNotEmpty:
-                "Choose a new or empty folder for the imported project."
+                String(localized: "Choose a new or empty folder for the imported project.")
             }
         }
     }
@@ -405,7 +405,7 @@ nonisolated enum ImageAnalysisProjectArchive {
                 )
             } catch {
                 throw ArchiveError.malformedManifest(
-                    "An analysis case in this archive (\(entry.path)) is damaged or from a newer version of Photo Agent, so the archive can't be opened."
+                    String(localized: "An analysis case in this archive (\(entry.path)) is damaged or from a newer version of Photo Agent, so the archive can't be opened.")
                 )
             }
             let candidates = imagesByHash[analysisCase.source.sha256.lowercased()] ?? []
@@ -531,7 +531,7 @@ nonisolated enum ImageAnalysisProjectArchive {
         let payloadRoot = archiveRoot.appendingPathComponent(payloadDirectoryName, isDirectory: true)
         let declaredPaths = Set(manifest.files.map(\.path))
         guard declaredPaths.count == manifest.files.count else {
-            throw ArchiveError.malformedManifest("It contains duplicate file paths.")
+            throw ArchiveError.malformedManifest(String(localized: "It contains duplicate file paths."))
         }
 
         for entry in manifest.files {

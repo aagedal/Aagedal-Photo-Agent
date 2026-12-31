@@ -1662,7 +1662,7 @@ private struct VariableProvenanceHoverCard: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
-                    Text(newRenderedText.isEmpty ? "(will clear)" : newRenderedText)
+                    Text(newRenderedText.isEmpty ? String(localized: "(will clear)") : newRenderedText)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(3)

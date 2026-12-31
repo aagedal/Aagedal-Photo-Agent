@@ -123,7 +123,7 @@ struct BackupEditedFilesSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button(destinationURL == nil ? "Choose…" : "Change…") {
+                        Button(destinationURL == nil ? String(localized: "Choose…") : String(localized: "Change…")) {
                             chooseDestination()
                         }
                     }
@@ -170,7 +170,7 @@ struct BackupEditedFilesSheet: View {
     @ViewBuilder
     private var progressContent: some View {
         CopyProgressView(
-            title: "Copying edited files…",
+            title: String(localized: "Copying edited files…"),
             primaryCopied: copiedFiles,
             totalFiles: totalFiles,
             backupCopied: nil,
@@ -192,8 +192,8 @@ struct BackupEditedFilesSheet: View {
     private var completionContent: some View {
         VStack(spacing: 12) {
             VerificationSummaryView(
-                title: phase == .failed ? "Backup Failed" : "Backup Complete",
-                succeededLabel: "copied",
+                title: phase == .failed ? String(localized: "Backup Failed") : String(localized: "Backup Complete"),
+                succeededLabel: String(localized: "copied", comment: "Inserted into '%lld of %lld copied'"),
                 copiedFiles: copiedFiles,
                 totalFiles: totalFiles,
                 renamedFiles: 0,
@@ -207,7 +207,7 @@ struct BackupEditedFilesSheet: View {
                 failureRecords: failures,
                 summaryLine: summaryLine,
                 cancelled: phase == .cancelled,
-                cancelledTitle: "Backup Cancelled",
+                cancelledTitle: String(localized: "Backup Cancelled"),
                 failed: phase == .failed
             )
 
@@ -248,7 +248,7 @@ struct BackupEditedFilesSheet: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Select a destination for the backed-up edited files"
+        panel.message = String(localized: "Select a destination for the backed-up edited files")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         destinationURL = url
     }
@@ -319,7 +319,7 @@ struct BackupEditedFilesSheet: View {
             } catch {
                 editedBackupLog.error("Edited folder backup failed: \(error.localizedDescription, privacy: .private)")
                 await MainActor.run {
-                    self.summaryLine = "\(self.buildSummaryLine()) Backup stopped: \(error.localizedDescription)"
+                    self.summaryLine = String(localized: "\(self.buildSummaryLine()) Backup stopped: \(error.localizedDescription)")
                     self.phase = .failed
                 }
             }
@@ -349,7 +349,7 @@ struct BackupEditedFilesSheet: View {
             failures.append(ImportFailureRecord(
                 source: result.source,
                 kind: .verificationMismatch,
-                detail: "expected \(expected.shortHex), got \(got.shortHex)"
+                detail: String(localized: "expected \(expected.shortHex), got \(got.shortHex)")
             ))
         case .skipped, .failed:
             break
@@ -358,9 +358,9 @@ struct BackupEditedFilesSheet: View {
 
     private func buildSummaryLine() -> String {
         var parts: [String] = []
-        parts.append("Copied \(copiedFiles)")
-        if failedFiles > 0 { parts.append("failed \(failedFiles)") }
-        if mismatchedFiles > 0 { parts.append("verification failures \(mismatchedFiles)") }
+        parts.append(String(localized: "Copied \(copiedFiles)"))
+        if failedFiles > 0 { parts.append(String(localized: "failed \(failedFiles)")) }
+        if mismatchedFiles > 0 { parts.append(String(localized: "verification failures \(mismatchedFiles)")) }
         return parts.joined(separator: ", ") + "."
     }
 

@@ -96,11 +96,11 @@ nonisolated struct EditorialDateCreated: Codable, Sendable, Equatable {
 
         var errorDescription: String? {
             switch self {
-            case .empty: "Date Created is empty."
-            case .unsupportedSyntax: "Date Created must use supported ISO 8601 syntax."
-            case .invalidCalendarDate: "Date Created contains an invalid calendar date."
-            case .invalidTime: "Date Created contains an invalid time."
-            case .invalidTimeZoneOffset: "Date Created contains an invalid timezone offset."
+            case .empty: String(localized: "Date Created is empty.")
+            case .unsupportedSyntax: String(localized: "Date Created must use supported ISO 8601 syntax.")
+            case .invalidCalendarDate: String(localized: "Date Created contains an invalid calendar date.")
+            case .invalidTime: String(localized: "Date Created contains an invalid time.")
+            case .invalidTimeZoneOffset: String(localized: "Date Created contains an invalid timezone offset.")
             }
         }
     }

@@ -14,7 +14,7 @@ actor ImageSimilarityService {
         case referenceUnavailable
 
         var errorDescription: String? {
-            "The reference photo could not be analyzed. Select a local photo and choose Similarity again."
+            String(localized: "The reference photo could not be analyzed. Select a local photo and choose Similarity again.")
         }
     }
     nonisolated struct Input: Equatable, Sendable {

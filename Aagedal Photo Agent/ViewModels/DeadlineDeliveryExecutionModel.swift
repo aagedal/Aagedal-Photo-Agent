@@ -118,15 +118,15 @@ nonisolated enum DeadlineDeliveryExecutionError: Error, Equatable, LocalizedErro
 
     var errorDescription: String? {
         switch self {
-        case .stalePreflight: "Run preflight again before sending."
-        case .preflightBlocked: "Resolve every preflight blocker before sending."
-        case .warningsNotAccepted: "Accept the current batch warnings before sending."
-        case .unsupportedWriteStrategy: "Delivery requires the staged-copies metadata strategy."
-        case .preparationFailed: "The exact delivery plan could not be prepared."
+        case .stalePreflight: String(localized: "Run preflight again before sending.")
+        case .preflightBlocked: String(localized: "Resolve every preflight blocker before sending.")
+        case .warningsNotAccepted: String(localized: "Accept the current batch warnings before sending.")
+        case .unsupportedWriteStrategy: String(localized: "Delivery requires the staged-copies metadata strategy.")
+        case .preparationFailed: String(localized: "The exact delivery plan could not be prepared.")
         case .insecureTransportAcknowledgementFailed:
-            "The insecure connection changed or could not be acknowledged. Review it and confirm again."
-        case .executionFailed: "Delivery did not complete. Verified staged evidence was retained."
-        case .resumeUnavailable: "No exact verified staged delivery is available to resume."
+            String(localized: "The insecure connection changed or could not be acknowledged. Review it and confirm again.")
+        case .executionFailed: String(localized: "Delivery did not complete. Verified staged evidence was retained.")
+        case .resumeUnavailable: String(localized: "No exact verified staged delivery is available to resume.")
         }
     }
 }
@@ -156,28 +156,32 @@ nonisolated enum DeadlineSendAvailability: Equatable, Sendable {
         switch self {
         case let .ready(warningCount):
             return warningCount == 0
-                ? "Eligible to send"
-                : "Eligible after reviewing \(warningCount) warning\(warningCount == 1 ? "" : "s")"
+                ? String(localized: "Eligible to send")
+                : warningCount == 1
+                    ? String(localized: "Eligible after reviewing 1 warning")
+                    : String(localized: "Eligible after reviewing \(warningCount) warnings")
         case .evaluating:
-            return "Waiting for preflight to finish"
+            return String(localized: "Waiting for preflight to finish")
         case .workflowBusy:
-            return "A delivery operation is in progress"
+            return String(localized: "A delivery operation is in progress")
         case .resumeRequired:
-            return "Resume or remove the retained delivery first"
+            return String(localized: "Resume or remove the retained delivery first")
         case .awaitingUserAction:
-            return "Complete the open warning or confirmation step"
+            return String(localized: "Complete the open warning or confirmation step")
         case .missingPreflight:
-            return "Run preflight for a saved profile and selection"
+            return String(localized: "Run preflight for a saved profile and selection")
         case .stalePreflight:
-            return "Run preflight again because the inputs changed"
+            return String(localized: "Run preflight again because the inputs changed")
         case let .blocked(blockerCount):
-            return "Resolve \(blockerCount) blocker\(blockerCount == 1 ? "" : "s") before sending"
+            return blockerCount == 1
+                ? String(localized: "Resolve 1 blocker before sending")
+                : String(localized: "Resolve \(blockerCount) blockers before sending")
         case .unsupportedWriteStrategy:
-            return "Choose staged-copy metadata writes in the profile"
+            return String(localized: "Choose staged-copy metadata writes in the profile")
         case .emptySelection:
-            return "Select at least one image"
+            return String(localized: "Select at least one image")
         case .sourceIdentityUnavailable:
-            return "Run preflight again to capture exact source identities"
+            return String(localized: "Run preflight again to capture exact source identities")
         }
     }
 }
@@ -605,18 +609,20 @@ final class DeadlineDeliveryExecutionModel {
         let names = Dictionary(uniqueKeysWithValues: plan.items.map { ($0.itemIndex, $0.outputFilename) })
         let failed = undelivered.compactMap { item -> String? in
             guard let code = item.failure?.code else { return nil }
-            return "\(names[item.itemIndex] ?? "Item \(item.itemIndex + 1)") — \(code.userMessage)"
+            let name = names[item.itemIndex] ?? String(localized: "Item \(item.itemIndex + 1)", comment: "Placeholder name for a delivery item without a file name")
+            return "\(name) — \(code.userMessage)"
         }
         let notAttempted = undelivered.count - failed.count
         var parts: [String] = []
         if !failed.isEmpty { parts.append(failed.prefix(5).joined(separator: "; ")) }
-        if failed.count > 5 { parts.append("and \(failed.count - 5) more failed") }
+        if failed.count > 5 { parts.append(String(localized: "and \(failed.count - 5) more failed")) }
         if notAttempted > 0 {
-            parts.append("\(notAttempted) not sent")
+            parts.append(String(localized: "\(notAttempted) not sent"))
         }
-        let header = "\(undelivered.count) of \(result.items.count) "
-            + (result.items.count == 1 ? "photo was" : "photos were") + " not delivered"
-        return header + ": " + parts.joined(separator: "; ") + ". Resume re-sends only these."
+        let details = parts.joined(separator: "; ")
+        return result.items.count == 1
+            ? String(localized: "\(undelivered.count) of \(result.items.count) photo was not delivered: \(details). Resume re-sends only these.")
+            : String(localized: "\(undelivered.count) of \(result.items.count) photos were not delivered: \(details). Resume re-sends only these.")
     }
 
     private func executionIsCurrent(

@@ -24,7 +24,7 @@ nonisolated enum GGUFChatTemplate {
             try reader.skip(type: type)
         }
         throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
-            "This GGUF has no chat template. Choose an instruction-tuned model with an embedded chat template."])
+            String(localized: "This GGUF has no chat template. Choose an instruction-tuned model with an embedded chat template.")])
     }
 
     static func writingTemplate(from url: URL) throws -> String {
@@ -35,7 +35,7 @@ nonisolated enum GGUFChatTemplate {
 
     private static var invalidMetadata: CocoaError {
         CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
-            "The GGUF model metadata is invalid, truncated, or exceeds the supported size."])
+            String(localized: "The GGUF model metadata is invalid, truncated, or exceeds the supported size.")])
     }
 
     private final class Reader {

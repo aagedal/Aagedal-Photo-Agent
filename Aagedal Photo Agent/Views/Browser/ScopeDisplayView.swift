@@ -145,10 +145,10 @@ struct ScopeDisplayView: View {
 
     private func label(for mode: ScopeViewModel.ScopeMode) -> String {
         switch mode {
-        case .waveform: "Wave"
-        case .parade: "Parade"
-        case .vectorscope: "Vector"
-        case .chromaticity: "Gamut"
+        case .waveform: String(localized: "Wave")
+        case .parade: String(localized: "Parade")
+        case .vectorscope: String(localized: "Vector")
+        case .chromaticity: String(localized: "Gamut")
         }
     }
 }

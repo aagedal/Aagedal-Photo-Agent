@@ -310,43 +310,43 @@ nonisolated struct VoiceMemoCompanionRepository: Sendable {
         var errorDescription: String? {
             switch self {
             case .unsafeFilename(let filename):
-                return "The voice memo link names a file that can't be used safely: \(filename)"
+                return String(localized: "The voice memo link names a file that can't be used safely: \(filename)")
             case .mismatchedFolder:
-                return "A voice memo must be in the same folder as its photo."
+                return String(localized: "A voice memo must be in the same folder as its photo.")
             case .invalidRecord:
-                return "The saved voice memo link is damaged. It was left as it is."
+                return String(localized: "The saved voice memo link is damaged. It was left as it is.")
             case .unsupportedSchema(let version):
-                return "This voice memo link was saved by a newer version of Photo Agent (format \(version)). Update Photo Agent to use it."
+                return String(localized: "This voice memo link was saved by a newer version of Photo Agent (format \(version)). Update Photo Agent to use it.")
             case .memoMissing(let filename):
-                return "The saved voice memo \(filename) is missing. Restore it before copying, moving, renaming, or trashing the photo."
+                return String(localized: "The saved voice memo \(filename) is missing. Restore it before copying, moving, renaming, or trashing the photo.")
             case .ambiguousImportedDestination(let filename):
-                return "More than one imported voice memo could belong to \(filename), so none was linked."
+                return String(localized: "More than one imported voice memo could belong to \(filename), so none was linked.")
             case .sharedMemoRequiresGroupAction(let filename):
-                return "The voice memo \(filename) is linked to more than one photo, so these photos can't be renamed yet."
+                return String(localized: "The voice memo \(filename) is linked to more than one photo, so these photos can't be renamed yet.")
             case .importPersistenceRollbackFailed:
-                return "The voice memo link couldn't be saved, and the partial change couldn't be fully undone."
+                return String(localized: "The voice memo link couldn't be saved, and the partial change couldn't be fully undone.")
             case .copyDestinationExists(let filename):
-                return "The destination already contains \(filename)."
+                return String(localized: "The destination already contains \(filename).")
             case .copyRollbackFailed(let filenames):
-                return "The photo and voice memo couldn't be copied. Remove the incomplete copies before trying again: \(filenames.joined(separator: ", "))."
+                return String(localized: "The photo and voice memo couldn't be copied. Remove the incomplete copies before trying again: \(filenames.joined(separator: ", ")).")
             case .copySourceChanged:
-                return "The photo or its voice memo changed while it was being copied or moved. Try again."
+                return String(localized: "The photo or its voice memo changed while it was being copied or moved. Try again.")
             case .moveRollbackFailed(let paths):
-                return "The photo and voice memo couldn't be moved, and the partial move couldn't be fully undone. Recover these files before trying again: \(paths.joined(separator: ", "))."
+                return String(localized: "The photo and voice memo couldn't be moved, and the partial move couldn't be fully undone. Recover these files before trying again: \(paths.joined(separator: ", ")).")
             case .unsafeTrashCarrier(let path):
-                return "Nothing was moved to the Trash because a file that belongs with this photo is damaged or isn't a normal file: \(path)"
+                return String(localized: "Nothing was moved to the Trash because a file that belongs with this photo is damaged or isn't a normal file: \(path)")
             case .trashRollbackFailed(let paths):
-                return "Moving to the Trash failed and some files couldn't be put back. Recover these files before trying again: \(paths.joined(separator: ", "))."
+                return String(localized: "Moving to the Trash failed and some files couldn't be put back. Recover these files before trying again: \(paths.joined(separator: ", ")).")
             case .trashOutcomeUncertain(let path):
-                return "Trash reported an error after the recovery bundle disappeared. Check Finder Trash for \(URL(fileURLWithPath: path).lastPathComponent) before retrying; the original files may already be there. Original recovery path: \(path)"
+                return String(localized: "Trash reported an error after the recovery bundle disappeared. Check Finder Trash for \(URL(fileURLWithPath: path).lastPathComponent) before retrying; the original files may already be there. Original recovery path: \(path)")
             case .unsafeMemoFile(let filename):
-                return "The voice memo \(filename) must be a normal WAV file in the photo's folder, not an alias or link."
+                return String(localized: "The voice memo \(filename) must be a normal WAV file in the photo's folder, not an alias or link.")
             case .recoveryNotNeeded:
-                return "This photo already has an available voice memo. Refresh Caption before trying recovery again."
+                return String(localized: "This photo already has an available voice memo. Refresh Caption before trying recovery again.")
             case .recoveryRequiresReplacementConfirmation:
-                return "Photo Agent can't confirm the selected WAV is the same recording. Select the WAV again and choose Use Replacement to link it anyway."
+                return String(localized: "Photo Agent can't confirm the selected WAV is the same recording. Select the WAV again and choose Use Replacement to link it anyway.")
             case .reassociationDestinationAlreadyOwned:
-                return "This photo already has a linked voice memo. Refresh the voice memo instead of searching another folder."
+                return String(localized: "This photo already has a linked voice memo. Refresh the voice memo instead of searching another folder.")
             }
         }
     }

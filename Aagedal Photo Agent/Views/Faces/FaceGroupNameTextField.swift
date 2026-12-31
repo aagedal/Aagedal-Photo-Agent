@@ -32,8 +32,8 @@ final class FaceGroupNameTextField: NSTextField, NSTextFieldDelegate {
         cell?.wraps = false
         cell?.isScrollable = true
         cell?.usesSingleLineMode = true
-        setAccessibilityLabel("Face group name")
-        setAccessibilityHelp("Type a name. Use Up and Down to select a suggestion, Return to save, and Escape to dismiss suggestions or cancel.")
+        setAccessibilityLabel(String(localized: "Face group name"))
+        setAccessibilityHelp(String(localized: "Type a name. Use Up and Down to select a suggestion, Return to save, and Escape to dismiss suggestions or cancel."))
     }
 
     @available(*, unavailable)

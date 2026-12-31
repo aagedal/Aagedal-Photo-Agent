@@ -106,7 +106,7 @@ final class DescriptionDictationModel {
             do {
                 guard await requestMicrophoneAccess() else {
                     throw CocoaError(.userCancelled, userInfo: [NSLocalizedDescriptionKey:
-                        "Microphone access is disabled. Enable it for Photo Agent in System Settings → Privacy & Security → Microphone."])
+                        String(localized: "Microphone access is disabled. Enable it for Photo Agent in System Settings → Privacy & Security → Microphone.")])
                 }
                 try Task.checkCancellation()
                 let directory = try await storage.createWorkspace()
@@ -118,7 +118,7 @@ final class DescriptionDictationModel {
                     AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false
                 ])
                 guard recording.prepareToRecord(), recording.record() else {
-                    throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "Could not start microphone recording."])
+                    throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: String(localized: "Could not start microphone recording.")])
                 }
                 recorder = recording
                 isRecording = true
@@ -157,7 +157,7 @@ final class DescriptionDictationModel {
                     transcript = try await VoiceMemoRecognitionPipeline.transcribe(session: session)
                 } else {
                     guard let provider else {
-                        throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: "Set up the selected Whisper provider in Transcription Settings first."])
+                        throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: String(localized: "Set up the selected Whisper provider in Transcription Settings first.")])
                     }
                     guard setup.beginTranscription() else { throw DescriptionAssistantError.busy }
                     defer { setup.finishTranscription() }

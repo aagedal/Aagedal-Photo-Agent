@@ -587,7 +587,7 @@ final class FTPViewModel {
             try KeychainService.save(password: editingPassword, forKey: editingConnection.keychainKey)
         } catch {
             ftpLog.error("Keychain save failed for \(self.editingConnection.name, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .private)")
-            serverFormError = "Failed to save password: \(error.localizedDescription)"
+            serverFormError = String(localized: "Failed to save password: \(error.localizedDescription)")
             return false
         }
 
@@ -807,7 +807,7 @@ final class FTPViewModel {
                 return
             } catch {
                 guard self.ownsUpload(generation) else { return }
-                self.errorMessages = ["Failed to inspect upload files: \(error.localizedDescription)"]
+                self.errorMessages = [String(localized: "Failed to inspect upload files: \(error.localizedDescription)")]
                 self.showStopped(connection: connection, selectedFileNames: urls.map(\.lastPathComponent),
                                  sources: urls)
                 return
@@ -913,7 +913,7 @@ final class FTPViewModel {
                 } else if let stored = self.execution.c2paPrivateKey(), !stored.isEmpty {
                     reloadedKey = stored
                 } else {
-                    self.uploadAdmissionError = "The C2PA private key is unavailable; retry was not started."
+                    self.uploadAdmissionError = String(localized: "The C2PA private key is unavailable; retry was not started.")
                     return false
                 }
                 retrySigningConfiguration = C2PAUploadSigningConfiguration(
@@ -1004,7 +1004,7 @@ final class FTPViewModel {
                 if !blockedAsIs.isEmpty {
                     let names = blockedAsIs.map(\.lastPathComponent).joined(separator: ", ")
                     self.errorMessages = [
-                        "Could not verify redaction status for \(names). Unreadable metadata or XMP sidecars cannot be uploaded as-is; enable rendering or fix the unreadable metadata before uploading."
+                        String(localized: "Could not verify redaction status for \(names). Unreadable metadata or XMP sidecars cannot be uploaded as-is; enable rendering or fix the unreadable metadata before uploading.")
                     ]
                     self.showStopped(
                         connection: connection,
@@ -1038,7 +1038,7 @@ final class FTPViewModel {
                 return
             } catch {
                 guard self.ownsUpload(generation) else { return }
-                self.errorMessages = ["Failed to inspect upload files: \(error.localizedDescription)"]
+                self.errorMessages = [String(localized: "Failed to inspect upload files: \(error.localizedDescription)")]
                 self.showStopped(connection: connection, selectedFileNames: urls.map(\.lastPathComponent),
                                  sources: urls)
                 return
@@ -1051,7 +1051,7 @@ final class FTPViewModel {
                 return
             } catch {
                 guard self.ownsUpload(generation) else { return }
-                self.errorMessages = ["Failed to create temp directory: \(error.localizedDescription)"]
+                self.errorMessages = [String(localized: "Failed to create temp directory: \(error.localizedDescription)")]
                 self.showStopped(connection: connection, selectedFileNames: urls.map(\.lastPathComponent),
                                  sources: urls)
                 return
@@ -1117,8 +1117,8 @@ final class FTPViewModel {
                 guard self.ownsUpload(generation) else { return }
                 if serverStopped || signingStopped {
                     notPrepared(url, reason: serverStopped
-                        ? "Not sent — stopped after the server error above."
-                        : "Not sent — upload stopped because a file couldn't be signed.")
+                        ? Self.notSentAfterServerErrorReason
+                        : Self.notSentAfterSigningFailureReason)
                     continue
                 }
 
@@ -1138,8 +1138,8 @@ final class FTPViewModel {
                         // face un-redacted. Refuse rather than guess which copy is current.
                         // (The same check runs again inside `EditExportPipeline.renderItem`,
                         // against what is on disk at render time.)
-                        self.errorMessages.append("\(url.lastPathComponent) has a saved Anonymizer that its current Develop settings don't include. It was not uploaded — open it in Develop, check the redaction, and upload again.")
-                        notPrepared(url, reason: "Redaction couldn't be confirmed — not uploaded.")
+                        self.errorMessages.append(String(localized: "\(url.lastPathComponent) has a saved Anonymizer that its current Develop settings don't include. It was not uploaded — open it in Develop, check the redaction, and upload again."))
+                        notPrepared(url, reason: String(localized: "Redaction couldn't be confirmed — not uploaded."))
                     } else if isRender {
                         prepared = try await self.renderForUpload(
                             url, index: index, tempDir: tempDir,
@@ -1167,7 +1167,7 @@ final class FTPViewModel {
                             case .failed:
                                 await failureTracker.recordOverlayFailure(url.lastPathComponent)
                                 guard self.ownsUpload(generation) else { return }
-                                notPrepared(url, reason: "Sidecar metadata couldn't be applied — not uploaded.")
+                                notPrepared(url, reason: String(localized: "Sidecar metadata couldn't be applied — not uploaded."))
                                 overlayed = nil
                             }
                             guard self.ownsUpload(generation) else { return }
@@ -1197,13 +1197,13 @@ final class FTPViewModel {
                     return
                 } catch let error as FTPUploadSigningFailure {
                     guard self.ownsUpload(generation) else { return }
-                    self.errorMessages.append("C2PA signing failed for \(error.fileName): \(error.underlying.localizedDescription)")
-                    notPrepared(url, reason: "C2PA signing failed — not uploaded.")
+                    self.errorMessages.append(String(localized: "C2PA signing failed for \(error.fileName): \(error.underlying.localizedDescription)"))
+                    notPrepared(url, reason: String(localized: "C2PA signing failed — not uploaded."))
                     signingStopped = true
                 } catch {
                     guard self.ownsUpload(generation) else { return }
-                    self.errorMessages.append("Failed to prepare \(url.lastPathComponent): \(error.localizedDescription)")
-                    notPrepared(url, reason: "Couldn't be prepared: \(error.localizedDescription)")
+                    self.errorMessages.append(String(localized: "Failed to prepare \(url.lastPathComponent): \(error.localizedDescription)"))
+                    notPrepared(url, reason: String(localized: "Couldn't be prepared: \(error.localizedDescription)"))
                 }
                 guard self.ownsUpload(generation) else { return }
                 if isRender {
@@ -1216,8 +1216,8 @@ final class FTPViewModel {
                 guard let prepared else { continue }
                 if serverStopped || signingStopped {
                     notPrepared(url, reason: serverStopped
-                        ? "Not sent — stopped after the server error above."
-                        : "Not sent — upload stopped because a file couldn't be signed.")
+                        ? Self.notSentAfterServerErrorReason
+                        : Self.notSentAfterSigningFailureReason)
                     continue
                 }
                 self.isUploading = true
@@ -1242,22 +1242,31 @@ final class FTPViewModel {
             let watermarkWarnings = await failureTracker.missingWatermarkWarnings
             guard self.ownsUpload(generation) else { return }
             if !copyFailures.isEmpty {
-                self.errorMessages.append("Metadata copy failed for \(copyFailures.count) \(copyFailures.count == 1 ? "image" : "images") — these renders were not uploaded")
+                self.errorMessages.append(copyFailures.count == 1
+                    ? String(localized: "Metadata copy failed for 1 image — these renders were not uploaded")
+                    : String(localized: "Metadata copy failed for \(copyFailures.count) images — these renders were not uploaded"))
             }
             if !overlayFailures.isEmpty {
-                self.errorMessages.append("Sidecar metadata overlay failed for \(overlayFailures.count) \(overlayFailures.count == 1 ? "image" : "images") — these files were not uploaded")
+                self.errorMessages.append(overlayFailures.count == 1
+                    ? String(localized: "Sidecar metadata overlay failed for 1 image — these files were not uploaded")
+                    : String(localized: "Sidecar metadata overlay failed for \(overlayFailures.count) images — these files were not uploaded"))
             }
             if !staleWarnings.isEmpty {
-                self.errorMessages.append("\(staleWarnings.count) \(staleWarnings.count == 1 ? "image" : "images") used embedded metadata instead of the .xmp sidecar (the image file was edited more recently) — check if you expected sidecar values")
+                self.errorMessages.append(staleWarnings.count == 1
+                    ? String(localized: "1 image used embedded metadata instead of the .xmp sidecar (the image file was edited more recently) — check if you expected sidecar values")
+                    : String(localized: "\(staleWarnings.count) images used embedded metadata instead of the .xmp sidecar (the image file was edited more recently) — check if you expected sidecar values"))
             }
             if !watermarkWarnings.isEmpty {
-                self.errorMessages.append("\(watermarkWarnings.count) \(watermarkWarnings.count == 1 ? "image was" : "images were") uploaded without a watermark whose library image is missing (deleted or not yet synced): \(watermarkWarnings.joined(separator: ", "))")
+                let missingWatermarkNames = watermarkWarnings.joined(separator: ", ")
+                self.errorMessages.append(watermarkWarnings.count == 1
+                    ? String(localized: "1 image was uploaded without a watermark whose library image is missing (deleted or not yet synced): \(missingWatermarkNames)")
+                    : String(localized: "\(watermarkWarnings.count) images were uploaded without a watermark whose library image is missing (deleted or not yet synced): \(missingWatermarkNames)"))
             }
             if serverStopped {
                 self.appendBatchAbortNotice(remaining: self.notSentCount())
             }
             if signingStopped {
-                self.errorMessages.append("Upload stopped because every file must be signed successfully.")
+                self.errorMessages.append(String(localized: "Upload stopped because every file must be signed successfully."))
                 self.uploadStopped = true
             }
 
@@ -1432,18 +1441,27 @@ final class FTPViewModel {
     private func recordUploadFailure(_ fileName: String, error: any Error) {
         let reason = Self.failureReason(for: error)
         uploadFailures[fileName] = reason
-        errorMessages.append("Couldn't upload \(fileName). \(reason)")
+        errorMessages.append(String(localized: "Couldn't upload \(fileName). \(reason)"))
     }
 
     private func markNotSent(_ fileNames: [String]) {
         for name in fileNames where uploadFailures[name] == nil && uploadProgress[name]?.isComplete != true {
-            uploadFailures[name] = "Not sent — stopped after the server error above."
+            uploadFailures[name] = Self.notSentAfterServerErrorReason
         }
         appendBatchAbortNotice(remaining: fileNames.count)
     }
 
+    private static var notSentAfterServerErrorReason: String {
+        String(localized: "Not sent — stopped after the server error above.")
+    }
+
+    private static var notSentAfterSigningFailureReason: String {
+        String(localized: "Not sent — upload stopped because a file couldn't be signed.")
+    }
+
     private func notSentCount() -> Int {
-        uploadFailures.values.filter { $0.hasPrefix("Not sent") }.count
+        let notSentReasons: Set<String> = [Self.notSentAfterServerErrorReason, Self.notSentAfterSigningFailureReason]
+        return uploadFailures.values.filter { notSentReasons.contains($0) }.count
     }
 
     /// Like `failureReason`, but a curl failure without a connection-level category (which
@@ -1481,11 +1499,11 @@ final class FTPViewModel {
             return nil
         }
         guard !connection.requiresFirstInsecureUploadAcknowledgement else {
-            uploadAdmissionError = "Acknowledge this insecure delivery connection before its first upload."
+            uploadAdmissionError = String(localized: "Acknowledge this insecure delivery connection before its first upload.")
             return nil
         }
         guard let password = execution.password(connection.keychainKey), !password.isEmpty else {
-            uploadAdmissionError = "No password found for \(connection.name). Edit the server in Settings ▸ FTP to enter it again."
+            uploadAdmissionError = String(localized: "No password found for \(connection.name). Edit the server in Settings ▸ FTP to enter it again.")
             return nil
         }
         return password
@@ -1510,7 +1528,9 @@ final class FTPViewModel {
     /// was unreachable, so the user understands why later files show no result.
     private func appendBatchAbortNotice(remaining: Int) {
         guard remaining > 0 else { return }
-        errorMessages.append("Stopped — \(remaining) more file\(remaining == 1 ? "" : "s") not uploaded because of the server error above.")
+        errorMessages.append(remaining == 1
+            ? String(localized: "Stopped — 1 more file not uploaded because of the server error above.")
+            : String(localized: "Stopped — \(remaining) more files not uploaded because of the server error above."))
     }
 
     // MARK: - Progress Helpers

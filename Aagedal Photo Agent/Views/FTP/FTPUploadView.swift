@@ -260,7 +260,7 @@ struct FTPUploadView: View {
             HStack(spacing: 6) {
                 Image(systemName: "photo.on.rectangle")
                     .foregroundStyle(.secondary)
-                Text("\(activeFiles.count) file\(activeFiles.count == 1 ? "" : "s")")
+                Text(activeFiles.count == 1 ? String(localized: "1 file") : String(localized: "\(activeFiles.count) files"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -362,7 +362,7 @@ struct FTPUploadView: View {
             Text("Render to JPEG")
                 .font(.subheadline)
             Picker("Render to JPEG", selection: $renderMode) {
-                Text(alwaysRenderRAW ? "RAW & Edited" : "Edited").tag(FTPUploadRenderMode.automatic)
+                Text(alwaysRenderRAW ? String(localized: "RAW & Edited") : String(localized: "Edited", comment: "Render mode: render edited photos")).tag(FTPUploadRenderMode.automatic)
                 Text("All").tag(FTPUploadRenderMode.renderAll)
                 Text("Skip Edited").tag(FTPUploadRenderMode.skipEdited)
             }
@@ -422,20 +422,20 @@ struct FTPUploadView: View {
         switch renderMode {
         case .automatic:
             if alwaysRenderRAW {
-                return "Renders all RAW files and edited photos to JPEG. Unedited non-RAW files upload as originals."
+                return String(localized: "Renders all RAW files and edited photos to JPEG. Unedited non-RAW files upload as originals.")
             }
-            return "Renders edited photos to JPEG. Unedited files (including RAW) upload as originals."
+            return String(localized: "Renders edited photos to JPEG. Unedited files (including RAW) upload as originals.")
         case .renderAll:
-            return "Renders every file in this upload to JPEG, including unedited JPEGs and other formats."
+            return String(localized: "Renders every file in this upload to JPEG, including unedited JPEGs and other formats.")
         case .skipEdited:
             if alwaysRenderRAW {
-                return "Uploads edited non-RAW files as originals. RAW files still render (Settings ▸ FTP) and redacted photos always render."
+                return String(localized: "Uploads edited non-RAW files as originals. RAW files still render (Settings ▸ FTP) and redacted photos always render.")
             }
-            return "Uploads originals without rendering edits or RAW files. Redacted photos always render."
+            return String(localized: "Uploads originals without rendering edits or RAW files. Redacted photos always render.")
         }
     }
 
-    private func progressRow(_ text: String) -> some View {
+    private func progressRow(_ text: LocalizedStringKey) -> some View {
         HStack(spacing: 8) {
             ProgressView()
                 .controlSize(.small)
@@ -463,12 +463,12 @@ struct FTPUploadView: View {
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             } else if requiredMissing > 0 {
-                Label("\(requiredMissing) file\(requiredMissing == 1 ? "" : "s") missing required metadata", systemImage: "exclamationmark.triangle.fill")
+                Label(requiredMissing == 1 ? String(localized: "1 file missing required metadata") : String(localized: "\(requiredMissing) files missing required metadata"), systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             } else if warnMissing > 0 {
-                Label("\(warnMissing) file\(warnMissing == 1 ? "" : "s") missing recommended metadata", systemImage: "exclamationmark.triangle")
+                Label(warnMissing == 1 ? String(localized: "1 file missing recommended metadata") : String(localized: "\(warnMissing) files missing recommended metadata"), systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -495,11 +495,15 @@ struct FTPUploadView: View {
     private func uploadSummary(renderCount: Int) -> String {
         let total = activeFiles.count
         if renderCount == 0 {
-            return "Upload \(total) file\(total == 1 ? "" : "s") as-is"
+            return total == 1
+                ? String(localized: "Upload 1 file as-is")
+                : String(localized: "Upload \(total) files as-is")
         } else if renderCount == total {
-            return "Render \(total) file\(total == 1 ? "" : "s") to JPEG, then upload"
+            return total == 1
+                ? String(localized: "Render 1 file to JPEG, then upload")
+                : String(localized: "Render \(total) files to JPEG, then upload")
         } else {
-            return "Render \(renderCount) to JPEG, upload \(total - renderCount) as-is"
+            return String(localized: "Render \(renderCount) to JPEG, upload \(total - renderCount) as-is")
         }
     }
 
@@ -547,16 +551,16 @@ struct FTPUploadView: View {
     ) -> UploadRenderDecision {
         var reasons: [String] = []
         // Never upload an anonymized photo's original pixels, whatever the render mode says.
-        if info.isRedacted { reasons.append("Anonymizer active") }
+        if info.isRedacted { reasons.append(String(localized: "Anonymizer active")) }
         if info.isRaw && (alwaysRenderRAW || renderMode == .renderAll) { reasons.append("RAW") }
-        if signsWithC2PA && info.credentialedNeedsOverlay { reasons.append("C2PA metadata overlay") }
+        if signsWithC2PA && info.credentialedNeedsOverlay { reasons.append(String(localized: "C2PA metadata overlay")) }
         if renderMode != .skipEdited {
-            if info.hasDevelop { reasons.append("develop edits") }
-            if info.hasCrop { reasons.append("crop") }
-            if info.hasSidecarRotation { reasons.append("sidecar rotation") }
+            if info.hasDevelop { reasons.append(String(localized: "develop edits")) }
+            if info.hasCrop { reasons.append(String(localized: "crop")) }
+            if info.hasSidecarRotation { reasons.append(String(localized: "sidecar rotation")) }
         }
         if renderMode == .renderAll && reasons.isEmpty {
-            reasons.append("Render All selected")
+            reasons.append(String(localized: "Render All selected"))
         }
 
         if !reasons.isEmpty {
@@ -613,7 +617,7 @@ struct FTPUploadView: View {
             guard !Task.isCancelled,
                   inspectionRequestID == requestID,
                   inspectionRequestKey == requestKey else { return }
-            inspectionFailure = "Couldn't read Develop settings, so it's unknown which files need rendering. Close and reopen Upload to retry."
+            inspectionFailure = String(localized: "Couldn't read Develop settings, so it's unknown which files need rendering. Close and reopen Upload to retry.")
             isInspectingFiles = false
             return
         }
@@ -807,7 +811,7 @@ struct FTPUploadView: View {
             } catch {
                 guard sidecarMergeRequestID == requestID,
                       inspectionRequestKey == originatingInspectionKey else { return }
-                preprocessErrors.append("Failed to sync sidecar metadata into \(url.lastPathComponent): \(error.localizedDescription)")
+                preprocessErrors.append(String(localized: "Failed to sync sidecar metadata into \(url.lastPathComponent): \(error.localizedDescription)"))
             }
             guard sidecarMergeRequestID == requestID,
                   inspectionRequestKey == originatingInspectionKey else { return }
@@ -905,7 +909,7 @@ struct FTPUploadView: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
-                    Text("\(entry.fileCount) file\(entry.fileCount == 1 ? "" : "s")")
+                    Text(entry.fileCount == 1 ? String(localized: "1 file") : String(localized: "\(entry.fileCount) files"))
                     Image(systemName: "arrow.right")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
@@ -972,7 +976,9 @@ struct FTPUploadView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.yellow)
                             .font(.caption)
-                        Text("\(missingFiles.count) file\(missingFiles.count == 1 ? "" : "s") no longer available")
+                        Text(missingFiles.count == 1
+                             ? String(localized: "1 file no longer available")
+                             : String(localized: "\(missingFiles.count) files no longer available"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -1051,15 +1057,15 @@ struct FTPUploadView: View {
     private var firstInsecureUploadMessage: String {
         guard let id = pendingInsecureUploadConnectionID,
               let connection = viewModel.connections.first(where: { $0.id == id }) else {
-            return "Verified FTPS is recommended."
+            return String(localized: "Verified FTPS is recommended.")
         }
         switch connection.transportSecurity.protocolKind {
         case .ftp:
-            return "This profile uses plain FTP. Credentials and files are not encrypted in transit. This acknowledgement is required before its first upload."
+            return String(localized: "This profile uses plain FTP. Credentials and files are not encrypted in transit. This acknowledgement is required before its first upload.")
         case .sftp:
-            return "This SFTP profile does not verify the server host. This acknowledgement is required before its first upload."
+            return String(localized: "This SFTP profile does not verify the server host. This acknowledgement is required before its first upload.")
         case .explicitFTPS:
-            return "This FTPS profile does not verify the server certificate. This acknowledgement is required before its first upload."
+            return String(localized: "This FTPS profile does not verify the server certificate. This acknowledgement is required before its first upload.")
         }
     }
 
@@ -1151,11 +1157,11 @@ struct FTPUploadView: View {
         let author = AppDefaults.store.string(forKey: UserDefaultsKeys.c2paDefaultAuthor)
         let usesTestCertificate = AppDefaults.store.bool(forKey: UserDefaultsKeys.c2paUseTestCertificate)
         guard C2PASigningService.isAvailable else {
-            preprocessErrors.append("C2PA signing is unavailable; no files were uploaded.")
+            preprocessErrors.append(String(localized: "C2PA signing is unavailable; no files were uploaded."))
             return nil
         }
         guard usesTestCertificate || !certPath.isEmpty else {
-            preprocessErrors.append("No C2PA certificate is configured; no files were uploaded.")
+            preprocessErrors.append(String(localized: "No C2PA certificate is configured; no files were uploaded."))
             return nil
         }
         let privateKeyPEM: String
@@ -1164,7 +1170,7 @@ struct FTPUploadView: View {
         } else if let storedKey = KeychainService.load(forKey: "c2pa_private_key"), !storedKey.isEmpty {
             privateKeyPEM = storedKey
         } else {
-            preprocessErrors.append("The C2PA private key is unavailable; no files were uploaded.")
+            preprocessErrors.append(String(localized: "The C2PA private key is unavailable; no files were uploaded."))
             return nil
         }
 
@@ -1271,7 +1277,7 @@ struct FTPUploadView: View {
                     }
                 }
             } catch {
-                preprocessErrors.append("Variable processing failed for \(url.lastPathComponent): \(error.localizedDescription)")
+                preprocessErrors.append(String(localized: "Variable processing failed for \(url.lastPathComponent): \(error.localizedDescription)"))
             }
 
             processed += 1
@@ -1545,8 +1551,8 @@ private struct UploadFileRow: View {
                     systemImage: "slider.horizontal.3",
                     color: editsAreSkipped ? .secondary : .orange,
                     help: editsAreSkipped
-                        ? "Has develop edits (not rendered while Skip Edited is selected)"
-                        : "Has develop edits"
+                        ? String(localized: "Has develop edits (not rendered while Skip Edited is selected)")
+                        : String(localized: "Has develop edits")
                 )
             }
             if info?.hasCrop == true {
@@ -1555,8 +1561,8 @@ private struct UploadFileRow: View {
                     systemImage: "crop",
                     color: editsAreSkipped ? .secondary : .blue,
                     help: editsAreSkipped
-                        ? "Cropped (not rendered while Skip Edited is selected)"
-                        : "Cropped"
+                        ? String(localized: "Cropped (not rendered while Skip Edited is selected)")
+                        : String(localized: "Cropped")
                 )
             }
             if info?.hasSidecarRotation == true {
@@ -1565,8 +1571,8 @@ private struct UploadFileRow: View {
                     systemImage: "rotate.right",
                     color: editsAreSkipped ? .secondary : .blue,
                     help: editsAreSkipped
-                        ? "Rotated in XMP sidecar (not rendered while Skip Edited is selected)"
-                        : "Rotated in the XMP sidecar"
+                        ? String(localized: "Rotated in XMP sidecar (not rendered while Skip Edited is selected)")
+                        : String(localized: "Rotated in the XMP sidecar")
                 )
             }
             if info?.isRedacted == true {
@@ -1596,7 +1602,7 @@ private struct UploadFileRow: View {
         }
     }
 
-    private func traitTag(_ title: String, systemImage: String, color: Color, help: String) -> some View {
+    private func traitTag(_ title: LocalizedStringKey, systemImage: String, color: Color, help: String) -> some View {
         HStack(spacing: 2) {
             Image(systemName: systemImage)
                 .font(.system(size: 9))
@@ -1637,8 +1643,8 @@ private struct UploadFileRow: View {
                 .foregroundStyle(tint)
                 .fixedSize()
                 .help(skippedEdits
-                    ? "Will upload original file without rendering edits (Skip Edited is selected)."
-                    : "Will upload original file as-is.")
+                    ? String(localized: "Will upload original file without rendering edits (Skip Edited is selected).")
+                    : String(localized: "Will upload original file as-is."))
         case .none:
             Text("Checking…")
                 .font(.system(size: 9.5))

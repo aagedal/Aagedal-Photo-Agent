@@ -16,19 +16,19 @@ nonisolated enum FFmpegWhisperJobError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .invalidRequest:
-            return "Transcription isn't set up correctly. Check Settings → Transcription, then try again."
+            return String(localized: "Transcription isn't set up correctly. Check Settings → Transcription, then try again.")
         case .unsafeInput:
-            return "Transcription couldn't read its files. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible."
+            return String(localized: "Transcription couldn't read its files. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible.")
         case .inputChanged, .identityMismatch:
-            return "The voice memo or transcription files changed while transcribing. Try again."
+            return String(localized: "The voice memo or transcription files changed while transcribing. Try again.")
         case .launchFailed:
-            return "Transcription couldn't start. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible."
+            return String(localized: "Transcription couldn't start. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible.")
         case .timedOut:
-            return "Transcription took too long and was stopped. Try a shorter voice memo or a smaller model."
+            return String(localized: "Transcription took too long and was stopped. Try a shorter voice memo or a smaller model.")
         case .outputTooLarge:
-            return "The transcript was too long to use. Try a shorter voice memo."
+            return String(localized: "The transcript was too long to use. Try a shorter voice memo.")
         case .processFailed:
-            return "Transcription failed. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible."
+            return String(localized: "Transcription failed. Try again; if it keeps failing, remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible.")
         }
     }
 }

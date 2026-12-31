@@ -557,41 +557,41 @@ nonisolated enum DeliveryReceiptValidationError: Error, Equatable, LocalizedErro
     var errorDescription: String? {
         switch self {
         case let .unsupportedSchema(found, supported):
-            "Delivery receipt schema \(found) is not supported; this app supports \(supported)."
+            String(localized: "Delivery receipt schema \(found) is not supported; this app supports \(supported).")
         case .invalidTimestampOrder:
-            "The delivery completion timestamp precedes its start timestamp."
+            String(localized: "The delivery completion timestamp precedes its start timestamp.")
         case .emptyItems:
-            "A delivery receipt must contain at least one item."
+            String(localized: "A delivery receipt must contain at least one item.")
         case let .duplicateDeliveredFilename(filename):
-            "The delivered filename appears more than once: \(filename)"
+            String(localized: "The delivered filename appears more than once: \(filename)")
         case let .invalidIdentifier(field):
-            "The \(field) identifier is empty, too long, or contains control characters."
+            String(localized: "The \(field) identifier is empty, too long, or contains control characters.")
         case .invalidDestinationIdentifier:
-            "The destination identifier must be a canonical lowercase UUID."
+            String(localized: "The destination identifier must be a canonical lowercase UUID.")
         case let .invalidText(field):
-            "The \(field) is empty, too long, or contains control characters."
+            String(localized: "The \(field) is empty, too long, or contains control characters.")
         case let .invalidSHA256(field):
-            "The \(field) must be a lowercase 64-character SHA-256 digest."
+            String(localized: "The \(field) must be a lowercase 64-character SHA-256 digest.")
         case let .negativeByteSize(field):
-            "The \(field) byte size cannot be negative."
+            String(localized: "The \(field) byte size cannot be negative.")
         case let .invalidDeliveredFilename(filename):
-            "The delivered filename must be a single filename, not a path: \(filename)"
+            String(localized: "The delivered filename must be a single filename, not a path: \(filename)")
         case .invalidPixelDimensions:
-            "Rendered pixel dimensions must be positive."
+            String(localized: "Rendered pixel dimensions must be positive.")
         case .invalidBitDepth:
-            "Rendered bit depth must be positive."
+            String(localized: "Rendered bit depth must be positive.")
         case .invalidQuality:
-            "Rendered quality must be between 0 and 100."
+            String(localized: "Rendered quality must be between 0 and 100.")
         case .invalidMaximumOutputByteCount:
-            "The recorded maximum output byte count must be greater than zero."
+            String(localized: "The recorded maximum output byte count must be greater than zero.")
         case .deliveredOutputExceedsMaximum:
-            "The delivered output exceeds its recorded maximum byte count."
+            String(localized: "The delivered output exceeds its recorded maximum byte count.")
         case .incoherentUploadAcknowledgement:
-            "The upload acknowledgement status and timestamp are inconsistent."
+            String(localized: "The upload acknowledgement status and timestamp are inconsistent.")
         case .incoherentRemoteStatAcknowledgement:
-            "The remote-stat acknowledgement status, timestamp, and byte size are inconsistent."
+            String(localized: "The remote-stat acknowledgement status, timestamp, and byte size are inconsistent.")
         case .incoherentVoiceMemoDisposition:
-            "The voice-memo receipt evidence does not match the frozen delivery policy."
+            String(localized: "The voice-memo receipt evidence does not match the frozen delivery policy.")
         }
     }
 }

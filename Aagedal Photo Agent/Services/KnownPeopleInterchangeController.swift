@@ -198,7 +198,7 @@ final class KnownPeopleInterchangeController {
             switch result {
             case .committed(let evidence):
                 publish(request: request, kind: evidence.requiresAttention ? .warning : .success,
-                    title: evidence.requiresAttention ? "Library replaced; follow-up required" : "Known People library replaced",
+                    title: evidence.requiresAttention ? String(localized: "Library replaced; follow-up required") : String(localized: "Known People library replaced"),
                     detail: evidence.detail, recovery: evidence.recoveryURLs)
             case .failed(let problem), .cancelled(let problem): publish(problem: problem, request: request)
             }
@@ -226,7 +226,7 @@ final class KnownPeopleInterchangeController {
             case .written(let evidence):
                 let warning = evidence.write.requiresAttention || evidence.identityAssignment?.requiresAttention == true
                 publish(request: request, kind: warning ? .warning : .success,
-                    title: warning ? "Package written; follow-up required" : "Known People package exported",
+                    title: warning ? String(localized: "Package written; follow-up required") : String(localized: "Known People package exported"),
                     detail: [evidence.write.detail, evidence.identityAssignment?.detail].compactMap { $0 }.joined(separator: "\n"),
                     recovery: evidence.write.recoveryURLs + (evidence.identityAssignment?.recoveryURLs ?? []),
                     identity: evidence.identityAssignment)
@@ -265,16 +265,16 @@ final class KnownPeopleInterchangeController {
         let kind: KnownPeopleInterchangeNotice.Kind
         let title: String
         switch problem.category {
-        case .cancelled: kind = .cancelled; title = "Operation cancelled"
-        case .zipRequiresDirectory: kind = .guidance; title = "Use a directory package for this library"
-        case .unavailable(.iCloudEnabled): kind = .guidance; title = "Turn off Known People iCloud sync to use local interchange"
-        case .unavailable(.routing): kind = .guidance; title = "Wait for Known People storage routing to finish"
-        case .overwriteRequired: kind = .guidance; title = "Confirm replacing the selected export destination"
-        default: kind = .failure; title = "Known People interchange did not finish"
+        case .cancelled: kind = .cancelled; title = String(localized: "Operation cancelled")
+        case .zipRequiresDirectory: kind = .guidance; title = String(localized: "Use a directory package for this library")
+        case .unavailable(.iCloudEnabled): kind = .guidance; title = String(localized: "Turn off Known People iCloud sync to use local interchange")
+        case .unavailable(.routing): kind = .guidance; title = String(localized: "Wait for Known People storage routing to finish")
+        case .overwriteRequired: kind = .guidance; title = String(localized: "Confirm replacing the selected export destination")
+        default: kind = .failure; title = String(localized: "Known People interchange did not finish")
         }
         let assigned = problem.identityAssignment?.committed == true
         publish(request: request, kind: assigned ? .warning : kind,
-            title: assigned ? "Local library identity assigned; export did not finish" : title,
+            title: assigned ? String(localized: "Local library identity assigned; export did not finish") : title,
             detail: [problem.detail, problem.identityAssignment?.detail].compactMap { $0 }.joined(separator: "\n"),
             recovery: problem.recoveryURLs + (problem.identityAssignment?.recoveryURLs ?? []),
             identity: problem.identityAssignment)

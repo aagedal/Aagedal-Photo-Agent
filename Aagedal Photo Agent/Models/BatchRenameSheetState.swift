@@ -31,17 +31,17 @@ nonisolated enum BatchRenameEditorComponentKind: String, CaseIterable, Sendable 
 
     var displayName: String {
         switch self {
-        case .literal: return "Text"
-        case .originalFilename: return "Original filename"
-        case .originalStem: return "Original name"
-        case .originalExtension: return "Extension"
-        case .sequence: return "Sequence"
-        case .captureDate: return "Capture date"
-        case .fileCreationDate: return "File creation date"
-        case .fileModificationDate: return "File modification date"
-        case .metadata: return "Metadata"
-        case .jobTitle: return "Job title"
-        case .importTitle: return "Import title"
+        case .literal: return String(localized: "Text")
+        case .originalFilename: return String(localized: "Original filename")
+        case .originalStem: return String(localized: "Original name")
+        case .originalExtension: return String(localized: "Extension")
+        case .sequence: return String(localized: "Sequence")
+        case .captureDate: return String(localized: "Capture date")
+        case .fileCreationDate: return String(localized: "File creation date")
+        case .fileModificationDate: return String(localized: "File modification date")
+        case .metadata: return String(localized: "Metadata")
+        case .jobTitle: return String(localized: "Job title")
+        case .importTitle: return String(localized: "Import title")
         }
     }
 }
@@ -160,9 +160,9 @@ nonisolated enum BatchRenameCollisionChoice: String, CaseIterable, Codable, Equa
 
     var displayName: String {
         switch self {
-        case .block: return "Block rename"
-        case .skip: return "Skip conflicts"
-        case .deterministicSuffix: return "Append number"
+        case .block: return String(localized: "Block rename")
+        case .skip: return String(localized: "Skip conflicts")
+        case .deterministicSuffix: return String(localized: "Append number")
         }
     }
 
@@ -262,58 +262,58 @@ nonisolated struct BatchRenamePreviewRow: Identifiable, Equatable, Sendable {
     private static func describe(_ issue: RenamePlanIssue) -> String {
         switch issue.code {
         case .missingValue(_, let token, let resolution):
-            return "Missing \(tokenName(token)) (\(resolutionName(resolution)))"
+            return String(localized: "Missing \(tokenName(token)) (\(resolutionName(resolution)))")
         case .recipeProblem(.invalidRegularExpression(_, let pattern)):
-            return "Invalid regular expression: \(pattern)"
+            return String(localized: "Invalid regular expression: \(pattern)")
         case .invalidFilename(let reason):
             switch reason {
-            case .empty: return "Filename is empty"
-            case .dotPathComponent: return "Filename cannot be . or .."
-            case .forbiddenCharacter: return "Filename contains a forbidden character"
-            case .trailingSpaceOrPeriod: return "Filename ends in a space or period"
-            case .exceedsFilesystemByteLimit: return "Filename is too long"
+            case .empty: return String(localized: "Filename is empty")
+            case .dotPathComponent: return String(localized: "Filename cannot be . or ..")
+            case .forbiddenCharacter: return String(localized: "Filename contains a forbidden character")
+            case .trailingSpaceOrPeriod: return String(localized: "Filename ends in a space or period")
+            case .exceedsFilesystemByteLimit: return String(localized: "Filename is too long")
             }
         case .duplicateTarget(let otherIndex, _):
-            return "Duplicates row \(otherIndex + 1)"
+            return String(localized: "Duplicates row \(otherIndex + 1)")
         case .existingDestination(let existingURL):
-            return "Already exists: \(existingURL.lastPathComponent)"
+            return String(localized: "Already exists: \(existingURL.lastPathComponent)")
         case .caseInsensitiveCollision(let existingURL):
-            return "Case-insensitive conflict: \(existingURL.lastPathComponent)"
+            return String(localized: "Case-insensitive conflict: \(existingURL.lastPathComponent)")
         case .unrecognizedImageExtension:
-            return "No recognized image extension. This file will disappear from image views, including Compare. Keep a dot followed by an image extension, such as .jpg."
+            return String(localized: "No recognized image extension. This file will disappear from image views, including Compare. Keep a dot followed by an image extension, such as .jpg.")
         case .caseOnlyRename:
-            return "Case-only rename"
+            return String(localized: "Case-only rename")
         case .deterministicSuffixApplied(_, let requestedName, let resolvedName):
-            return "Conflict resolved: \(requestedName) → \(resolvedName)"
+            return String(localized: "Conflict resolved: \(requestedName) → \(resolvedName)")
         case .deterministicSuffixExhausted(let maximumAttempts):
-            return "Could not find a free suffix in \(maximumAttempts) attempts"
+            return String(localized: "Could not find a free suffix in \(maximumAttempts) attempts")
         case .originalFilenameXMPSidecarMissing:
-            return "Original-filename preservation requires an existing XMP sidecar for RAW"
+            return String(localized: "Original-filename preservation requires an existing XMP sidecar for RAW")
         case .sharedArtifactSplit(let otherIndex):
-            return "Shares a sidecar with row \(otherIndex + 1) but would get a different name. Give paired files the same name."
+            return String(localized: "Shares a sidecar with row \(otherIndex + 1) but would get a different name. Give paired files the same name.")
         }
     }
 
     private static func resolutionName(_ resolution: RenameMissingValueResolution) -> String {
         switch resolution {
-        case .empty: return "empty"
-        case .fallback: return "fallback"
-        case .preserveOriginal: return "preserve original"
-        case .skip: return "skip"
-        case .block: return "blocked"
+        case .empty: return String(localized: "empty")
+        case .fallback: return String(localized: "fallback")
+        case .preserveOriginal: return String(localized: "preserve original")
+        case .skip: return String(localized: "skip")
+        case .block: return String(localized: "blocked")
         }
     }
 
     private static func tokenName(_ token: BatchRenameToken) -> String {
         switch token {
-        case .originalFilename: return "original filename"
-        case .originalStem: return "original name"
-        case .originalExtension: return "extension"
-        case .sequence: return "sequence"
-        case .date: return "date"
+        case .originalFilename: return String(localized: "original filename")
+        case .originalStem: return String(localized: "original name")
+        case .originalExtension: return String(localized: "extension")
+        case .sequence: return String(localized: "sequence")
+        case .date: return String(localized: "date")
         case .metadata(let field): return field.rawValue
-        case .jobTitle: return "job title"
-        case .importTitle: return "import title"
+        case .jobTitle: return String(localized: "job title")
+        case .importTitle: return String(localized: "import title")
         }
     }
 }
@@ -375,16 +375,16 @@ nonisolated struct BatchRenameExecutionPresentation: Equatable, Sendable {
 
         switch result.status {
         case .succeeded:
-            headline = "Rename complete"
-            recoveryMessage = "All photos and their related files were renamed."
+            headline = String(localized: "Rename complete")
+            recoveryMessage = String(localized: "All photos and their related files were renamed.")
         case .cancelled:
-            headline = "Rename cancelled"
+            headline = String(localized: "Rename cancelled")
             recoveryMessage = Self.recoveryMessage(result: result)
         case .preflightFailed:
-            headline = "Couldn't start the rename"
-            recoveryMessage = "Nothing was renamed. The folder was reloaded so you see the files as they are now."
+            headline = String(localized: "Couldn't start the rename")
+            recoveryMessage = String(localized: "Nothing was renamed. The folder was reloaded so you see the files as they are now.")
         case .failed:
-            headline = "Couldn't finish the rename"
+            headline = String(localized: "Couldn't finish the rename")
             recoveryMessage = Self.recoveryMessage(result: result)
         }
 
@@ -411,13 +411,13 @@ nonisolated struct BatchRenameExecutionPresentation: Equatable, Sendable {
         let cause: String
         switch issue.code {
         case .moveFailed, .injectedFailure:
-            cause = "Couldn't be renamed. \(issue.detail)"
+            cause = String(localized: "Couldn't be renamed. \(issue.detail)")
         case .metadataUpdateFailed:
-            cause = "Couldn't update its metadata. \(issue.detail)"
+            cause = String(localized: "Couldn't update its metadata. \(issue.detail)")
         case .rollbackMoveFailed:
-            cause = "Couldn't be renamed back. \(issue.detail)"
+            cause = String(localized: "Couldn't be renamed back. \(issue.detail)")
         case .rollbackMetadataRestoreFailed:
-            cause = "Its metadata couldn't be put back. \(issue.detail)"
+            cause = String(localized: "Its metadata couldn't be put back. \(issue.detail)")
         default:
             cause = issue.detail
         }
@@ -441,28 +441,28 @@ nonisolated struct BatchRenameExecutionPresentation: Equatable, Sendable {
         var line: String
         switch residual.location {
         case .source:
-            line = "\(original): Is back under its original name."
+            line = String(localized: "\(original): Is back under its original name.")
         case .temporary:
-            line = "\(original): Couldn't be put back. It's now a hidden file named \(current ?? original) in the same folder."
+            line = String(localized: "\(original): Couldn't be put back. It's now a hidden file named \(current ?? original) in the same folder.")
         case .destination:
-            line = "\(original): Couldn't be put back. It's still named \(current ?? newName)."
+            line = String(localized: "\(original): Couldn't be put back. It's still named \(current ?? newName).")
         case .missing:
-            line = "\(original): Couldn't be found after the rename stopped."
+            line = String(localized: "\(original): Couldn't be found after the rename stopped.")
         }
         if residual.metadataMayContainUpdatedSourceFile {
-            line += " Its saved metadata may still refer to \(newName)."
+            line += " " + String(localized: "Its saved metadata may still refer to \(newName).")
         }
         return line
     }
 
     private static func recoveryMessage(result: RenameExecutionResult) -> String {
         if result.rollbackStatus == .succeeded && result.residuals.isEmpty {
-            return "All files were put back under their original names. The folder was reloaded so you see the files as they are now."
+            return String(localized: "All files were put back under their original names. The folder was reloaded so you see the files as they are now.")
         }
         if result.rollbackStatus == .failed || !result.residuals.isEmpty {
-            return "Some files couldn't be put back automatically. Check these files in Finder before renaming again."
+            return String(localized: "Some files couldn't be put back automatically. Check these files in Finder before renaming again.")
         }
-        return "The folder was reloaded so you see the files as they are now."
+        return String(localized: "The folder was reloaded so you see the files as they are now.")
     }
 }
 
@@ -491,7 +491,7 @@ nonisolated enum BatchRenameSnapshotError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .folderUnavailable(let url): return "Could not inspect \(url.path) before planning."
+        case .folderUnavailable(let url): return String(localized: "Could not inspect \(url.path) before planning.")
         }
     }
 }

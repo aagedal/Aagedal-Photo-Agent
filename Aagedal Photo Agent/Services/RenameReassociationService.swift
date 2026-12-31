@@ -67,12 +67,12 @@ nonisolated struct RenameReassociationService: Sendable {
         } else if case .complete(let snapshot) = faceLoad, snapshot.documentExisted {
             issues.append(RenameReassociationIssue(
                 subsystem: .faceData,
-                detail: "The saved face data couldn't be read, so it still uses the old file names."
+                detail: String(localized: "The saved face data couldn't be read, so it still uses the old file names.")
             ))
         } else if case .cancelled = faceLoad {
             issues.append(RenameReassociationIssue(
                 subsystem: .faceData,
-                detail: "Updating face data was cancelled, so it still uses the old file names."
+                detail: String(localized: "Updating face data was cancelled, so it still uses the old file names.")
             ))
         }
 

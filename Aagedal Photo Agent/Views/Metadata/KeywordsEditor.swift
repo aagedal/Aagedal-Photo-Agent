@@ -39,7 +39,7 @@ struct KeywordsEditor: View {
             }
 
             HStack(spacing: 4) {
-                TextField("Add \(label.lowercased())...", text: $newKeyword)
+                TextField("Add \(label.inlineNounForm)...", text: $newKeyword)
                     .textFieldStyle(.plain)
                     .font(.caption)
                     .onSubmit {
@@ -58,8 +58,8 @@ struct KeywordsEditor: View {
                         .font(.caption)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Add \(label.lowercased())")
-                .help("Add \(label.lowercased())")
+                .accessibilityLabel("Add \(label.inlineNounForm)")
+                .help("Add \(label.inlineNounForm)")
                 .disabled(newKeyword.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(4)

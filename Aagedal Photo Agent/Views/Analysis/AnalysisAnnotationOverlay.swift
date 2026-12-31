@@ -18,17 +18,17 @@ enum AnalysisAnnotationTool: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .select: "Select"
-        case .hand: "Hand"
-        case .marker: "Marker"
-        case .counter: "Counter"
-        case .line: "Line"
-        case .arrow: "Arrow"
-        case .distance: "Distance"
-        case .rectangle: "Rectangle"
-        case .ellipse: "Ellipse"
-        case .shape: "Polygon"
-        case .label: "Label"
+        case .select: String(localized: "Select", comment: "Annotation tool")
+        case .hand: String(localized: "Hand", comment: "Annotation tool (pan)")
+        case .marker: String(localized: "Marker", comment: "Annotation tool")
+        case .counter: String(localized: "Counter", comment: "Annotation tool")
+        case .line: String(localized: "Line", comment: "Annotation tool")
+        case .arrow: String(localized: "Arrow", comment: "Annotation tool")
+        case .distance: String(localized: "Distance", comment: "Annotation tool")
+        case .rectangle: String(localized: "Rectangle", comment: "Annotation tool")
+        case .ellipse: String(localized: "Ellipse", comment: "Annotation tool")
+        case .shape: String(localized: "Polygon", comment: "Annotation tool")
+        case .label: String(localized: "Label", comment: "Annotation tool: a text label")
         }
     }
 
@@ -126,10 +126,10 @@ struct AnalysisAnnotationToolbar: View {
     let onCalibrate: () -> Void
     let onDelete: () -> Void
     var tools: [AnalysisAnnotationTool] = AnalysisAnnotationTool.photoTools
-    var contextLabel: String = "Photo"
+    var contextLabel: String = String(localized: "Photo")
     var secondaryTool: Binding<AnalysisAnnotationTool>?
     var secondaryTools: [AnalysisAnnotationTool] = []
-    var secondaryContextLabel = "Map"
+    var secondaryContextLabel = String(localized: "Map")
     var canEditLabel = false
     var selectedHasLabel = false
     var showsLabelActionTitle = false
@@ -276,7 +276,7 @@ struct AnalysisAnnotationToolbar: View {
             }
             .buttonStyle(.borderless)
             .disabled(isReadOnly || !canUndo)
-            .help(undoActionName.map { "Undo \($0) (⌘Z)" } ?? "Undo (⌘Z)")
+            .help(undoActionName.map { String(localized: "Undo \($0) (⌘Z)") } ?? String(localized: "Undo (⌘Z)"))
 
             Button(action: onRedo) {
                 Label("Redo", systemImage: "arrow.uturn.forward")
@@ -284,11 +284,13 @@ struct AnalysisAnnotationToolbar: View {
             }
             .buttonStyle(.borderless)
             .disabled(isReadOnly || !canRedo)
-            .help(redoActionName.map { "Redo \($0) (⇧⌘Z)" } ?? "Redo (⇧⌘Z)")
+            .help(redoActionName.map { String(localized: "Redo \($0) (⇧⌘Z)") } ?? String(localized: "Redo (⇧⌘Z)"))
 
             Button(action: onCalibrate) {
                 Label(
-                    selectedIsCalibration ? "Edit Measurement Calibration" : "Calibrate Distance",
+                    selectedIsCalibration
+                        ? String(localized: "Edit Measurement Calibration")
+                        : String(localized: "Calibrate Distance"),
                     systemImage: selectedIsCalibration ? "ruler.fill" : "ruler"
                 )
                 .labelStyle(.iconOnly)
@@ -297,22 +299,26 @@ struct AnalysisAnnotationToolbar: View {
             .disabled(isReadOnly || !canCalibrate)
             .help(
                 selectedIsCalibration
-                    ? "Edit the known real-world length for the selected distance"
-                    : "Use the selected distance as a real-world measurement calibration"
+                    ? String(localized: "Edit the known real-world length for the selected distance")
+                    : String(localized: "Use the selected distance as a real-world measurement calibration")
             )
 
             Button(action: onEditLabel) {
                 HStack(spacing: 5) {
                     Image(systemName: selectedHasLabel ? "note.text" : "note.text.badge.plus")
                     if showsLabelActionTitle {
-                        Text(selectedHasLabel ? "Edit Details" : "Label / Note")
+                        Text(selectedHasLabel ? String(localized: "Edit Details") : String(localized: "Label / Note"))
                     }
                 }
             }
             .buttonStyle(.borderless)
             .disabled(isReadOnly || !canEditLabel)
-            .help(selectedHasLabel ? "Edit the selected annotation details" : "Add a label or note")
-            .accessibilityLabel(selectedHasLabel ? "Edit Details" : "Add Label or Note")
+            .help(selectedHasLabel
+                ? String(localized: "Edit the selected annotation details")
+                : String(localized: "Add a label or note"))
+            .accessibilityLabel(selectedHasLabel
+                ? String(localized: "Edit Details")
+                : String(localized: "Add Label or Note"))
 
             Button(role: .destructive, action: onDelete) {
                 Label("Delete Annotation", systemImage: "trash")
@@ -373,7 +379,7 @@ struct AnalysisAnnotationToolbar: View {
                     .labelStyle(.iconOnly)
                     .tag(tool)
                     .help(
-                        shortcutKey.map { "\(tool.displayName) (\($0) while pointing at the photo)" }
+                        shortcutKey.map { String(localized: "\(tool.displayName) (\($0) while pointing at the photo)") }
                             ?? tool.displayName
                     )
             }
@@ -586,12 +592,13 @@ struct AnalysisAnnotationOverlay: View {
             )?.formattedLength(calibratedBy: measurementScale)
                 .replacingOccurrences(of: " px", with: " pixels")
         }
-        var parts = ["\(annotations.count) visible"]
+        var parts = [String(localized: "\(annotations.count) visible")]
         for group in AnalysisCounterEvidence.summaries(for: annotations) {
-            parts.append("\(group.color.displayName) visible counters: \(group.count)")
+            parts.append(String(localized: "\(group.color.displayName) visible counters: \(group.count)"))
         }
         if !measurements.isEmpty {
-            parts.append("source-pixel distances: " + measurements.joined(separator: ", "))
+            let distances = measurements.joined(separator: ", ")
+            parts.append(String(localized: "source-pixel distances: \(distances)"))
         }
         return parts.joined(separator: "; ")
     }
@@ -1405,7 +1412,7 @@ private extension CGPoint {
 }
 
 private extension AnalysisAnnotationPaletteColor {
-    var displayName: String { rawValue.capitalized }
+    var displayName: String { localizedDisplayName }
 }
 
 extension AnalysisAnnotationColor {

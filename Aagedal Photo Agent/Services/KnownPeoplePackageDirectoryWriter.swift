@@ -334,12 +334,12 @@ actor KnownPeoplePackageDirectoryWriter {
                 }
                 catch {
                     recovery.append(stage)
-                    let cleanup = "Cleanup could not verify or remove the temporary or previous package at \(stage.path): \(error.localizedDescription)"
+                    let cleanup = String(localized: "Cleanup could not verify or remove the temporary or previous package at \(stage.path): \(error.localizedDescription)")
                     failure = failure.map { $0 + " " + cleanup } ?? cleanup
                 }
             } else if !commit.isCommitted {
                 recovery.append(stage)
-                failure = failure ?? "The staging directory could not be verified for cleanup."
+                failure = failure ?? String(localized: "The staging directory could not be verified for cleanup.")
             }
         }
         if commit.isCommitted, installedDestination == nil, let parent = parentTransaction {
@@ -694,18 +694,20 @@ nonisolated enum KnownPeoplePackageWriterError: LocalizedError {
     case sourceDestinationOverlap, changedDestination, io
     var errorDescription: String? {
         switch self {
-        case .invalidSnapshot: "The captured Known People package is inconsistent or invalid."
-        case .invalidDestination: "Choose a regular destination directory package ending in .aagedalpeople."
-        case .invalidSourceURL: "The admitted source package is not a file URL."
-        case .invalidDestinationURL: "The destination package is not a file URL."
-        case .notDirectory(let path): "The filesystem entry at \(path) is not a regular directory."
+        case .invalidSnapshot: String(localized: "The captured Known People package is inconsistent or invalid.")
+        case .invalidDestination: String(localized: "Choose a regular destination directory package ending in .aagedalpeople.")
+        case .invalidSourceURL: String(localized: "The admitted source package is not a file URL.")
+        case .invalidDestinationURL: String(localized: "The destination package is not a file URL.")
+        case .notDirectory(let path): String(localized: "The filesystem entry at \(path) is not a regular directory.")
         case .invalidDestinationExtension(let value):
-            "The destination extension is \(value.isEmpty ? "missing" : value); choose a package ending in .aagedalpeople."
-        case .sourceUnavailable: "The admitted source package is no longer available as a regular directory."
-        case .parentUnavailable: "The destination parent is no longer available as a regular directory."
-        case .sourceDestinationOverlap: "The destination overlaps the source package. Choose another location."
-        case .changedDestination: "The source staging or destination directory changed before export could commit."
-        case .io: "The Known People package filesystem operation failed."
+            value.isEmpty
+                ? String(localized: "The destination extension is missing; choose a package ending in .aagedalpeople.")
+                : String(localized: "The destination extension is \(value); choose a package ending in .aagedalpeople.")
+        case .sourceUnavailable: String(localized: "The admitted source package is no longer available as a regular directory.")
+        case .parentUnavailable: String(localized: "The destination parent is no longer available as a regular directory.")
+        case .sourceDestinationOverlap: String(localized: "The destination overlaps the source package. Choose another location.")
+        case .changedDestination: String(localized: "The source staging or destination directory changed before export could commit.")
+        case .io: String(localized: "The Known People package filesystem operation failed.")
         }
     }
 }

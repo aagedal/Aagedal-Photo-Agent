@@ -446,13 +446,13 @@ nonisolated enum CubeLUTParser {
 
         var errorDescription: String? {
             switch self {
-            case .tooLarge: return "The LUT file is too large (max 8 MB)."
-            case .notUTF8: return "The LUT is not a UTF-8 .cube file."
-            case .missingSize: return "The LUT has no LUT_3D_SIZE directive."
-            case .unsupportedSize(let size): return "The LUT size \(size) is unsupported (2…65 expected)."
-            case .malformedDirective(let line): return "Malformed LUT directive: \(line)"
+            case .tooLarge: return String(localized: "The LUT file is too large (max 8 MB).")
+            case .notUTF8: return String(localized: "The LUT is not a UTF-8 .cube file.")
+            case .missingSize: return String(localized: "The LUT has no LUT_3D_SIZE directive.")
+            case .unsupportedSize(let size): return String(localized: "The LUT size \(size) is unsupported (2…65 expected).")
+            case .malformedDirective(let line): return String(localized: "Malformed LUT directive: \(line)")
             case .wrongEntryCount(let expected, let actual):
-                return "The LUT contains \(actual) color rows; \(expected) were expected."
+                return String(localized: "The LUT contains \(actual) color rows; \(expected) were expected.")
             }
         }
     }

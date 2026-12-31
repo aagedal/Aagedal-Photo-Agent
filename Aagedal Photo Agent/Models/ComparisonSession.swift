@@ -209,13 +209,13 @@ nonisolated enum ComparisonRepresentation: Hashable, Sendable {
     var displayName: String {
         switch self {
         case .original:
-            "Original"
+            String(localized: "Original")
         case .committedEdit:
-            "Committed Edit"
+            String(localized: "Committed Edit")
         case .liveEdit:
-            "Live Edit"
+            String(localized: "Live Edit")
         case .primary:
-            "Main Edit"
+            String(localized: "Main Edit")
         case let .namedVersion(_, name, _):
             name
         }
