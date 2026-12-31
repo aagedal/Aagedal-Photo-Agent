@@ -55,28 +55,10 @@ nonisolated enum ColorLabel: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// XMP label value to write for interoperability.
+    /// XMP label value to write for interoperability: Photo Mechanic's colour names by
+    /// default, or the names chosen in Settings › Metadata › Color Labels.
     var xmpLabelValue: String? {
-        switch self {
-        case .none:
-            return nil
-        case .red:
-            return "Select"
-        case .yellow:
-            return "Second"
-        case .green:
-            return "Approved"
-        case .blue:
-            return "Review"
-        case .purple:
-            return "To Do"
-        case .cyan:
-            return "Cyan"
-        case .brown:
-            return "Brown"
-        case .trash:
-            return "Trash"
-        }
+        ColorLabelNames.name(for: self)
     }
 
     /// Index for keyboard shortcuts (Option+0 through Option+8 in menus, Cmd+Option in full screen)
@@ -100,10 +82,12 @@ nonisolated enum ColorLabel: String, Codable, CaseIterable, Sendable {
 
     /// Map an XMP label string to a ColorLabel for UI display.
     static func fromMetadataLabel(_ value: String?) -> ColorLabel {
-        if let mapped = mappedLabel(from: value) {
-            return mapped
-        }
-        return .none
+        fromMetadataLabel(value, names: ColorLabelNames.current())
+    }
+
+    /// `fromMetadataLabel` against an explicit set of written names (tests, Settings preview).
+    static func fromMetadataLabel(_ value: String?, names: [ColorLabel: String]) -> ColorLabel {
+        mappedLabel(from: value, names: names) ?? .none
     }
 
     /// Normalize a label string to the canonical value we write, preserving unknown labels.
@@ -111,20 +95,27 @@ nonisolated enum ColorLabel: String, Codable, CaseIterable, Sendable {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if let mapped = mappedLabel(from: trimmed) {
-            return mapped.xmpLabelValue
+        let names = ColorLabelNames.current()
+        if let mapped = mappedLabel(from: trimmed, names: names) {
+            return mapped == .none ? nil : names[mapped]
         }
         return trimmed
     }
 
-    private static func mappedLabel(from value: String?) -> ColorLabel? {
+    private static func mappedLabel(from value: String?, names: [ColorLabel: String]) -> ColorLabel? {
         guard let value else { return nil }
-        let normalized = normalizeLabel(value)
+        let normalized = normalizedLabelKey(value)
         guard !normalized.isEmpty else { return ColorLabel.none }
+        // The user's own names win over the built-in Photo Mechanic and Bridge aliases,
+        // as in Bridge, where a renamed label only matches its new text.
+        for (label, name) in names where normalizedLabelKey(name) == normalized {
+            return label
+        }
         return labelAliases[normalized]
     }
 
-    private static func normalizeLabel(_ value: String) -> String {
+    /// Case-, space-, hyphen- and underscore-insensitive key used to match label text.
+    static func normalizedLabelKey(_ value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         let lowered = trimmed.lowercased()
         let collapsed = lowered.replacingOccurrences(of: "[\\s\\-_]+", with: "", options: .regularExpression)

@@ -13,6 +13,8 @@ nonisolated enum UserDefaultsKeys {
     /// Top-level preset (simple / professional / custom). Drives mode resolution; the
     /// per-category keys below apply only under `.custom`.
     static let metadataWritePreset = "metadataWritePreset"
+    /// `[ColorLabel.rawValue: String]`, the text written to XMP Label; absent = Photo Mechanic names.
+    static let colorLabelNames = "colorLabelNames"
     static let metadataWriteMode = "metadataWriteMode"
     static let metadataWriteModeNonC2PA = "metadataWriteModeNonC2PA"
     static let metadataWriteModeC2PA = "metadataWriteModeC2PA"

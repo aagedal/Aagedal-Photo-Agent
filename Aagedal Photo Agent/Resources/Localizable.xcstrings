@@ -2302,6 +2302,46 @@
         }
       }
     },
+    "%@ and %@ can't use the same name." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ und %@ können nicht denselben Namen haben."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ and %2$@ can't use the same name."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ y %@ no pueden tener el mismo nombre."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ et %@ ne peuvent pas porter le même nom."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ og %@ kan ikke ha samme navn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 和 %@ 不能使用相同的名称。"
+          }
+        }
+      }
+    },
     "%@ and %lld more" : {
       "comment" : "List of file names followed by a count of further files",
       "localizations" : {
@@ -93570,6 +93610,40 @@
         }
       }
     },
+    "Enter a name for %@." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib einen Namen für %@ ein."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Introduce un nombre para %@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisissez un nom pour %@."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv inn et navn for %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请为%@输入名称。"
+          }
+        }
+      }
+    },
     "Enter a name for the new subfolder." : {
       "localizations" : {
         "de" : {
@@ -130850,6 +130924,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "标签反序"
+          }
+        }
+      }
+    },
+    "Label names" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markierungsnamen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombres de etiqueta"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noms des libellés"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Etikettnavn"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标签名称"
           }
         }
       }
@@ -243458,6 +243566,40 @@
         }
       }
     },
+    "The name for %@ is too long." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Name für %@ ist zu lang."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El nombre para %@ es demasiado largo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le nom pour %@ est trop long."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navnet for %@ er for langt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@的名称过长。"
+          }
+        }
+      }
+    },
     "The named event at which the image was made." : {
       "localizations" : {
         "de" : {
@@ -252272,6 +252414,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法渲染文字叠加层。"
+          }
+        }
+      }
+    },
+    "The text written to the XMP Label field. Photo Mechanic writes color names, and Adobe Bridge writes Select, Second, Approved, Review and To Do for the first five. Labels written by either app are always recognized when reading." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Text, der in das XMP-Feld „Label“ geschrieben wird. Photo Mechanic schreibt Farbnamen, Adobe Bridge schreibt für die ersten fünf Select, Second, Approved, Review und To Do. Markierungen aus beiden Apps werden beim Lesen immer erkannt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El texto que se escribe en el campo XMP Label. Photo Mechanic escribe nombres de color y Adobe Bridge escribe Select, Second, Approved, Review y To Do para los cinco primeros. Las etiquetas escritas por cualquiera de las dos apps siempre se reconocen al leer."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le texte écrit dans le champ XMP Label. Photo Mechanic écrit les noms de couleur, et Adobe Bridge écrit Select, Second, Approved, Review et To Do pour les cinq premiers. Les libellés écrits par l’une ou l’autre app sont toujours reconnus à la lecture."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teksten som skrives til XMP-feltet Label. Photo Mechanic skriver fargenavn, og Adobe Bridge skriver Select, Second, Approved, Review og To Do for de fem første. Etiketter skrevet av begge programmene gjenkjennes alltid ved lesing."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写入 XMP Label 字段的文本。Photo Mechanic 写入颜色名称，Adobe Bridge 为前五个写入 Select、Second、Approved、Review 和 To Do。读取时始终能识别这两款应用写入的标签。"
           }
         }
       }

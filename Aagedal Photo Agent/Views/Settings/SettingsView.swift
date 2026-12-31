@@ -315,7 +315,7 @@ struct SettingsView: View {
             case .descriptionModels: ["Download models", "Local language model", "GGUF", "MLX folder", "Models Already on This Mac", "Remove Downloaded Model"] + DescriptionAssistantDownloadModel.allCases.map(\.title)
             case .developControls:
                 Self.developSlidersSubtabTerms + (AIMaskEngine.samExperimentEnabled ? Self.developMaskingModelsSubtabTerms : [])
-            case .metadata: ["Multi-Select Behavior", "Visible and required fields", "Write Behavior", "Simple", "Professional", "Custom", "Standard Images", "RAW Images", "XMP sidecars", "C2PA-Protected Images", "Variable Processing", "Initials", "List Variable Separators", "Left-to-Right Names", "From left", "Fra venstre", "Phrase", "Separator", "Before last item", "Title After", "Conditional Prefixes", "Conditional Suffixes", "Prefix", "Suffix", "Reverse Geocoding", "Place-name language", "Work offline", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName) + StructuredEditorialSection.allCases.map(\.displayName)
+            case .metadata: ["Multi-Select Behavior", "Visible and required fields", "Write Behavior", "Simple", "Professional", "Custom", "Standard Images", "RAW Images", "XMP sidecars", "C2PA-Protected Images", "Color Labels", "Label names", "Photo Mechanic", "Adobe Bridge", "Variable Processing", "Initials", "List Variable Separators", "Left-to-Right Names", "From left", "Fra venstre", "Phrase", "Separator", "Before last item", "Title After", "Conditional Prefixes", "Conditional Suffixes", "Prefix", "Suffix", "Reverse Geocoding", "Place-name language", "Work offline", "Metadata Fields", "Headline minimum length", "Description minimum length", "Reset Layout to Defaults"] + MetadataFieldID.userSelectable.map(\.displayName) + StructuredEditorialSection.allCases.map(\.displayName)
             case .keywordLists: Self.structuredKeywordsSubtabTerms + Self.approvedKeywordsSubtabTerms + Self.backupKeywordsSubtabTerms
             case .structuredPersonShown: ["Person Names", "Person Shown", "Title", "Add category names as keywords", "Alternate spellings", "Related keywords", "Import from File", "Export to File", "Clear"]
             case .quickLists: ["Quick Lists", "Metadata autocomplete", "Import / Export"]
@@ -2102,6 +2102,8 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            ColorLabelNamesSection()
 
             if settingsViewModel.metadataWritePreset == .custom {
                 Section("Standard Images") {
