@@ -1,6 +1,6 @@
 # Aagedal Photo Agent 3.0 feature guide
 
-**Status:** 3.0.0  
+**Status:** 3.0.0\
 **Last reviewed:** 2026-12-31
 
 This guide covers the new 3.0 investigation, comparison, versioning, caption, and rename
