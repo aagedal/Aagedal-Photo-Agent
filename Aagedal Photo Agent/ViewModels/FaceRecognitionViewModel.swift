@@ -3480,8 +3480,11 @@ final class FaceRecognitionViewModel {
             FolderPrioritizedPeopleMerger.slots(missionPeople: mission?.prioritizedPeople ?? [], matchRoster: roster)
                 .map { "\($0.person.knownPersonID?.uuidString ?? "")|\($0.person.name)" }
         }
-        // A scan matches when it finishes.
+        // A scan matches when it finishes. Both cleared means the folder is being switched or
+        // closed: the next folder's own team sheets and mission trigger matching when they load,
+        // so don't match the outgoing folder (or a warm-cached one) without its priorities.
         guard faceData != nil, !isScanning,
+              matchRoster != nil || folderMissionContext != nil,
               people(roster, mission) != people(matchRoster, folderMissionContext) else { return }
         applyKnownPeopleMatches()
     }
@@ -3522,7 +3525,18 @@ final class FaceRecognitionViewModel {
             data.groups[index].knownPersonID = match.personID
             data.groups[index].autoNamedFromKnownPeople = true
         }
-        commitFaceEdit(data, reportsScanRefusal: false)
+        // Names Known People gives on its own are no decision of the photographer's: ⌘Z in the
+        // review queues still takes back their latest answer (as after a team-sheet load).
+        let faceStep = lastFaceReviewStep?.id
+        let jerseyStep = canUndoReviewStepWithKeyboard ? lastReviewStep?.id : nil
+        guard commitFaceEdit(data, reportsScanRefusal: false) else { return }
+        if let faceStep, let index = faceReviewSteps.firstIndex(where: { $0.id == faceStep }) {
+            faceReviewSteps[index].revisionAfter = userEditRevision
+            faceReviewSteps[index].faceDataRevisionAfter = faceDataRevision
+        }
+        if let jerseyStep, let index = reviewSteps.firstIndex(where: { $0.id == jerseyStep }) {
+            reviewSteps[index].revisionAfter = userEditRevision
+        }
     }
 
     func matchKnownPeople() {
