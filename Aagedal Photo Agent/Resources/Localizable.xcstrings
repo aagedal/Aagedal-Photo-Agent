@@ -63039,6 +63039,40 @@
         }
       }
     },
+    "Colour labels are written with Photo Mechanic's names (Red, Yellow …). If you use Adobe Bridge, choose its names in Settings ▸ Metadata ▸ General ▸ Color Labels." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Farbmarkierungen werden mit den Namen von Photo Mechanic geschrieben (Red, Yellow …). Wenn du Adobe Bridge verwendest, wähle dessen Namen unter Einstellungen ▸ Metadaten ▸ Allgemein ▸ Farbmarkierungen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las etiquetas de color se escriben con los nombres de Photo Mechanic (Red, Yellow…). Si usas Adobe Bridge, elige sus nombres en Ajustes ▸ Metadatos ▸ General ▸ Etiquetas de color."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les libellés de couleur sont écrits avec les noms de Photo Mechanic (Red, Yellow…). Si vous utilisez Adobe Bridge, choisissez ses noms dans Réglages ▸ Métadonnées ▸ Général ▸ Libellés de couleur."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fargeetiketter skrives med Photo Mechanics navn (Red, Yellow …). Bruker du Adobe Bridge, velg navnene derfra i Innstillinger ▸ Metadata ▸ Generelt ▸ Fargeetiketter."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "颜色标签以 Photo Mechanic 的名称写入（Red、Yellow…）。如果你使用 Adobe Bridge，请在“设置”▸“元数据”▸“通用”▸“颜色标签”中选择它的名称。"
+          }
+        }
+      }
+    },
     "Columns" : {
       "localizations" : {
         "de" : {
@@ -65638,6 +65672,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "确认 iCloud 裁剪同步"
+          }
+        }
+      }
+    },
+    "Confirm names, possible matches and merges with the keyboard. Known People learns from your \"no\" answers." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bestätige Namen, mögliche Treffer und Zusammenführungen mit der Tastatur. Bekannte Personen lernt aus deinen „Nein“-Antworten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirma nombres, posibles coincidencias y fusiones con el teclado. Personas conocidas aprende de tus respuestas «no»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirmez les noms, les correspondances possibles et les fusions au clavier. Personnes connues apprend de vos réponses « non »."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bekreft navn, mulige treff og sammenslåinger med tastaturet. Kjente personer lærer av «nei»-svarene dine."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用键盘确认姓名、可能的匹配和合并。“已知人物”会从你的“否”回答中学习。"
           }
         }
       }
@@ -129600,6 +129668,40 @@
         }
       }
     },
+    "Keep team sheets in a Teams library, set up a match in a few clicks and get players suggested from shirt numbers." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwalte Mannschaftslisten in einer Teams-Bibliothek, richte ein Spiel mit wenigen Klicks ein und lass dir Spieler anhand der Rückennummern vorschlagen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guarda las alineaciones en una biblioteca de equipos, configura un partido en pocos clics y recibe jugadores sugeridos por su dorsal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gardez les feuilles d'équipe dans une bibliothèque d'équipes, configurez un match en quelques clics et obtenez des joueurs suggérés d'après les numéros de maillot."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ha laglister i et lagbibliotek, sett opp en kamp med noen få klikk og få spillere foreslått ut fra draktnumre."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在球队库中保存球队名单，几下点击即可设置比赛，并根据球衣号码推荐球员。"
+          }
+        }
+      }
+    },
     "Keep the face here and name the group:" : {
       "localizations" : {
         "de" : {
@@ -173197,6 +173299,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Photo Agent 不会检查自定义文件。请选择包含带 JSON 输出的 Whisper 滤镜的 FFmpeg 构建版本，以及与之兼容的 Whisper 模型。不会下载任何内容。"
+          }
+        }
+      }
+    },
+    "Photo Agent now speaks Norwegian, German, French, Spanish and Chinese. Metadata written to photos is never translated." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photo Agent gibt es jetzt auf Norwegisch, Deutsch, Französisch, Spanisch und Chinesisch. In Fotos geschriebene Metadaten werden nie übersetzt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photo Agent ya está disponible en noruego, alemán, francés, español y chino. Los metadatos escritos en las fotos nunca se traducen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photo Agent est désormais disponible en norvégien, allemand, français, espagnol et chinois. Les métadonnées écrites dans les photos ne sont jamais traduites."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photo Agent finnes nå på norsk, tysk, fransk, spansk og kinesisk. Metadata som skrives til bilder, oversettes aldri."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photo Agent 现已支持挪威语、德语、法语、西班牙语和中文。写入照片的元数据永远不会被翻译。"
           }
         }
       }
@@ -230389,6 +230525,40 @@
         }
       }
     },
+    "Teams and matches" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teams und Spiele"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Equipos y partidos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Équipes et matchs"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lag og kamper"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "球队与比赛"
+          }
+        }
+      }
+    },
     "Teams and updates submitted by your AI client will appear here for review." : {
       "localizations" : {
         "de" : {
@@ -285739,6 +285909,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的姓名首字母，在“设置”→“元数据”→“变量处理”中设定。未设定时为空。也可用于关键字，例如 {initials}{date:yyMMdd}。"
+          }
+        }
+      }
+    },
+    "Your language" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Sprache"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu idioma"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre langue"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ditt språk"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的语言"
           }
         }
       }

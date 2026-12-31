@@ -75,6 +75,12 @@ struct WhatsNewContent: View {
     }
 
     private let items: [Item] = [
+        Item(symbol: "globe", title: String(localized: "Your language"),
+             detail: String(localized: "Photo Agent now speaks Norwegian, German, French, Spanish and Chinese. Metadata written to photos is never translated.")),
+        Item(symbol: "person.crop.rectangle.stack", title: String(localized: "Face review"),
+             detail: String(localized: "Confirm names, possible matches and merges with the keyboard. Known People learns from your \"no\" answers.")),
+        Item(symbol: "sportscourt", title: String(localized: "Teams and matches"),
+             detail: String(localized: "Keep team sheets in a Teams library, set up a match in a few clicks and get players suggested from shirt numbers.")),
         Item(symbol: "text.bubble", title: String(localized: "Caption Workspace"),
              detail: String(localized: "Work through a folder field by field with checks, Save & Next and Copy Previous.")),
         Item(symbol: "waveform", title: String(localized: "Voice memos"),
@@ -94,6 +100,7 @@ struct WhatsNewContent: View {
         String(localized: "Develop Save writes to the Export Location folder (for example Edited_JPEG) and never overwrites a file."),
         String(localized: "SFTP never worked. Existing SFTP servers are flagged with a one-click switch to FTPS."),
         String(localized: "Choose which metadata fields show, and in what order, in Settings ▸ Metadata."),
+        String(localized: "Colour labels are written with Photo Mechanic's names (Red, Yellow …). If you use Adobe Bridge, choose its names in Settings ▸ Metadata ▸ General ▸ Color Labels."),
         String(localized: "If you sync through iCloud, update every Mac to 3.0."),
     ]
 

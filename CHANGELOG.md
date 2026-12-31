@@ -67,6 +67,9 @@ If you sync through iCloud, update every Mac to 3.0. See [known limitations](doc
 - The expanded face view has a match row: pick Team 1 and Team 2 (or a start list) from a searchable list, or create a team by typing its name. Sharpness and Sort Groups moved to the window toolbar. The sidebar hides while the expanded face view is open (#189, #191).
 - Teams have a Women, Men or Mixed category instead of carrying it in the name. New metadata variables {team1}, {team2}, {match} and {teamCategory} insert the current match (#189).
 - In the review queues, a click on a card's pictures selects it and a double-click opens the photo. Confirming answers is faster in large folders (#191).
+- Picking teams or editing a team sheet no longer takes away Command-Z in the review queues when Known People names groups again, and switching folders no longer matches Known People before the new folder's team sheets have loaded.
+- Approving a team update from an automation client keeps a category or emblem you set while it was waiting, unless the update changes them.
+- What's New mentions the new languages, face review, Teams and the colour label names.
 
 ## 3.0.0-rc.3 — 2026-12-30
 
