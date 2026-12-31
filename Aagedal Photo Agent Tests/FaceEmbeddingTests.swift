@@ -3764,4 +3764,103 @@ struct PersonShownWriteStatusTests {
         model.faceData?.groups[0].name = "Alicia"
         #expect(model.personShownWriteStatus(images: images).pendingPhotoCount == 1)
     }
+
+    /// The jersey review queue is rebuilt several times for each Enter (key handling, the next
+    /// focus, the body, the unlisted counts), so one rebuild has to stay well under a frame.
+    @Test func jerseyReviewQueueStaysCheapForThousandsOfNumbers() {
+        var numbers: [NumberDetection] = []
+        for photo in 0..<1_500 {
+            for slot in 0..<2 {
+                var detection = NumberDetection(imageURL: folder.appendingPathComponent("IMG_\(photo).jpg"),
+                                                number: (photo + slot * 11) % 99, numberConfidence: 1,
+                                                boundingBox: CGRect(x: Double(slot) * 0.5, y: 0, width: 0.1, height: 0.1))
+                detection.resolvedPlayerName = "Player \(detection.number)"
+                numbers.append(detection)
+            }
+        }
+        var folderData = data([], [])
+        folderData.numberDetections = numbers
+        let model = FaceRecognitionViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine(), faceModelAvailability: .available)
+        model.faceData = folderData
+        var count = 0
+        let rebuild = ContinuousClock().measure { count = model.sportsReviewItems.count }
+        print("Jersey review queue timing: one rebuild \(rebuild)")
+        #expect(count == 3_000)
+        #expect(rebuild < .milliseconds(250))
+    }
+
+    /// The fast path must give exactly what Foundation's standardization gives.
+    @Test func standardizedPathMatchesFoundation() throws {
+        let existingPrivate = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        let paths = [
+            "/Users/me/Pictures/2026/IMG_0001.CR3", "/Volumes/Card/DCIM/100/IMG 1.jpg",
+            "/Users/me/./Pictures/a.jpg", "/Users/me/Pictures/../Desktop/b.jpg", "/Users/me//c.jpg",
+            "/Users/me/.hidden/d.jpg", "/Users/me/Pictures/.e.jpg", "/private/tmp/f.jpg", "/tmp/g.jpg",
+            existingPrivate.appendingPathComponent("h.jpg").path, "/Users/me/Pictures/Måke ø/i.jpg",
+            "/Users/me/Pictures/folder/", "/",
+        ]
+        for path in paths {
+            let url = URL(fileURLWithPath: path)
+            #expect(StandardizedPath.of(url) == url.standardizedFileURL.path, "\(path)")
+        }
+        let relative = URL(fileURLWithPath: "sub/j.jpg", relativeTo: URL(fileURLWithPath: "/Users/me/"))
+        #expect(StandardizedPath.of(relative) == relative.standardizedFileURL.path)
+        let tilde = try #require(URL(string: "file:///~/k.jpg"))
+        #expect(StandardizedPath.of(tilde) == tilde.standardizedFileURL.path)
+    }
+
+    /// A big event folder: 3,000 photos, 6,000 faces, 400 named people. The status is read on
+    /// every render of the face bar and the Write Names buttons, and recomputed after every face
+    /// edit, so it has to stay far below a frame once memoized and well under one when not.
+    @Test func statusStaysCheapForThousandsOfFaces() {
+        let groupIDs = (0..<600).map { _ in UUID() }
+        var faces: [DetectedFace] = []
+        for photo in 0..<3_000 {
+            for slot in 0..<2 {
+                faces.append(face("IMG_\(photo).jpg", group: groupIDs[(photo * 7 + slot * 13) % groupIDs.count]))
+            }
+        }
+        var facesByGroup: [UUID: [DetectedFace]] = [:]
+        for f in faces { facesByGroup[f.groupID!, default: []].append(f) }
+        let groups = groupIDs.enumerated().compactMap { index, id -> FaceGroup? in
+            guard let members = facesByGroup[id] else { return nil }
+            let applied = index.isMultiple(of: 2)
+                ? Dictionary(members.map { ($0.imageURL.lastPathComponent, "Person \(index)") }, uniquingKeysWith: { a, _ in a })
+                : nil
+            return group(id, index < 400 ? "Person \(index)" : nil, faces: members, applied: applied)
+        }
+        let folderData = data(faces, groups)
+        let images = (0..<3_000).map { ImageFile(url: folder.appendingPathComponent("IMG_\($0).jpg")) }
+        let clock = ContinuousClock()
+
+        let availablePaths = Set(images.map { $0.url.standardizedFileURL.path })
+        var status = FaceRecognitionViewModel.PersonShownWriteStatus.empty
+        let compute = clock.measure {
+            status = FaceRecognitionViewModel.personShownWriteStatus(for: folderData, availablePaths: availablePaths)
+        }
+        #expect(status.namedPeopleCount == 400)
+        #expect(status.pendingPhotoCount > 0 && status.writtenPhotoCount > 0)
+
+        let model = FaceRecognitionViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine(), faceModelAvailability: .available)
+        model.faceData = folderData
+        let firstRead = clock.measure { _ = model.personShownWriteStatus(images: images) }
+        let memoizedReads = clock.measure {
+            for _ in 0..<100 { _ = model.personShownWriteStatus(images: images) }
+        }
+        // Confirming a review card commits a face edit, which also plans Person Shown
+        // corrections over the whole folder on the main actor.
+        var confirmed = folderData
+        confirmed.faces[0].confirmedGroupID = confirmed.faces[0].groupID
+        var proposal: PersonShownUpdateProposal?
+        let plan = clock.measure {
+            proposal = PersonShownCorrectionPlanner.proposal(before: folderData, after: confirmed)
+        }
+        #expect(proposal == nil)
+        print("PersonShownWriteStatus timing: compute \(compute), first read \(firstRead), memoized read \(memoizedReads / 100), correction plan \(plan)")
+        #expect(plan < .milliseconds(250))
+        #expect(model.personShownWriteStatus(images: images) == status)
+        // Loose bounds so a busy CI runner does not fail it; the printed numbers are the point.
+        #expect(compute < .milliseconds(250))
+        #expect(memoizedReads / 100 < .milliseconds(5))
+    }
 }

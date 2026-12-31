@@ -230,7 +230,7 @@ final class FaceRecognitionViewModel {
         if let cache = personShownWriteStatusCache, cache.faceRevision == faceDataRevision, cache.imagesKey == imagesKey {
             return cache.status
         }
-        let availablePaths = Set(images.map { $0.url.standardizedFileURL.path })
+        let availablePaths = Set(images.map { StandardizedPath.of($0.url) })
         let status = Self.personShownWriteStatus(for: data, availablePaths: availablePaths)
         personShownWriteStatusCache = (faceDataRevision, imagesKey, status)
         return status
@@ -240,18 +240,40 @@ final class FaceRecognitionViewModel {
     /// when the photo is in `availablePaths` and the name Append would write for the group is not
     /// the one recorded as written to that photo.
     nonisolated static func personShownWriteStatus(for data: FolderFaceData, availablePaths: Set<String>) -> PersonShownWriteStatus {
-        let groupsByID = Dictionary(data.groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // The name Write Names would write for each group, worked out once rather than per face;
+        // the first group with an ID wins, as in a uniquing dictionary.
+        var seenGroupIDs: Set<UUID> = []
+        var appliedNames: [UUID: (group: FaceGroup, name: String)] = [:]
+        for group in data.groups where seenGroupIDs.insert(group.id).inserted {
+            guard !group.isExcludedFromPersonShown,
+                  let rawName = group.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !rawName.isEmpty,
+                  let appliedName = splitPersonNames(rawName).first else { continue }
+            appliedNames[group.id] = (group, appliedName)
+        }
+        guard !appliedNames.isEmpty else { return PersonShownWriteStatus() }
+
+        // Faces share photos: each photo's path is resolved once.
+        let folderPath = StandardizedPath.of(data.folderURL)
+        var pathByURL: [URL: String] = [:]
+        func photoPath(_ url: URL) -> String {
+            if let path = pathByURL[url] { return path }
+            // As `currentPhotoURL`: a photo outside the folder is looked for in it by name.
+            let path = StandardizedPath.of(url.deletingLastPathComponent()) == folderPath
+                ? StandardizedPath.of(url)
+                : StandardizedPath.of(data.folderURL.appendingPathComponent(url.lastPathComponent))
+            pathByURL[url] = path
+            return path
+        }
+
         var names: Set<String> = []
         var namedPhotos: Set<String> = []
         var pendingPhotos: Set<String> = []
         for face in data.faces {
-            let path = currentPhotoURL(face.imageURL, in: data.folderURL).standardizedFileURL.path
-            guard availablePaths.contains(path),
-                  let groupID = face.groupID,
-                  let group = groupsByID[groupID], !group.isExcludedFromPersonShown,
-                  let rawName = group.name?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !rawName.isEmpty,
-                  let appliedName = splitPersonNames(rawName).first else { continue }
+            guard let groupID = face.groupID, let entry = appliedNames[groupID] else { continue }
+            let (group, appliedName) = entry
+            let path = photoPath(face.imageURL)
+            guard availablePaths.contains(path) else { continue }
             names.insert(appliedName.lowercased())
             namedPhotos.insert(path)
             let filename = (path as NSString).lastPathComponent
@@ -364,10 +386,6 @@ final class FaceRecognitionViewModel {
         // Large folders take longer to go through; keep that a small share of the time.
         let now = ContinuousClock.now
         nextLiveNumberUpdate = now + max(.seconds(2), (now - start) * 20)
-    }
-
-    private func arrival(of group: SportsReviewPhotoGroup) -> Int {
-        numberArrivals[group.imageURL.standardizedFileURL.path] ?? 0
     }
 
     /// Every jersey number found in this folder, matched to a player or not.
@@ -538,7 +556,7 @@ final class FaceRecognitionViewModel {
     /// frame always appear together in the review queue.
     struct SportsReviewPhotoGroup: Identifiable {
         /// A photo can be listed twice: with its matched numbers, and later with the others.
-        var id: String { (isOnTeamSheet ? "" : "unlisted:") + imageURL.standardizedFileURL.path }
+        var id: String { (isOnTeamSheet ? "" : "unlisted:") + StandardizedPath.of(imageURL) }
         let imageURL: URL
         let items: [SportsReviewItem]
         var isOnTeamSheet = true
@@ -705,7 +723,7 @@ final class FaceRecognitionViewModel {
     var sportsReviewPhotoGroups: [SportsReviewPhotoGroup] {
         let all = allSportsReviewPhotoGroups
         guard let reviewPhotoScope else { return all }
-        return all.filter { reviewPhotoScope.contains($0.imageURL.standardizedFileURL.path) }
+        return all.filter { reviewPhotoScope.contains(StandardizedPath.of($0.imageURL)) }
     }
 
     /// The jersey numbers to review in every photo, whatever the browser's filters.
@@ -728,7 +746,7 @@ final class FaceRecognitionViewModel {
             }
             return SportsReviewItem(detection: det, reason: .notOnTeamSheet)
         }
-        return Dictionary(grouping: items) { $0.detection.imageURL.standardizedFileURL.path }.values
+        return Dictionary(grouping: items) { StandardizedPath.of($0.detection.imageURL) }.values
             .map { photoItems in
                 SportsReviewPhotoGroup(
                     imageURL: photoItems[0].detection.imageURL,
@@ -739,12 +757,16 @@ final class FaceRecognitionViewModel {
                     isOnTeamSheet: false
                 )
             }
-            .sorted { lhs, rhs in
-                let (lhsArrival, rhsArrival) = (arrival(of: lhs), arrival(of: rhs))
-                if lhsArrival != rhsArrival { return lhsArrival < rhsArrival }
-                let order = lhs.imageURL.lastPathComponent.localizedStandardCompare(rhs.imageURL.lastPathComponent)
-                return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
+            .map { group in
+                let path = StandardizedPath.of(group.imageURL)
+                return (group: group, path: path, arrival: numberArrivals[path] ?? 0, name: group.imageURL.lastPathComponent)
             }
+            .sorted { lhs, rhs in
+                if lhs.arrival != rhs.arrival { return lhs.arrival < rhs.arrival }
+                let order = lhs.name.localizedStandardCompare(rhs.name)
+                return order == .orderedSame ? lhs.path < rhs.path : order == .orderedAscending
+            }
+            .map(\.group)
     }
 
     /// How often each number nobody wears was found, for rejecting a repeated misread at once.
@@ -789,11 +811,10 @@ final class FaceRecognitionViewModel {
         var photoRank: [String: Int] = [:]
         for det in faceData?.numberDetections ?? []
         where det.resolvedPlayerName?.isEmpty == false || ambiguousIDs.contains(det.id) {
-            photoRank[det.imageURL.standardizedFileURL.path, default: 1] = min(
-                photoRank[det.imageURL.standardizedFileURL.path, default: 1], rank(det)
-            )
+            let key = StandardizedPath.of(det.imageURL)
+            photoRank[key, default: 1] = min(photoRank[key, default: 1], rank(det))
         }
-        let grouped = Dictionary(grouping: items) { $0.detection.imageURL.standardizedFileURL.path }
+        let grouped = Dictionary(grouping: items) { StandardizedPath.of($0.detection.imageURL) }
         return grouped.compactMap { _, groupItems -> SportsReviewPhotoGroup? in
             guard let firstURL = groupItems.first?.detection.imageURL else { return nil }
             let sortedItems = groupItems.sorted { lhs, rhs in
@@ -810,16 +831,20 @@ final class FaceRecognitionViewModel {
             }
             return SportsReviewPhotoGroup(imageURL: firstURL, items: sortedItems)
         }
-        .sorted { lhs, rhs in
-            let (lhsArrival, rhsArrival) = (arrival(of: lhs), arrival(of: rhs))
-            if lhsArrival != rhsArrival { return lhsArrival < rhsArrival }
-            let lPriority = photoRank[lhs.id] ?? 1
-            let rPriority = photoRank[rhs.id] ?? 1
-            if lPriority != rPriority { return lPriority < rPriority }
-            let nameOrder = lhs.imageURL.lastPathComponent.localizedStandardCompare(rhs.imageURL.lastPathComponent)
-            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
-            return lhs.id < rhs.id
+        // Sort keys worked out once per photo, not once per comparison.
+        .map { group in
+            let path = StandardizedPath.of(group.imageURL)
+            return (group: group, path: path, arrival: numberArrivals[path] ?? 0,
+                    priority: photoRank[path] ?? 1, name: group.imageURL.lastPathComponent)
         }
+        .sorted { lhs, rhs in
+            if lhs.arrival != rhs.arrival { return lhs.arrival < rhs.arrival }
+            if lhs.priority != rhs.priority { return lhs.priority < rhs.priority }
+            let nameOrder = lhs.name.localizedStandardCompare(rhs.name)
+            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            return lhs.path < rhs.path
+        }
+        .map(\.group)
     }
 
     /// Flat review queue in grouped-by-photo order so keyboard navigation steps through all

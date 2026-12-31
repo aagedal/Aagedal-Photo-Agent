@@ -57,17 +57,31 @@ nonisolated enum PersonShownCorrectionPlanner {
         }
         let beforeGroups = Dictionary(before.groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let afterGroups = Dictionary(after.groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // Groups whose shown name this edit changed. A photo keeping the same groups, none of
+        // them among these, has nothing to correct, which is most photos after most edits.
+        var renamedGroupIDs: Set<UUID> = []
+        for (id, group) in afterGroups where shownName(group) != shownName(beforeGroups[id]) {
+            renamedGroupIDs.insert(id)
+        }
 
+        // Faces share photos and both snapshots share URLs, so each URL is standardized once.
+        var keyByURL: [URL: String] = [:]
+        func photoKey(_ url: URL) -> String {
+            if let key = keyByURL[url] { return key }
+            let key = StandardizedPath.of(url)
+            keyByURL[url] = key
+            return key
+        }
         var photoURLs: [String: URL] = [:]
         var beforeByPhoto: [String: Set<UUID>] = [:]
         var afterByPhoto: [String: Set<UUID>] = [:]
         for face in before.faces {
-            let key = face.imageURL.standardizedFileURL.path
+            let key = photoKey(face.imageURL)
             photoURLs[key] = photoURLs[key] ?? face.imageURL
             if let groupID = face.groupID { beforeByPhoto[key, default: []].insert(groupID) }
         }
         for face in after.faces {
-            let key = face.imageURL.standardizedFileURL.path
+            let key = photoKey(face.imageURL)
             photoURLs[key] = face.imageURL
             if let groupID = face.groupID { afterByPhoto[key, default: []].insert(groupID) }
         }
@@ -76,9 +90,10 @@ nonisolated enum PersonShownCorrectionPlanner {
         var appliedNameUpdates: AppliedPersonShownChanges = [:]
         for key in photoURLs.keys.sorted() {
             guard let url = photoURLs[key] else { continue }
-            let filename = url.lastPathComponent
             let beforeIDs = beforeByPhoto[key] ?? []
             let afterIDs = afterByPhoto[key] ?? []
+            if beforeIDs == afterIDs, renamedGroupIDs.isDisjoint(with: afterIDs) { continue }
+            let filename = url.lastPathComponent
             let shownAfter = Set(afterIDs.compactMap { shownName(afterGroups[$0]) })
 
             // Names this app wrote into this photo for a group present before the edit.
