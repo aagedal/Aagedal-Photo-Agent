@@ -4,7 +4,75 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+## 3.0.0 — 2026-12-31
+
+Photo Agent 3.0 is a large update for 2.x users. **Back up first:** 3.0 replaces 2.x, shares its
+data, and older versions may not understand data written by 3.0. Export Known People, templates
+and keyword lists from Settings, or copy `~/Library/Application Support/Aagedal Photo Agent/`.
+If you sync through iCloud, update every Mac to 3.0. See [known limitations](docs/limitations-3.0.md).
+
+### Highlights
+
+- Before updating from 2.x, back up: 3.0 shares your data and older versions may not read what it writes. Export Known People, templates and keyword lists from Settings. If you sync through iCloud, update every Mac.
+- Now in Norwegian (Bokmål), German, French, Spanish and Simplified Chinese as well as English. Metadata written to photos is never translated.
+- Faces: a review queue for confirming names, possible matches and merges with the keyboard. Known People names groups instead of merging them and learns from your "no" answers.
+- Sports: a Teams library with team sheets and emblems, match setup in a few clicks, players suggested from shirt numbers, and Person Names linked to Known People and teams.
+- Caption Workspace: work through a folder with a field navigator, validation, Save & Next, Write & Next, Copy Previous and Fix Next Issue.
+- Voice memos: Sony camera voice memos stay paired with their photos, play in Caption, and can be transcribed on this Mac with Apple Speech or Whisper, one photo or a batch at a time.
+- Dictate a description with Apple Speech or Whisper, in any language Apple dictation supports. The text goes in at the cursor.
+- Image Analysis: pixel views, metadata and content-credential inspection, annotations and measurement, timeline and map context with sun direction, and PDF reports.
+- Compare two photos side by side, stacked or with a wipe, and keep named Develop versions of a photo.
+- Batch Rename with reusable recipes; RAW+JPEG pairs, XMP sidecars and voice memos keep their names together.
+- Import photos and videos from Instagram and X posts with the original and its source kept alongside.
+- Extract full-resolution stills from videos, with frame timecode markers and 16-bit JPEG XL output.
+- Text watermarks, several structured keyword lists at once, and IPTC Media Topics in all published languages.
+- Keyboard shortcut editor with a live keyboard preview, and search in Settings.
+- Smaller conveniences: type exact values into Develop sliders, eject the memory card when an import finishes, and see roughly how long an import has left.
+- Face blurs (Anonymizer) are kept in every export, upload, preview and drag-out, and a render that cannot apply them is refused.
+- FTP uploads use a temporary name until complete, retry only what failed, and explain each failure. New servers default to FTPS; SFTP was never supported and old SFTP profiles are flagged.
+- Paste IPTC, templates and Develop paste now reach RAW files through their XMP sidecar, and RAW+JPEG pairs keep separate develop settings.
+- Hundreds of reliability and speed fixes across browsing, metadata saving, Develop, export, import and quitting, so edits land on the right photo and are never silently lost.
+- Experimental: read-only local automation for MCP clients, and C2PA signing (still a preview).
+
+### Changes for 2.x users
+
+- Face scans default to **Fast**, which scans each photo once. For group shots with small or turned faces, choose **Thorough** under Settings ▸ Face Recognition ▸ Scan Mode.
+- Develop **Save** writes into the Export Location folder (by default a sub-folder named after the format, such as `Edited_JPEG`) instead of `Edited/`, and never overwrites a file.
+- SFTP servers were never supported (macOS's built-in `curl` has no SFTP). Existing SFTP profiles are flagged with a one-click switch to FTPS.
+- Your metadata panel keeps showing every field it showed in 2.x. New fields can be hidden in Settings ▸ Metadata.
+- Colour labels are written with Photo Mechanic's names (Red, Yellow, Green, Blue, Purple) instead of Adobe Bridge's (Select, Second, Approved, Review, To Do). Labels from either app still read as the right colour. If you work with Bridge, choose the Adobe Bridge names in Settings ▸ Metadata ▸ General ▸ Color Labels, or Bridge shows the labels as white.
+- If you used a 3.0 beta and never changed which metadata fields show, the panel now shows every field. Hide the ones you don't use in Settings ▸ Metadata.
+
+### Not in 3.0
+
+- Deadline Workspace moves to 3.1. Normal FTP/FTPS upload is unchanged.
+- The Description Assistant (AI grammar, wording and captions from the image, and its model downloads) moves to 3.1. Dictating a description is unchanged.
+
+### Changes since 3.0.0-rc.3
+
 - The app is now available in Norwegian (Bokmål), German, French, Spanish and Simplified Chinese, in addition to English. It follows your macOS language order by default. Choose another language in Settings › General › Language (restart required), or per app in System Settings › General › Language & Region. Only the interface changes; metadata written to photos, keyword lists, Person Names and file names are never translated.
+- Settings that follow the system language (the caption language before you pick one, IPTC Media Topics and geocoded place names) follow your Mac's language order, not the app's language, so changing the app's language never changes what is written to photos.
+- Colour labels are now written with Photo Mechanic's names (Red, Yellow, Green, Blue, Purple, Cyan, Brown, Trash) by default. Settings › Metadata › General › Color Labels switches to Adobe Bridge's names (Select, Second, Approved, Review, To Do) or your own. Labels written by either app are still read as the right colour, as are Photo Mechanic's older Winner … Extras names (#188).
+- "Not ‹Name›" on a face tells Known People that the face is not that person. Look-alikes, such as teammates with the same hair and kit, are then no longer named as that person. "No" answers in the face review queue are remembered the same way, and a person's Known People page lists the rejected faces so they can be removed (#178).
+- Automatic face grouping is stricter, so look-alike teammates are less often put in one group. It applies to new scans and rescans (#177).
+- Move to New Group and Name… (Shift-Command-G) moves the selected faces to a new group and opens its name field (#177).
+- Describing a photo by voice is quicker: recording starts when the dictation strip opens above the microphone button, Return inserts the text at the cursor instead of replacing the description, and Esc cancels. Whisper dictation works again, and every language Apple dictation supports can be chosen (#179).
+- Applying a Develop Template or pasting Develop settings from a RAW file onto a JPEG (or the other way round) no longer leaves the Temperature and Tint sliders without effect (#180).
+- Correcting a number in the jersey review queue always saves. Deleting face data keeps the match setup and number corrections, and jersey data can be deleted separately from face data (#181).
+- Face management: Match Setup is in the toolbar, the preview (eye) button is gone (Space and double-click still preview), and while a review queue is open the external clean feed shows the photo being reviewed (#182).
+- Scanning faces and jerseys together no longer asks for confirmation first.
+- Review queues keep their order while you work and stay on the next item after a decision. L moves a question to the end of the queue for now, and P names a player who wears a number nobody on the team sheet has. The face review queue marks the group a "Yes" would change, and team-sheet players are suggested ahead of other Known People (#183).
+- Teams can have an emblem (up to three colours in one of twelve flag layouts), shown in the team lists, Match Setup and the jersey queue. The Teams manager is larger, and pending team imports show a badge instead of a Review Imports button (#183).
+- The face review queue offers players whose shirt numbers are in the photo as answers (keys 2–4), shows a larger preview of any face when the pointer rests on it, and shows more around each face (#184).
+- The expanded face view shows how many photos still need names written to Person Shown, and has its own Write Names button. "Append Names" is now called "Write Names" (#187, #191).
+- The expanded face view has a match row: pick Team 1 and Team 2 (or a start list) from a searchable list, or create a team by typing its name. Sharpness and Sort Groups moved to the window toolbar. The sidebar hides while the expanded face view is open (#189, #191).
+- Teams have a Women, Men or Mixed category instead of carrying it in the name. New metadata variables {team1}, {team2}, {match} and {teamCategory} insert the current match (#189).
+- In the review queues, a click on a card's pictures selects it and a double-click opens the photo. Confirming answers is faster in large folders (#191).
+- Picking teams or editing a team sheet no longer takes away Command-Z in the review queues when Known People names groups again, and switching folders no longer matches Known People before the new folder's team sheets have loaded.
+- Approving a team update from an automation client keeps a category or emblem you set while it was waiting, unless the update changes them.
+- What's New mentions the new languages, face review, Teams and the colour label names.
+- The Description Assistant is hidden until 3.1: the wand beside Description, Improve Descriptions with AI…, its two Settings pages, and the vision model in Advanced Auto Draft. Dictating a description still works, and downloaded models and presets are kept.
+- The language of the "From left:" phrase is now chosen under Settings › Metadata › Variables › Left-to-Right Names.
 
 ## 3.0.0-rc.3 — 2026-12-30
 

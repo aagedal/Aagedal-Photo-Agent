@@ -40,16 +40,17 @@ struct ReverseGeocodeLanguageTests {
         #expect(Set(cases).count == cases.count)
     }
 
-    @Test("locale resolves system to the auto-updating locale and a code to a fixed locale")
+    @Test("locale resolves system to the Mac's language and a code to a fixed locale")
     func localeMapping() {
-        #expect(ReverseGeocodeLanguage.system.locale == Locale.autoupdatingCurrent)
+        // The Mac's language order, never the App Language override.
+        #expect(ReverseGeocodeLanguage.system.locale == SystemLanguages.locale)
         #expect(ReverseGeocodeLanguage.language("nb").locale == Locale(identifier: "nb"))
     }
 
-    @Test("Online geocoder locale is nil for system, concrete for a language")
+    @Test("Online geocoder locale is the Mac's language for system, concrete for a language")
     func onlineGeocoderLocale() {
-        // nil tells MapKit to use the device locale; a code pins the output language.
-        #expect(ReverseGeocodeLanguage.system.preferredLocaleForOnlineGeocoder == nil)
+        // nil would follow the App Language override, so system passes the Mac's language.
+        #expect(ReverseGeocodeLanguage.system.preferredLocaleForOnlineGeocoder == SystemLanguages.locale)
         #expect(ReverseGeocodeLanguage.language("de").preferredLocaleForOnlineGeocoder == Locale(identifier: "de"))
     }
 

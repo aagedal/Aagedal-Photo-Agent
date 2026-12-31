@@ -63,6 +63,28 @@ nonisolated enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The Mac's own language order, for data-language defaults (caption language, IPTC Media
+/// Topics, geocoded place names). `Locale.preferredLanguages` can't be used for those: the
+/// App Language override (and the per-app choice in System Settings) replaces it for the
+/// whole process, which would make text written into photos follow the interface language.
+nonisolated enum SystemLanguages {
+    static var preferred: [String] {
+        let value = CFPreferencesCopyValue(
+            "AppleLanguages" as CFString,
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        )
+        if let languages = value as? [String], !languages.isEmpty { return languages }
+        return Locale.preferredLanguages
+    }
+
+    /// A locale for the Mac's first preferred language.
+    static var locale: Locale {
+        preferred.first.map(Locale.init(identifier:)) ?? Locale.autoupdatingCurrent
+    }
+}
+
 /// Settings › General section for choosing the interface language.
 struct AppLanguageSection: View {
     @State private var selection: AppLanguage = AppLanguage.current

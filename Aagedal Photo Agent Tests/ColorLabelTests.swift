@@ -35,6 +35,19 @@ struct ColorLabelTests {
 
     // MARK: - Alias mapping
 
+    @Test("Photo Mechanic's older colour class names map to colors", arguments: [
+        ("Winner", ColorLabel.red),
+        ("Winner alt", .yellow),
+        ("Superior", .green),
+        ("Superior Alt", .blue),
+        ("Typical", .purple),
+        ("Typical alt", .cyan),
+        ("Extras", .brown)
+    ])
+    func photoMechanicClassicNames(raw: String, expected: ColorLabel) {
+        #expect(ColorLabel.fromMetadataLabel(raw) == expected)
+    }
+
     @Test("Adobe Bridge workflow names map to colors", arguments: [
         ("Select", ColorLabel.red),
         ("Second", .yellow),

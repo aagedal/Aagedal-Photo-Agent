@@ -543,7 +543,10 @@ struct SettingsView: View {
     @FocusState private var isSearchFocused: Bool
 
     private let sidebarGroups: [(title: String, sections: [SettingsSection])] = [
-        (String(localized: "General", comment: "Settings sidebar group"), [.general, .rawDecoding, .transcription, .descriptionAssistant, .descriptionModels, .developControls]),
+        (String(localized: "General", comment: "Settings sidebar group"),
+         [.general, .rawDecoding, .transcription]
+            + (DescriptionAssistantAvailability.isAvailable ? [.descriptionAssistant, .descriptionModels] : [])
+            + [.developControls]),
         (String(localized: "Library & Metadata", comment: "Settings sidebar group"), [.metadata, .keywordLists, .structuredPersonShown, .quickLists, .templates, .watermarks]),
         (String(localized: "People and Groups", comment: "Settings sidebar group"), [.faceRecognition, .knownPeople, .teams]),
         (String(localized: "Export & Publishing", comment: "Settings sidebar group"), [.locations, .format, .ftp, .webDownloads, .signing]),
@@ -2200,6 +2203,14 @@ struct SettingsView: View {
             }
 
             Section("Left-to-Right Names") {
+                if !DescriptionAssistantAvailability.isAvailable {
+                    // The Description Assistant, where this is otherwise chosen, is hidden.
+                    Picker("Language", selection: $captionLanguage) {
+                        ForEach(DescriptionAssistantLanguage.allCases) { language in
+                            Text(language.displayName).tag(language)
+                        }
+                    }
+                }
                 let standard = CaptionNameListStyle(language: captionLanguage)
                 let style = CaptionNameListStyle(
                     language: captionLanguage,
@@ -2211,9 +2222,15 @@ struct SettingsView: View {
                 LabeledContent("Example") {
                     Text("\(style.directionPhrase) Kari Hansen, Per Olsen \(style.conjunction) Anders Bakke")
                 }
-                Text("Used when you type @lr in a caption and by the Description Assistant. Leave the fields empty to follow the assistant's caption language, now \(captionLanguage.displayName).")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Group {
+                    if DescriptionAssistantAvailability.isAvailable {
+                        Text("Used when you type @lr in a caption and by the Description Assistant. Leave the fields empty to follow the assistant's caption language, now \(captionLanguage.displayName).")
+                    } else {
+                        Text("Used when you type @lr in a caption. Leave the fields empty to use the usual words in the language above.")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
 
             Section("Conditional Prefixes & Suffixes") {

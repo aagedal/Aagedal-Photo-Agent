@@ -11,6 +11,9 @@ extension AutoDevelopVLMAdvisor {
     /// Resolves the currently configured vision-capable backend (if any) from `DescriptionAssistantModelSetup`.
     @MainActor
     static func resolveConfiguredVisionBackend() -> DescriptionAssistantBackend? {
+        // The model setup is hidden with the Description Assistant, so don't use a model the
+        // user can no longer see or change.
+        guard DescriptionAssistantAvailability.isAvailable else { return nil }
         let setup = DescriptionAssistantModelSetup.shared
         switch setup.provider {
         case .appleFoundationModels:

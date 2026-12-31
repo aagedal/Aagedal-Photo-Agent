@@ -97,13 +97,8 @@ Non-destructive RAW development with real-time Metal GPU preview:
 ### Metadata Management
 
 - Edit the app's descriptive IPTC/XMP field set, including headline, caption, keywords, people and organisations shown, ordered creators, creator contact, credit and rights, Subject/Scene Codes, Media Topics, structured Genre and PLUS Image Supplier values, precision-aware Date Created, locations, instructions, source, and GPS coordinates
-- Description Assistant: fix grammar or improve wording in Bokmål, Nynorsk or English, draft a caption
-  from the image, or dictate one, then review the suggestion before applying it. Runs on this Mac with a
-  downloaded local model (Gemma 4, Qwen3.5 or Ministral 3; Settings → Description Models shows size and RAM
-  guidance) or Apple Foundation Models on macOS 27 with Apple Intelligence.
-  [Bundled runtime details](scripts/llama/README.md)
-- Description presets: Settings → Description Assistant offers Archival, Neutral editorial, NTB-inspired, Reuters-inspired, AP-inspired, AFP-inspired, and Short caption formats. Create multiple named custom presets, or duplicate a built-in to edit its guidance. Custom names and prompts save automatically and can be renamed or deleted. Existing custom prompt text migrates to “My existing prompt.” The selected preset applies to individual and batch suggestions; language remains a separate choice and factual safeguards apply to every preset. Agency-inspired names describe formatting only. No reference photographs, extracted metadata, or sample captions are bundled.
-- Optionally append named people in left-to-right order from an existing face scan. Names and normalized face positions enter the request; the app constructs the name list deterministically. Unnamed, excluded, and out-of-date face records are omitted. Ordering refers to the upright original image, rather than a developed crop. This iteration processes one photo; immutable per-photo requests and shared model admission provide the basis for a later batch queue.
+- Dictate a description with Apple Speech or Whisper, inserted at the cursor. (The AI Description
+  Assistant is hidden until 3.1.)
 - Non-destructive editing via JSON sidecar files with explicit save
 - Copy and paste metadata between images
 - Caption Workspace for working through a folder: field navigator, validation, Save & Next, Write & Next,
@@ -259,7 +254,7 @@ Opt-in sync that keeps your library settings in step across Macs, configured in 
 
 ### Privacy
 
-- Face recognition, transcription, the Description Assistant and image analysis run on this Mac. No
+- Face recognition, transcription and image analysis run on this Mac. No
   analytics or tracking. Photos leave the Mac only through features you use, such as FTP upload; other
   network use (updates, maps and geocoding, model downloads, web imports) is listed in [PRIVACY.md](PRIVACY.md).
 - Upload and import history lives in local Application Support, is not synced and contains no

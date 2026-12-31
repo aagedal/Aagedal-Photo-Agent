@@ -1,6 +1,14 @@
 import Foundation
 import CoreGraphics
 
+/// The AI Description Assistant (grammar, wording, write from image, batch improve, the local
+/// model setup and downloads, and Auto Draft's optional vision-model guidance) is deferred to
+/// 3.1: its UI is hidden and the configured model is not used. Implementation, settings and
+/// downloaded models stay intact. Description dictation (the microphone) is separate and ships.
+nonisolated enum DescriptionAssistantAvailability {
+    static let isAvailable = false
+}
+
 nonisolated enum DescriptionAssistantAction: String, CaseIterable, Identifiable, Sendable {
     case grammar = "Correct grammar"
     case wording = "Improve wording"
@@ -39,7 +47,7 @@ nonisolated enum DescriptionAssistantLanguage: String, CaseIterable, Identifiabl
 
     /// Default before the user picks a language: the first of the Mac's preferred languages the
     /// assistant supports, otherwise English.
-    static func systemDefault(preferredLanguages: [String] = Locale.preferredLanguages) -> Self {
+    static func systemDefault(preferredLanguages: [String] = SystemLanguages.preferred) -> Self {
         for identifier in preferredLanguages {
             switch Locale(identifier: identifier).language.languageCode?.identifier {
             case "nb", "no": return .bokmal

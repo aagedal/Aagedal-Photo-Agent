@@ -75,25 +75,33 @@ struct WhatsNewContent: View {
     }
 
     private let items: [Item] = [
+        Item(symbol: "globe", title: String(localized: "Your language"),
+             detail: String(localized: "Photo Agent now speaks Norwegian, German, French, Spanish and Chinese. Metadata written to photos is never translated.")),
+        Item(symbol: "person.crop.rectangle.stack", title: String(localized: "Face review"),
+             detail: String(localized: "Confirm names, possible matches and merges with the keyboard. Known People learns from your \"no\" answers.")),
+        Item(symbol: "sportscourt", title: String(localized: "Teams and matches"),
+             detail: String(localized: "Keep team sheets in a Teams library, set up a match in a few clicks and get players suggested from shirt numbers.")),
         Item(symbol: "text.bubble", title: String(localized: "Caption Workspace"),
              detail: String(localized: "Work through a folder field by field with checks, Save & Next and Copy Previous.")),
         Item(symbol: "waveform", title: String(localized: "Voice memos"),
              detail: String(localized: "Sony voice memos stay with their photos, play in Caption and can be transcribed on this Mac.")),
-        Item(symbol: "sparkles", title: String(localized: "Description Assistant"),
-             detail: String(localized: "Fix grammar or draft a caption in Bokmål, Nynorsk or English. You review every suggestion.")),
         Item(symbol: "magnifyingglass", title: String(localized: "Image Analysis"),
              detail: String(localized: "Inspect pixels, metadata and content credentials, with map, timeline and PDF reports.")),
         Item(symbol: "square.split.2x1", title: String(localized: "Compare and named versions"),
              detail: String(localized: "Compare two photos side by side and keep alternative Develop versions of a photo.")),
         Item(symbol: "character.cursor.ibeam", title: String(localized: "Batch Rename"),
              detail: String(localized: "Reusable rename recipes that keep RAW+JPEG pairs, sidecars and voice memos together.")),
-    ]
+    ] + (DescriptionAssistantAvailability.isAvailable ? [
+        Item(symbol: "sparkles", title: String(localized: "Description Assistant"),
+             detail: String(localized: "Fix grammar or draft a caption in Bokmål, Nynorsk or English. You review every suggestion.")),
+    ] : [])
 
     private let changes = [
         String(localized: "Face scans default to Fast. Choose Thorough in Settings ▸ Face Recognition for small or turned faces."),
         String(localized: "Develop Save writes to the Export Location folder (for example Edited_JPEG) and never overwrites a file."),
         String(localized: "SFTP never worked. Existing SFTP servers are flagged with a one-click switch to FTPS."),
         String(localized: "Choose which metadata fields show, and in what order, in Settings ▸ Metadata."),
+        String(localized: "Colour labels are written with Photo Mechanic's names (Red, Yellow …). If you use Adobe Bridge, choose its names in Settings ▸ Metadata ▸ General ▸ Color Labels."),
         String(localized: "If you sync through iCloud, update every Mac to 3.0."),
     ]
 

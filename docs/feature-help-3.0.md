@@ -1,7 +1,7 @@
 # Aagedal Photo Agent 3.0 feature guide
 
-**Status:** release-candidate draft  
-**Last reviewed:** 2026-10-30
+**Status:** 3.0.0\
+**Last reviewed:** 2026-12-31
 
 This guide covers the new 3.0 investigation, comparison, versioning, caption, and rename
 workflows. It supplements the control-level hover help and accessibility hints in the app. Commands and
@@ -16,6 +16,24 @@ sidebar with brief control hints; select a category to edit its settings. Search
 category rather than jumping to an individual control. Clear the field with its clear button
 or **Escape** to restore all categories. Links from Caption and automation reviews still open
 their requested category and clear any active search.
+
+## Choose the app language
+
+Photo Agent is available in English, Norwegian (Bokmål), German, French, Spanish and Simplified
+Chinese. It follows your macOS language order by default. Choose another language in
+**Settings › General › Language** and press **Restart Now**, or set it per app in System Settings ›
+General › Language & Region. Only the interface changes: metadata written to photos, keyword lists,
+Person Names and file names never follow the interface language. (The "From left:" phrase follows the
+language chosen under **Settings › Metadata › Variables › Left-to-Right Names**.)
+
+## Choose colour label names
+
+Colour labels are stored in XMP as text. Photo Agent writes Photo Mechanic's names (Red, Yellow,
+Green, Blue, Purple, Cyan, Brown, Trash) by default. If you also use Adobe Bridge with its default
+labels, choose **Adobe Bridge** under **Settings › Metadata › General › Color Labels** (Select,
+Second, Approved, Review, To Do), or Bridge shows the labels as white. You can also type your own
+names. Labels written by either app, or with your own names, are read as the right colour; the
+label is rewritten with the active names the next time that photo's metadata is saved.
 
 ## Open a focused workspace
 
@@ -162,27 +180,6 @@ variables straight away; IPTC fields are unchanged. **Cancel Transcription** in 
 Drafts already saved remain available in Caption, even if the
 batch fails or is cancelled. An uncertain save stops the remaining photos and requires inspection
 before retrying. The current empty transcript panel reloads a saved batch draft without replacing an existing transcript.
-
-## Improve descriptions with a local model
-
-Open the wand beside **Description**, or use batch description improvement for a fixed
-selection. Choose **Settings → Description Assistant → Provider**:
-
-- **Local GGUF / MLX model** downloads or selects local weights; Gemma 4 12B is the
-  recommended download. Existing local model choices remain saved when switching providers.
-- **Apple Foundation Models** uses Apple’s on-device model on macOS 27 or later, without
-  a Photo Agent model download. It requires an eligible Mac, Apple Intelligence enabled,
-  and Apple’s model ready. Use **Check Availability** after changing Apple Intelligence
-  settings. Supported caption languages are shown for this Mac; choose a local model for
-  a language Apple’s model does not support.
-
-**Correct grammar** and **Improve wording** work from the existing description and editorial
-prompt only; they do not look at the image. **Write from image** drafts a new description from
-the photo itself plus its metadata. It needs Apple Foundation Models with image support or a
-vision-capable MLX model folder; the GGUF runner cannot receive images. Review and edit each suggestion before
-**Apply to Description** or **Queue Reviewed Description**. A changed original description
-or editor load refuses stale application. Cancellation discards unfinished output; a batch
-retains completed suggestions for review. Provider failures do not switch models automatically.
 
 ## Connect a local automation client
 

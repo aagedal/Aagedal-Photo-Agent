@@ -58,15 +58,17 @@ nonisolated enum ReverseGeocodeLanguage: Hashable, Sendable, Identifiable {
     /// Concrete locale used to localize names (offline path needs a real locale, not nil).
     var locale: Locale {
         switch self {
-        case .system: return Locale.autoupdatingCurrent
+        // The Mac's language, not the App Language override (see SystemLanguages).
+        case .system: return SystemLanguages.locale
         case .language(let code): return Locale(identifier: code)
         }
     }
 
-    /// Locale handed to Apple's online geocoder — nil for `.system` means "use the device locale".
+    /// Locale handed to Apple's online geocoder. `.system` passes the Mac's language
+    /// explicitly, since nil would follow the App Language override.
     var preferredLocaleForOnlineGeocoder: Locale? {
         switch self {
-        case .system: return nil
+        case .system: return SystemLanguages.locale
         case .language(let code): return Locale(identifier: code)
         }
     }
@@ -74,7 +76,7 @@ nonisolated enum ReverseGeocodeLanguage: Hashable, Sendable, Identifiable {
     var displayName: String {
         switch self {
         case .system:
-            let code = Locale.current.language.languageCode?.identifier ?? "en"
+            let code = SystemLanguages.locale.language.languageCode?.identifier ?? "en"
             let name = Locale.current.localizedString(forLanguageCode: code)?.localizedCapitalized ?? code
             return String(localized: "System (\(name))", comment: "Geocoding language option: follow the system language")
         case .language(let code):

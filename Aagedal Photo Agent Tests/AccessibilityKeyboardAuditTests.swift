@@ -984,6 +984,7 @@ struct KeyboardShortcutEditorModelTests {
         #expect(system.count == 0)
         #expect(KeyboardShortcutCommand.openFolder.isMenuTitle("Open Folder..."))
         #expect(KeyboardShortcutCommand.showWebImport.isMenuTitle("Import from Web URL…"))
+        #expect(KeyboardShortcutCommand.showWebImport.isMenuTitle("Import from Web URL …"))
         #expect(KeyboardShortcutCommand.toggleCleanFeed.isMenuTitle("Turn Off Clean Feed"))
         #expect(!KeyboardShortcutCommand.newBrowserTab.isMenuTitle("Show Toolbar"))
     }

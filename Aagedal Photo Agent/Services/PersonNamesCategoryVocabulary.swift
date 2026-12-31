@@ -47,8 +47,9 @@ nonisolated enum PersonNamesCategoryLanguage: String, CaseIterable, Identifiable
         }
     }
 
-    /// The app's interface language when it is one of these, else English. The app isn't
-    /// translated yet, so this is English until it is.
+    /// The app's interface language when it is one of these, else English (German, for
+    /// example, has no category vocabulary). Category names are typed list content, so
+    /// following the interface language is deliberate here; "New categories in" fixes it.
     static var interface: PersonNamesCategoryLanguage {
         Bundle.main.preferredLocalizations.first.flatMap { Self(languageIdentifier: $0) } ?? .english
     }

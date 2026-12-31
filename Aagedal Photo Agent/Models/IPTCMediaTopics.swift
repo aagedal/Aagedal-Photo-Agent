@@ -23,7 +23,7 @@ nonisolated enum IPTCMediaTopicsLanguage: String, CaseIterable, Codable, Sendabl
         }
     }
 
-    static func resolve(override: String?, preferredLanguages: [String] = Locale.preferredLanguages) -> Self {
+    static func resolve(override: String?, preferredLanguages: [String] = SystemLanguages.preferred) -> Self {
         if let override, let selected = Self(rawValue: override) { return selected }
         // The primary system language determines the result. An unsupported primary language
         // falls back to US English, rather than an unrelated secondary language.
