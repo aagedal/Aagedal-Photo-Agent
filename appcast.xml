@@ -11,6 +11,47 @@
         <!-- New release items are inserted here by scripts/release.sh. -->
 
         <item>
+            <title>Version 3.0.0</title>
+
+            <pubDate>Thu, 31 Dec 2026 22:04:14 +0100</pubDate>
+            <sparkle:version>756</sparkle:version>
+            <sparkle:shortVersionString>3.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:minimumAutoupdateVersion>740</sparkle:minimumAutoupdateVersion>
+            <description><![CDATA[
+                <ul>
+                    <li>Before updating from 2.x, back up: 3.0 shares your data and older versions may not read what it writes. Export Known People, templates and keyword lists from Settings. If you sync through iCloud, update every Mac.</li>
+                    <li>Now in Norwegian (Bokmål), German, French, Spanish and Simplified Chinese as well as English. Metadata written to photos is never translated.</li>
+                    <li>Faces: a review queue for confirming names, possible matches and merges with the keyboard. Known People names groups instead of merging them and learns from your "no" answers.</li>
+                    <li>Sports: a Teams library with team sheets and emblems, match setup in a few clicks, players suggested from shirt numbers, and Person Names linked to Known People and teams.</li>
+                    <li>Caption Workspace: work through a folder with a field navigator, validation, Save & Next, Write & Next, Copy Previous and Fix Next Issue.</li>
+                    <li>Voice memos: Sony camera voice memos stay paired with their photos, play in Caption, and can be transcribed on this Mac with Apple Speech or Whisper, one photo or a batch at a time.</li>
+                    <li>Dictate a description with Apple Speech or Whisper, in any language Apple dictation supports. The text goes in at the cursor.</li>
+                    <li>Image Analysis: pixel views, metadata and content-credential inspection, annotations and measurement, timeline and map context with sun direction, and PDF reports.</li>
+                    <li>Compare two photos side by side, stacked or with a wipe, and keep named Develop versions of a photo.</li>
+                    <li>Batch Rename with reusable recipes; RAW+JPEG pairs, XMP sidecars and voice memos keep their names together.</li>
+                    <li>Import photos and videos from Instagram and X posts with the original and its source kept alongside.</li>
+                    <li>Extract full-resolution stills from videos, with frame timecode markers and 16-bit JPEG XL output.</li>
+                    <li>Text watermarks, several structured keyword lists at once, and IPTC Media Topics in all published languages.</li>
+                    <li>Keyboard shortcut editor with a live keyboard preview, and search in Settings.</li>
+                    <li>Smaller conveniences: type exact values into Develop sliders, eject the memory card when an import finishes, and see roughly how long an import has left.</li>
+                    <li>Face blurs (Anonymizer) are kept in every export, upload, preview and drag-out, and a render that cannot apply them is refused.</li>
+                    <li>FTP uploads use a temporary name until complete, retry only what failed, and explain each failure. New servers default to FTPS; SFTP was never supported and old SFTP profiles are flagged.</li>
+                    <li>Paste IPTC, templates and Develop paste now reach RAW files through their XMP sidecar, and RAW+JPEG pairs keep separate develop settings.</li>
+                    <li>Hundreds of reliability and speed fixes across browsing, metadata saving, Develop, export, import and quitting, so edits land on the right photo and are never silently lost.</li>
+                    <li>Experimental: read-only local automation for MCP clients, and C2PA signing (still a preview).</li>
+                </ul>
+            ]]></description>
+            <enclosure
+                url="https://github.com/aagedal/Aagedal-Photo-Agent/releases/download/3.0.0/Aagedal-Photo-Agent-3.0.0.dmg"
+                sparkle:version="756"
+                sparkle:shortVersionString="3.0.0"
+                sparkle:edSignature="CC9/1BgNAWhDAiTA5cwR7prm29bbOrRP09yS/kJCVW1hDRzB9zy/LKVGBNuofSJLJDZuRDA9Hi4rY7r5dte9BA=="
+                length="158249263"
+                type="application/octet-stream" />
+        </item>
+
+        <item>
             <title>Version 3.0.0-rc.3</title>
             <sparkle:channel>beta</sparkle:channel>
             <pubDate>Wed, 30 Dec 2026 18:25:46 +0100</pubDate>
