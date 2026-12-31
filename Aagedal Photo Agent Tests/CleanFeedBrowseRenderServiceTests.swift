@@ -78,7 +78,7 @@ struct CleanFeedBrowseRenderServiceTests {
         #expect(source.contains("loadRequestID == requestID"))
         #expect(source.contains("snapshot.requestID == requestID"))
         #expect(source.contains("snapshot.imageURL == url"))
-        #expect(source.contains("browserViewModel.firstSelectedImage?.url == url"))
+        #expect(source.contains("feedSourceImage?.url == url"))
         #expect(source.contains("!controller.editModeActive"))
         #expect(source.contains(".onDisappear { cancelBrowseLoad() }"))
         #expect(!source.contains("Task.detached"))
