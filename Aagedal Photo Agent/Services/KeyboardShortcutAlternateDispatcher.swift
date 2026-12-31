@@ -105,17 +105,22 @@ enum KeyboardShortcutAlternateDispatcher {
 }
 
 extension KeyboardShortcutCommand {
-    /// Whether a menu item's title names this command. Menus add an ellipsis, and Clean
-    /// Feed's title follows its state.
+    /// Whether a menu item's title names this command. Menus add an ellipsis (German and
+    /// Norwegian put a space before it), and Clean Feed's title follows its state.
     func isMenuTitle(_ title: String) -> Bool {
-        var base = title
-        while let last = base.last, last == "." || last == "…" { base.removeLast() }
+        let base = Self.withoutEllipsis(title)
         if self == .toggleCleanFeed {
             // The View menu shows "Turn On/Off Clean Feed" in the UI language.
             return base.hasSuffix("Clean Feed")
-                || base == String(localized: "Turn On Clean Feed")
-                || base == String(localized: "Turn Off Clean Feed")
+                || base == Self.withoutEllipsis(String(localized: "Turn On Clean Feed"))
+                || base == Self.withoutEllipsis(String(localized: "Turn Off Clean Feed"))
         }
-        return base == displayName
+        return base == Self.withoutEllipsis(displayName)
+    }
+
+    private static func withoutEllipsis(_ title: String) -> String {
+        var base = title
+        while let last = base.last, last == "." || last == "…" || last.isWhitespace { base.removeLast() }
+        return base
     }
 }
