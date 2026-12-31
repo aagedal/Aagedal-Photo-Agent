@@ -50,6 +50,11 @@ struct ColorLabelNamesSection: View {
                     .foregroundStyle(.orange)
             }
 
+            Label("Adobe Bridge has only five color labels. It shows Cyan, Brown and Trash, and any name it doesn't recognize, as a white label.", systemImage: "info.circle")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
             Text("The text written to the XMP Label field. Photo Mechanic writes color names, and Adobe Bridge writes Select, Second, Approved, Review and To Do for the first five. Labels written by either app are always recognized when reading.")
                 .font(.caption)
                 .foregroundStyle(.secondary)

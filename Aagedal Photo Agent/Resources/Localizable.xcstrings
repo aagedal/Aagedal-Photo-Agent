@@ -30037,6 +30037,40 @@
         }
       }
     },
+    "Adobe Bridge has only five color labels. It shows Cyan, Brown and Trash, and any name it doesn't recognize, as a white label." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adobe Bridge hat nur fünf Farbmarkierungen. Cyan, Brown und Trash sowie alle Namen, die Bridge nicht kennt, werden als weiße Markierung angezeigt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adobe Bridge solo tiene cinco etiquetas de color. Muestra Cyan, Brown y Trash, y cualquier nombre que no reconozca, como una etiqueta blanca."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adobe Bridge ne propose que cinq libellés de couleur. Il affiche Cyan, Brown et Trash, ainsi que tout nom qu’il ne reconnaît pas, comme un libellé blanc."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adobe Bridge har bare fem fargeetiketter. Cyan, Brown og Trash, og alle navn Bridge ikke kjenner igjen, vises som en hvit etikett."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adobe Bridge 只有五种颜色标签。Cyan、Brown 和 Trash 以及它无法识别的任何名称都会显示为白色标签。"
+          }
+        }
+      }
+    },
     "Adobe DNG Converter completed without creating %@." : {
       "localizations" : {
         "de" : {
