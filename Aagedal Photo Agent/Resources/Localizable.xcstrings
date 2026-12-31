@@ -494,42 +494,36 @@
       },
       "shouldTranslate" : false
     },
-    "%@\nRight-click if it’s right.\n%@" : {
+    "%@\nRight-click if it’s right." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@\nMit Rechtsklick bestätigen, wenn es stimmt.\n%@"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@\nRight-click if it’s right.\n%2$@"
+            "value" : "%@\nMit Rechtsklick bestätigen, wenn es stimmt."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@\nHaz clic derecho si es correcto.\n%@"
+            "value" : "%@\nHaz clic derecho si es correcto."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@\nFaites un clic droit si c’est correct.\n%@"
+            "value" : "%@\nFaites un clic droit si c’est correct."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@\nHøyreklikk hvis det er riktig.\n%@"
+            "value" : "%@\nHøyreklikk hvis det er riktig."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@\n如果正确，请右键点按。\n%@"
+            "value" : "%@\n如果正确，请右键点按。"
           }
         }
       }
@@ -35699,40 +35693,6 @@
         }
       }
     },
-    "Append\nNames" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Namen\nanhängen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Añadir\nnombres"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ajouter\nles noms"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Legg til\nnavn"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "追加\n姓名"
-          }
-        }
-      }
-    },
     "Append Caption Fields" : {
       "localizations" : {
         "de" : {
@@ -35763,74 +35723,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "追加说明字段"
-          }
-        }
-      }
-    },
-    "Append Names" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Namen anhängen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Añadir nombres"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ajouter les noms"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Legg til navn"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "追加姓名"
-          }
-        }
-      }
-    },
-    "Append all named faces to photo metadata (Person Shown)" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Alle benannten Gesichter an die Fotometadaten anhängen (Abgebildete Person)"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Añadir todas las caras con nombre a los metadatos de la foto (Persona mostrada)"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ajouter tous les visages nommés aux métadonnées de la photo (Personne représentée)"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Legg alle navngitte ansikter til bildemetadata (Avbildet person)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将所有已命名面孔追加到照片元数据（图中人物）"
           }
         }
       }
@@ -82582,70 +82474,70 @@
         }
       }
     },
-    "Detected number in context — hover to preview, click to open the photo" : {
+    "Detected number in context — hover to preview, double-click to open the photo" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Erkannte Nummer im Kontext – zum Vorschauen mit dem Zeiger darüberfahren, zum Öffnen des Fotos klicken"
+            "value" : "Erkannte Nummer im Kontext – zum Vorschauen mit dem Zeiger darüberfahren, zum Öffnen des Fotos doppelklicken"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Número detectado en contexto: pasa el puntero para previsualizar, haz clic para abrir la foto"
+            "value" : "Número detectado en contexto: pasa el puntero para previsualizar, haz doble clic para abrir la foto"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Numéro détecté en contexte – survolez pour prévisualiser, cliquez pour ouvrir la photo"
+            "value" : "Numéro détecté en contexte – survolez pour prévisualiser, double-cliquez pour ouvrir la photo"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oppdaget nummer i kontekst – hold musepekeren over for forhåndsvisning, klikk for å åpne bildet"
+            "value" : "Oppdaget nummer i kontekst – hold musepekeren over for forhåndsvisning, dobbeltklikk for å åpne bildet"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "检测到的号码及其上下文——悬停可预览，点按可打开照片"
+            "value" : "检测到的号码及其上下文——悬停可预览，双击可打开照片"
           }
         }
       }
     },
-    "Detected number with surrounding context — hover for full frame, click to open the photo" : {
+    "Detected number with surrounding context — hover for full frame, double-click to open the photo" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Erkannte Nummer mit Umgebung – zum Anzeigen des gesamten Bildausschnitts mit dem Zeiger darüberfahren, zum Öffnen des Fotos klicken"
+            "value" : "Erkannte Nummer mit Umgebung – zum Anzeigen des gesamten Bildausschnitts mit dem Zeiger darüberfahren, zum Öffnen des Fotos doppelklicken"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Número detectado con su contexto: pasa el puntero para ver el fotograma completo, haz clic para abrir la foto"
+            "value" : "Número detectado con su contexto: pasa el puntero para ver el fotograma completo, haz doble clic para abrir la foto"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Numéro détecté avec son contexte – survolez pour voir l’image entière, cliquez pour ouvrir la photo"
+            "value" : "Numéro détecté avec son contexte – survolez pour voir l’image entière, double-cliquez pour ouvrir la photo"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oppdaget nummer med omgivende kontekst – hold musepekeren over for hele bildet, klikk for å åpne bildet"
+            "value" : "Oppdaget nummer med omgivende kontekst – hold musepekeren over for hele bildet, dobbeltklikk for å åpne bildet"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "检测到的号码及其周围内容——悬停可查看完整画面，点按可打开照片"
+            "value" : "检测到的号码及其周围内容——悬停可查看完整画面，双击可打开照片"
           }
         }
       }
@@ -86807,40 +86699,6 @@
         }
       }
     },
-    "Double-click or press Space to preview photo" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Doppelklicken oder Leertaste drücken, um das Foto anzuzeigen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Haz doble clic o pulsa la barra espaciadora para previsualizar la foto"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Double-cliquez ou appuyez sur la barre d’espace pour afficher l’aperçu de la photo"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dobbeltklikk eller trykk mellomrom for å forhåndsvise bildet"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "双击或按空格键预览照片"
-          }
-        }
-      }
-    },
     "Double-click to open the photo" : {
       "localizations" : {
         "de" : {
@@ -86871,6 +86729,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "双击以打开照片"
+          }
+        }
+      }
+    },
+    "Double-click to open the photo (Space)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doppelklicken, um das Foto zu öffnen (Leertaste)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haz doble clic para abrir la foto (Espacio)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Double-cliquez pour ouvrir la photo (Espace)"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dobbeltklikk for å åpne bildet (mellomrom)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双击以打开照片（空格键）"
           }
         }
       }
@@ -165851,40 +165743,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请先打开元数据编辑器，再放弃此照片的变量请求，以便检查其当前文本。%@"
-          }
-        }
-      }
-    },
-    "Open the photo (Space)" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Foto öffnen (Leertaste)"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir la foto (Espacio)"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ouvrir la photo (Espace)"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Åpne bildet (mellomrom)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开照片（空格键）"
           }
         }
       }
@@ -278169,36 +278027,36 @@
         }
       }
     },
-    "Wait for the scan to finish, then click Append Names to write names to photos" : {
+    "Wait for the scan to finish, then click Write Names to write names to photos" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Warte, bis der Scan abgeschlossen ist, und klicke dann auf „Namen anhängen“, um Namen in Fotos zu schreiben"
+            "value" : "Warte, bis der Scan abgeschlossen ist, und klicke dann auf „Namen schreiben“, um Namen in Fotos zu schreiben"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Espera a que termine el análisis y haz clic en Añadir nombres para escribir los nombres en las fotos"
+            "value" : "Espera a que termine el análisis y haz clic en Escribir nombres para escribir los nombres en las fotos"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Attendez la fin de l’analyse, puis cliquez sur Ajouter les noms pour écrire les noms dans les photos"
+            "value" : "Attendez la fin de l’analyse, puis cliquez sur Écrire les noms pour écrire les noms dans les photos"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vent til skanningen er ferdig, og klikk deretter Legg til navn for å skrive navn til bilder"
+            "value" : "Vent til skanningen er ferdig, og klikk deretter Skriv navn for å skrive navn til bilder"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请等待扫描完成，然后点按“附加姓名”以将姓名写入照片"
+            "value" : "请等待扫描完成，然后点按“写入姓名”以将姓名写入照片"
           }
         }
       }
@@ -281190,6 +281048,40 @@
         }
       }
     },
+    "Write\nNames" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Namen\nschreiben"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escribir\nnombres"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Écrire\nles noms"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv\nnavn"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写入\n姓名"
+          }
+        }
+      }
+    },
     "Write & Next" : {
       "localizations" : {
         "de" : {
@@ -281502,6 +281394,74 @@
         }
       }
     },
+    "Write Names" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Namen schreiben"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escribir nombres"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Écrire les noms"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv navn"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写入姓名"
+          }
+        }
+      }
+    },
+    "Write Names puts confirmed names on photos" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Namen schreiben“ überträgt bestätigte Namen in die Fotos"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escribir nombres añade los nombres confirmados a las fotos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Écrire les noms ajoute les noms confirmés aux photos"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv navn legger bekreftede navn på bildene"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“写入姓名”会将已确认的姓名写入照片"
+          }
+        }
+      }
+    },
     "Write Pending" : {
       "comment" : "Short keycap label in the shortcut editor",
       "localizations" : {
@@ -281669,6 +281629,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "写入 XMP 附属文件"
+          }
+        }
+      }
+    },
+    "Write all named faces to photo metadata (Person Shown)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle benannten Gesichter in die Fotometadaten schreiben (Abgebildete Person)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escribir todas las caras con nombre en los metadatos de la foto (Persona mostrada)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Écrire tous les visages nommés dans les métadonnées de la photo (Personne représentée)"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv alle navngitte ansikter til bildemetadata (Avbildet person)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将所有已命名面孔写入照片元数据（图中人物）"
           }
         }
       }
@@ -288888,40 +288882,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未存储：%@"
-          }
-        }
-      }
-    },
-    "nothing written until confirmed" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Es wird nichts geschrieben, bis es bestätigt ist"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "no se escribe nada hasta que se confirme"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "rien n’est écrit tant que ce n’est pas confirmé"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ingenting skrives før det er bekreftet"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "确认前不会写入任何内容"
           }
         }
       }
