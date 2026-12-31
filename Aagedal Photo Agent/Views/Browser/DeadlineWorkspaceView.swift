@@ -177,7 +177,7 @@ struct DeadlineWorkspaceView: View {
                 Text("Deadline Workspace")
                     .font(.title2.weight(.semibold))
                     .accessibilityIdentifier("deadline.workspace")
-                Text("Selected profile: \(model.presentedState?.profileName ?? input?.request.profile.name ?? "None")")
+                Text("Selected profile: \(model.presentedState?.profileName ?? input?.request.profile.name ?? String(localized: "None", comment: "No deadline profile selected"))")
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -214,7 +214,7 @@ struct DeadlineWorkspaceView: View {
                         .foregroundStyle(.tertiary)
                         .accessibilityHidden(true)
                 }
-                Label(stage.rawValue, systemImage: stageIcon(stage))
+                Label(stage.displayName, systemImage: stageIcon(stage))
                     .foregroundStyle(stageColor(stage))
                     .font(.callout.weight(.medium))
             }
@@ -272,7 +272,7 @@ struct DeadlineWorkspaceView: View {
                     Spacer()
                     Picker("Filter", selection: $filter) {
                         ForEach(DeadlineWorkspaceFilter.allCases) { filter in
-                            Text(filter.rawValue).tag(filter)
+                            Text(filter.displayName).tag(filter)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -311,7 +311,7 @@ struct DeadlineWorkspaceView: View {
             let rows = state.rows(matching: filter)
             if rows.isEmpty {
                 ContentUnavailableView(
-                    "No \(filter.rawValue)",
+                    emptyFilterTitle(filter),
                     systemImage: filter == .ready ? "checkmark.circle" : "line.3.horizontal.decrease.circle"
                 )
             } else {
@@ -396,7 +396,7 @@ struct DeadlineWorkspaceView: View {
                 .foregroundStyle(.green)
         case .failed:
             VStack(alignment: .leading, spacing: 2) {
-                Text(deliveryModel.error?.localizedDescription ?? "Delivery failed; evidence retained.")
+                Text(deliveryModel.error?.localizedDescription ?? String(localized: "Delivery failed; evidence retained."))
                     .foregroundStyle(.red)
                 if let summary = deliveryModel.uploadFailureSummary {
                     Text(summary)
@@ -449,7 +449,7 @@ struct DeadlineWorkspaceView: View {
         )
     }
 
-    private func overviewLabel(_ title: String, systemImage: String) -> some View {
+    private func overviewLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
         Label(title, systemImage: systemImage)
             .foregroundStyle(.secondary)
             .frame(width: 150, alignment: .leading)
@@ -458,67 +458,83 @@ struct DeadlineWorkspaceView: View {
     private func currentPhaseSummary(_ state: DeadlineWorkspaceState) -> String {
         switch deliveryModel.state {
         case .preparing:
-            return "Send — freezing plan"
+            return String(localized: "Send — freezing plan")
         case let .executing(progress):
-            return "Send — \(stageTitle(progress.stage))"
+            return String(localized: "Send — \(stageTitle(progress.stage))")
         case .sent:
-            return "Send — completed"
+            return String(localized: "Send — completed")
         case .failed:
-            return "Send — failed"
+            return String(localized: "Send — failed")
         case .cancelled:
-            return "Send — cancelled"
+            return String(localized: "Send — cancelled")
         case .awaitingWarningAcceptance:
-            return "Send — review warnings"
+            return String(localized: "Send — review warnings")
         case .awaitingConfirmation:
-            return "Send — confirm outputs"
+            return String(localized: "Send — confirm outputs")
         case .idle:
-            if model.isEvaluating { return "Verify — preflight running" }
-            return state.currentStage.rawValue
+            if model.isEvaluating { return String(localized: "Verify — preflight running") }
+            return state.currentStage.displayName
         }
     }
 
     private func nextRequiredAction(_ state: DeadlineWorkspaceState) -> String {
         if deliveryModel.canResume {
-            return "Resume the retained verified delivery, or remove it from Activity."
+            return String(localized: "Resume the retained verified delivery, or remove it from Activity.")
         }
         switch deliveryModel.state {
         case .preparing:
-            return "Wait while the exact delivery plan is frozen."
+            return String(localized: "Wait while the exact delivery plan is frozen.")
         case .executing:
-            return "Monitor delivery, or cancel — the file in transit is stopped and its partial upload removed."
+            return String(localized: "Monitor delivery, or cancel — the file in transit is stopped and its partial upload removed.")
         case .sent:
-            return "Inspect the recorded receipt in Activity."
+            return String(localized: "Inspect the recorded receipt in Activity.")
         case .failed:
-            return "Review the failure and retained evidence in Activity."
+            return String(localized: "Review the failure and retained evidence in Activity.")
         case .cancelled:
-            return "Review the retained evidence before starting another delivery."
+            return String(localized: "Review the retained evidence before starting another delivery.")
         case .awaitingWarningAcceptance:
-            return "Review and accept this batch's warning identifiers, or cancel."
+            return String(localized: "Review and accept this batch's warning identifiers, or cancel.")
         case .awaitingConfirmation:
-            return "Confirm the frozen outputs and destination, or cancel."
+            return String(localized: "Confirm the frozen outputs and destination, or cancel.")
         case .idle:
-            if model.isEvaluating { return "Wait for preflight to finish." }
+            if model.isEvaluating { return String(localized: "Wait for preflight to finish.") }
             return state.nextRequiredAction
+        }
+    }
+
+    private func emptyFilterTitle(_ filter: DeadlineWorkspaceFilter) -> String {
+        switch filter {
+        case .blockers: String(localized: "No Blockers")
+        case .warnings: String(localized: "No Warnings")
+        case .ready: String(localized: "No Ready", comment: "Empty state: no images are ready to send")
+        }
+    }
+
+    private func readinessLabel(_ readiness: DeadlineWorkspaceReadiness) -> String {
+        switch readiness {
+        case .blocked: String(localized: "blocked", comment: "Accessibility: image readiness")
+        case .warnings: String(localized: "warnings", comment: "Accessibility: image readiness")
+        case .ready: String(localized: "ready", comment: "Accessibility: image readiness")
         }
     }
 
     private func stageTitle(_ stage: DeliveryWorkflowStage) -> String {
         switch stage {
-        case .queued: "Queued"
-        case .staging: "Staging"
-        case .writing: "Writing metadata"
-        case .verifying: "Verifying metadata"
-        case .preservationVerifying: "Verifying preservation"
-        case .uploading: "Uploading"
-        case .remoteConfirming: "Confirming remote file"
-        case .recordingReceipt: "Recording receipt"
-        case .sent: "Sent"
-        case .failed: "Failed"
-        case .cancelled: "Cancelled"
+        case .queued: String(localized: "Queued")
+        case .staging: String(localized: "Staging")
+        case .writing: String(localized: "Writing metadata")
+        case .verifying: String(localized: "Verifying metadata")
+        case .preservationVerifying: String(localized: "Verifying preservation")
+        case .uploading: String(localized: "Uploading")
+        case .remoteConfirming: String(localized: "Confirming remote file")
+        case .recordingReceipt: String(localized: "Recording receipt")
+        case .sent: String(localized: "Sent", comment: "Delivery stage")
+        case .failed: String(localized: "Failed", comment: "Delivery stage")
+        case .cancelled: String(localized: "Cancelled", comment: "Delivery stage")
         }
     }
 
-    private func summaryValue(_ title: String, value: Int, color: Color) -> some View {
+    private func summaryValue(_ title: LocalizedStringKey, value: Int, color: Color) -> some View {
         HStack(spacing: 5) {
             Text(value.formatted())
                 .font(.headline.monospacedDigit())
@@ -536,7 +552,7 @@ struct DeadlineWorkspaceView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(row.imageURL.lastPathComponent)
                     .lineLimit(1)
-                Text(row.plannedOutputFilename.map { "Output: \($0)" } ?? "Output is not planned")
+                Text(row.plannedOutputFilename.map { String(localized: "Output: \($0)") } ?? String(localized: "Output is not planned"))
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -546,10 +562,10 @@ struct DeadlineWorkspaceView: View {
             }
             Spacer()
             if row.blockerCount > 0 {
-                Text("\(row.blockerCount) blocker\(row.blockerCount == 1 ? "" : "s")")
+                (row.blockerCount == 1 ? Text("1 blocker") : Text("\(row.blockerCount) blockers"))
                     .foregroundStyle(.red)
             } else if row.warningCount > 0 {
-                Text("\(row.warningCount) warning\(row.warningCount == 1 ? "" : "s")")
+                (row.warningCount == 1 ? Text("1 warning") : Text("\(row.warningCount) warnings"))
                     .foregroundStyle(.orange)
             } else {
                 Text("Ready")
@@ -558,7 +574,7 @@ struct DeadlineWorkspaceView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
-            "\(row.imageURL.lastPathComponent), \(row.readiness.rawValue), \(row.blockerCount) blockers, \(row.warningCount) warnings"
+            "\(row.imageURL.lastPathComponent), \(readinessLabel(row.readiness)), \(row.blockerCount) blockers, \(row.warningCount) warnings"
         )
     }
 
@@ -642,7 +658,7 @@ private struct DeadlineDeliveryConfirmationView: View {
                     Text("Maximum file size").foregroundStyle(.secondary)
                     Text(confirmation.maximumOutputByteCount.map {
                         ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
-                    } ?? "No limit")
+                    } ?? String(localized: "No limit"))
                 }
             }
             if confirmation.requiresFirstInsecureTransportAcknowledgement,
@@ -661,8 +677,8 @@ private struct DeadlineDeliveryConfirmationView: View {
                 Spacer()
                 Button(
                     confirmation.requiresFirstInsecureTransportAcknowledgement
-                        ? "Acknowledge Insecure Transport and Send"
-                        : "Stage, Verify, and Send",
+                        ? String(localized: "Acknowledge Insecure Transport and Send")
+                        : String(localized: "Stage, Verify, and Send"),
                     action: onConfirm
                 )
                     .buttonStyle(.borderedProminent)
@@ -677,11 +693,11 @@ private struct DeadlineDeliveryConfirmationView: View {
     ) -> String {
         switch security.protocolKind {
         case .ftp:
-            "Plain FTP exposes credentials and files in transit. Confirming records your acknowledgement for this exact connection state before its first delivery."
+            String(localized: "Plain FTP exposes credentials and files in transit. Confirming records your acknowledgement for this exact connection state before its first delivery.")
         case .sftp:
-            "SFTP host verification is disabled. Confirming records your acknowledgement for this exact connection state before its first delivery."
+            String(localized: "SFTP host verification is disabled. Confirming records your acknowledgement for this exact connection state before its first delivery.")
         case .explicitFTPS:
-            "FTPS certificate verification is disabled. Confirming records your acknowledgement for this exact connection state before its first delivery."
+            String(localized: "FTPS certificate verification is disabled. Confirming records your acknowledgement for this exact connection state before its first delivery.")
         }
     }
 
@@ -693,30 +709,30 @@ private struct DeadlineDeliveryConfirmationRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(item.outputFilename).font(.body.monospaced())
-            Text("\(item.format) · \(item.gamut.rawValue) · \(quality) · \(item.resolution.rawValue)")
+            Text("\(item.format) · \(item.gamut.displayName) · \(quality) · \(item.resolution.displayName)")
                 .font(.caption)
             Text(c2paText)
                 .font(.caption)
                 .foregroundStyle(item.c2paConsequence == .none ? Color.secondary : Color.orange)
-            Text(item.voiceMemoFilename.map { "Voice memo: include \($0)" } ?? "Voice memo: not included")
+            Text(item.voiceMemoFilename.map { String(localized: "Voice memo: include \($0)") } ?? String(localized: "Voice memo: not included"))
                 .font(.caption)
                 .foregroundStyle(item.voiceMemoFilename == nil ? Color.secondary : Color.accentColor)
         }
     }
 
     private var quality: String {
-        item.qualityPercent.map { "quality \($0)%" } ?? "quality n/a"
+        item.qualityPercent.map { String(localized: "quality \($0)%") } ?? String(localized: "quality n/a")
     }
 
     private var c2paText: String {
         let consequence = item.c2paConsequence
         return switch consequence {
-        case .none: "C2PA: no source manifest detected"
-        case .preserved: "C2PA: manifest preserved"
-        case .originalWriteInvalidatesManifest: "C2PA: original write would invalidate the manifest"
-        case .derivedOutputDropsManifest: "C2PA: derived output does not carry the source manifest"
-        case .requiresResigning: "C2PA: derived output requires signing for new credentials"
-        case .unsupportedProtectedSource: "C2PA: protected source is unsupported"
+        case .none: String(localized: "C2PA: no source manifest detected")
+        case .preserved: String(localized: "C2PA: manifest preserved")
+        case .originalWriteInvalidatesManifest: String(localized: "C2PA: original write would invalidate the manifest")
+        case .derivedOutputDropsManifest: String(localized: "C2PA: derived output does not carry the source manifest")
+        case .requiresResigning: String(localized: "C2PA: derived output requires signing for new credentials")
+        case .unsupportedProtectedSource: String(localized: "C2PA: protected source is unsupported")
         }
     }
 }

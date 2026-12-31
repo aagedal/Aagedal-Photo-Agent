@@ -8,11 +8,17 @@ nonisolated struct FaceDataWriteError: LocalizedError {
     let underlying: any Error
 
     var errorDescription: String? {
-        let publication = committed
-            ? "Face data was published, but verification failed."
-            : "Face data was not published."
-        let directories = directoriesCreated ? " Storage directories were created before the failure." : ""
-        return publication + directories + " " + underlying.localizedDescription
+        let reason = underlying.localizedDescription
+        switch (committed, directoriesCreated) {
+        case (true, true):
+            return String(localized: "Face data was published, but verification failed. Storage directories were created before the failure. \(reason)")
+        case (true, false):
+            return String(localized: "Face data was published, but verification failed. \(reason)")
+        case (false, true):
+            return String(localized: "Face data was not published. Storage directories were created before the failure. \(reason)")
+        case (false, false):
+            return String(localized: "Face data was not published. \(reason)")
+        }
     }
 }
 
@@ -32,10 +38,11 @@ nonisolated final class FaceDataWriteCapability: @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .unsafeDirectory: "Face-data storage contains an unsupported directory or symbolic link."
-            case .changedIdentity: "Face-data storage changed during scanning. Review the folder and retry."
-            case .wrongFolder: "The face-data save does not match the approved folder."
-            case .io(let code): "Face-data storage failed: " + POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO).localizedDescription
+            case .unsafeDirectory: String(localized: "Face-data storage contains an unsupported directory or symbolic link.")
+            case .changedIdentity: String(localized: "Face-data storage changed during scanning. Review the folder and retry.")
+            case .wrongFolder: String(localized: "The face-data save does not match the approved folder.")
+            case .io(let code):
+                String(localized: "Face-data storage failed: \(POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO).localizedDescription)")
             }
         }
     }

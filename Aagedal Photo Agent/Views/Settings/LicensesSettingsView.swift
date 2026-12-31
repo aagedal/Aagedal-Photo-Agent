@@ -15,68 +15,68 @@ struct LicensesSettingsView: View {
         ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
     private static let components: [Component] = [
-        Component(name: "Python", detail: "Private relocatable web downloader runtime", licenseName: "PSF and included notices", licenseResource: "License-Python", url: URL(string: "https://www.python.org")),
-        Component(name: "gallery-dl", detail: "Bundled and independently updatable post/media extractor", licenseName: "GPL-2.0", licenseResource: "License-gallery-dl", url: URL(string: "https://codeberg.org/mikf/gallery-dl")),
-        Component(name: "yt-dlp", detail: "Bundled and independently updatable video downloader", licenseName: "Unlicense", licenseResource: "License-yt-dlp", url: URL(string: "https://github.com/yt-dlp/yt-dlp")),
+        Component(name: "Python", detail: String(localized: "Private relocatable web downloader runtime"), licenseName: String(localized: "PSF and included notices"), licenseResource: "License-Python", url: URL(string: "https://www.python.org")),
+        Component(name: "gallery-dl", detail: String(localized: "Bundled and independently updatable post/media extractor"), licenseName: "GPL-2.0", licenseResource: "License-gallery-dl", url: URL(string: "https://codeberg.org/mikf/gallery-dl")),
+        Component(name: "yt-dlp", detail: String(localized: "Bundled and independently updatable video downloader"), licenseName: "Unlicense", licenseResource: "License-yt-dlp", url: URL(string: "https://github.com/yt-dlp/yt-dlp")),
         Component(
             name: "Aagedal Photo Agent",
-            detail: "Version \(appVersion) — © Truls Aagedal",
+            detail: String(localized: "Version \(appVersion) — © Truls Aagedal"),
             licenseName: "GPL-3.0",
             licenseResource: "License-GPL-3.0",
             url: URL(string: "https://github.com/aagedal/Aagedal-Photo-Agent")
         ),
         Component(
             name: "FFmpeg",
-            detail: "Bundled image encoder and local Whisper transcription engine",
+            detail: String(localized: "Bundled image encoder and local Whisper transcription engine"),
             licenseName: "GPL-3.0",
             licenseResource: "License-GPL-3.0",
             url: URL(string: "https://ffmpeg.org")
         ),
         Component(
-            name: "FFmpeg dependencies",
-            detail: "Notices for the bundled FFmpeg, whisper.cpp and codec libraries",
-            licenseName: "Third-party notices",
+            name: String(localized: "FFmpeg dependencies"),
+            detail: String(localized: "Notices for the bundled FFmpeg, whisper.cpp and codec libraries"),
+            licenseName: String(localized: "Third-party notices"),
             licenseResource: "License-FFmpeg-Dependencies",
             url: nil
         ),
         Component(
             name: "Silero VAD",
-            detail: "Bundled neural voice activity detection model (v6.2.0 GGML) for Whisper transcription",
+            detail: String(localized: "Bundled neural voice activity detection model (v6.2.0 GGML) for Whisper transcription"),
             licenseName: "MIT",
             licenseResource: "License-Silero-VAD",
             url: URL(string: "https://github.com/snakers4/silero-vad")
         ),
         Component(
             name: "llama.cpp",
-            detail: "Bundled local description assistant with Metal acceleration",
+            detail: String(localized: "Bundled local description assistant with Metal acceleration"),
             licenseName: "MIT",
             licenseResource: "License-llama.cpp",
             url: URL(string: "https://github.com/ggml-org/llama.cpp")
         ),
         Component(
             name: "c2patool",
-            detail: "Bundled tool for C2PA content credentials — © Adobe",
+            detail: String(localized: "Bundled tool for C2PA content credentials — © Adobe"),
             licenseName: "MIT",
             licenseResource: "License-c2patool",
             url: URL(string: "https://github.com/contentauth/c2pa-rs")
         ),
         Component(
             name: "Sparkle",
-            detail: "Software update framework",
+            detail: String(localized: "Software update framework"),
             licenseName: "MIT",
             licenseResource: "License-Sparkle",
             url: URL(string: "https://sparkle-project.org")
         ),
         Component(
             name: "SwiftMediaMetadata",
-            detail: "Pure-Swift image, audio, and video metadata engine",
+            detail: String(localized: "Pure-Swift image, audio, and video metadata engine"),
             licenseName: "GPL-3.0",
             licenseResource: "License-GPL-3.0",
             url: URL(string: "https://github.com/aagedal/SwiftMediaMetadata")
         ),
         Component(
             name: "AuraFace-v1",
-            detail: "Face recognition model (ArcFace r100) — fal.ai",
+            detail: String(localized: "Face recognition model (ArcFace r100) — fal.ai"),
             licenseName: "Apache-2.0",
             licenseResource: "AuraFace-LICENSE",
             url: URL(string: "https://huggingface.co/fal/AuraFace-v1")
@@ -187,8 +187,8 @@ struct LicensesSettingsView: View {
 
     private func licenseText(for resource: String) -> String {
         if let text = licenseTexts[resource] { return text }
-        if unavailableLicenseResources.contains(resource) { return "License text not found." }
-        return licenseLoadTasks[resource] == nil ? "License text not found." : "Loading license text…"
+        if unavailableLicenseResources.contains(resource) { return String(localized: "License text not found.") }
+        return licenseLoadTasks[resource] == nil ? String(localized: "License text not found.") : String(localized: "Loading license text…")
     }
 
     private func cancelLicenseLoads() {

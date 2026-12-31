@@ -50,7 +50,7 @@ nonisolated struct C2PAValidationResult: Codable, Sendable, Equatable {
 extension C2PAValidationResult {
     static let unavailable = C2PAValidationResult(
         status: .unsupported,
-        message: "Validation is unavailable because c2patool is not bundled with this app."
+        message: String(localized: "Validation is unavailable because c2patool is not bundled with this app.")
     )
 }
 
@@ -65,23 +65,23 @@ nonisolated enum C2PAInspectionFailure: Sendable, Equatable {
 
     var title: String {
         switch self {
-        case .malformed: "Malformed Content Credentials"
-        case .unavailableTool: "Validation Tool Unavailable"
-        case .accessDenied: "Access Denied"
-        case .validationFailed: "Validation Failed"
+        case .malformed: String(localized: "Malformed Content Credentials")
+        case .unavailableTool: String(localized: "Validation Tool Unavailable")
+        case .accessDenied: String(localized: "Access Denied")
+        case .validationFailed: String(localized: "Validation Failed")
         }
     }
 
     var message: String {
         switch self {
         case .malformed:
-            "The image's Content Credentials data is malformed or uses an unsupported structure."
+            String(localized: "The image's Content Credentials data is malformed or uses an unsupported structure.")
         case .unavailableTool:
-            "Content Credentials validation is unavailable because the required validation tool is not included in this app."
+            String(localized: "Content Credentials validation is unavailable because the required validation tool is not included in this app.")
         case .accessDenied:
-            "The image cannot be read with the current permission. Reopen its folder or file, then try again."
+            String(localized: "The image cannot be read with the current permission. Reopen its folder or file, then try again.")
         case .validationFailed:
-            "Content Credentials could not be validated. The image was not changed. Try again."
+            String(localized: "Content Credentials could not be validated. The image was not changed. Try again.")
         }
     }
 

@@ -12,13 +12,13 @@ enum StructuredKeywordParserError: Error, LocalizedError {
             let formatter = ByteCountFormatter()
             formatter.allowedUnits = [.useMB, .useGB]
             formatter.countStyle = .file
-            return "File is too large (\(formatter.string(fromByteCount: bytes)), limit is \(formatter.string(fromByteCount: limit)))."
+            return String(localized: "File is too large (\(formatter.string(fromByteCount: bytes)), limit is \(formatter.string(fromByteCount: limit))).")
         case .readFailed(let error):
-            return "Could not read file: \(error.localizedDescription)"
+            return String(localized: "Could not read file: \(error.localizedDescription)")
         case .decodingFailed:
-            return "Could not decode file contents as text."
+            return String(localized: "Could not decode file contents as text.")
         case .empty:
-            return "File contained no keywords."
+            return String(localized: "File contained no keywords.")
         }
     }
 }

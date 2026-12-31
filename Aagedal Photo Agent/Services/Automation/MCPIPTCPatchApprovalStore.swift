@@ -13,11 +13,11 @@ nonisolated final class MCPIPTCPatchApprovalStore: @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .invalidReview: "Open a fresh local patch review before approving."
-            case .changedReview: "The reviewed patch or its authorization changed. Review a new plan."
-            case .unavailableApproval: "This local approval is unavailable or revoked. Review the patch again."
-            case .expiredApproval: "This local approval expired. Prepare and review a new patch."
-            case .capacity: "Too many local patch approvals are active. Revoke an approval or wait for expiry."
+            case .invalidReview: String(localized: "Open a fresh local patch review before approving.")
+            case .changedReview: String(localized: "The reviewed patch or its authorization changed. Review a new plan.")
+            case .unavailableApproval: String(localized: "This local approval is unavailable or revoked. Review the patch again.")
+            case .expiredApproval: String(localized: "This local approval expired. Prepare and review a new patch.")
+            case .capacity: String(localized: "Too many local patch approvals are active. Revoke an approval or wait for expiry.")
             }
         }
     }

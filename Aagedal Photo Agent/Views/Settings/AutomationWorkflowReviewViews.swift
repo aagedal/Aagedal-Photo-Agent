@@ -36,7 +36,7 @@ final class AutomationAutoDraftReviewModel {
                 storageDirectory: MCPAutoDraftReviewRequestStore.defaultStorageDirectory()
             )
             _ = try store.cancel(id, requestEpoch: epoch)
-            statusMessage = "Cancelled Auto Draft request \(record.requestID)."
+            statusMessage = String(localized: "Cancelled Auto Draft request \(record.requestID).")
             refresh()
         } catch {
             errorMessage = error.localizedDescription
@@ -50,7 +50,7 @@ final class AutomationAutoDraftReviewModel {
         isRunning = true
         errorMessage = nil
         statusMessage = nil
-        progressText = "Validating authorization and preparing Auto Draft…"
+        progressText = String(localized: "Validating authorization and preparing Auto Draft…")
 
         let vlmBackend = record.intent.options.mode == "advanced"
             ? AutoDevelopVLMAdvisor.resolveConfiguredVisionBackend()
@@ -125,7 +125,7 @@ final class AutomationAutoDraftReviewModel {
                         }
                         let reservation = try MCPProcessReservation.acquirePhoto(liveTarget.url)
                         defer { reservation.release() }
-                        self.progressText = "Auto Draft \(index + 1)/\(authorizedTargets.count): \(liveTarget.url.lastPathComponent)"
+                        self.progressText = String(localized: "Auto Draft \(index + 1)/\(authorizedTargets.count): \(liveTarget.url.lastPathComponent)")
                         let result = await batch.process(AutoDevelopBatchTarget(url: liveTarget.url), options: options)
                         if result.succeeded { succeeded += 1 }
                         else if !result.wasCancelled { failed += 1 }
@@ -134,16 +134,18 @@ final class AutomationAutoDraftReviewModel {
                     if Task.isCancelled || cancelledByRequest {
                         _ = try? registry.requestCancellation(operationID)
                         _ = try? registry.acknowledgeCancellation(operationID, ownerID: ownerID, outcome: .cancelled)
-                        self.statusMessage = "Auto Draft cancelled after \(succeeded) photo(s)."
+                        self.statusMessage = succeeded == 1
+                            ? String(localized: "Auto Draft cancelled after 1 photo.")
+                            : String(localized: "Auto Draft cancelled after \(succeeded) photos.")
                     } else {
                         let outcome: AutomationOperationRegistry.Outcome = failed == 0 ? .verified : .failed
                         _ = try? registry.finish(operationID, ownerID: ownerID, outcome: outcome)
-                        self.statusMessage = "Auto Draft finished: \(succeeded) succeeded, \(failed) failed (operation \(operationID.uuidString.lowercased()))."
+                        self.statusMessage = String(localized: "Auto Draft finished: \(succeeded) succeeded, \(failed) failed (operation \(operationID.uuidString.lowercased())).")
                     }
                 } catch is CancellationError {
                     _ = try? registry.requestCancellation(operationID)
                     _ = try? registry.acknowledgeCancellation(operationID, ownerID: ownerID, outcome: .cancelled)
-                    self.statusMessage = "Auto Draft cancelled."
+                    self.statusMessage = String(localized: "Auto Draft cancelled.")
                 } catch {
                     if operationStarted {
                         _ = try? registry.finish(operationID, ownerID: ownerID, outcome: .failed)
@@ -153,7 +155,7 @@ final class AutomationAutoDraftReviewModel {
                     throw error
                 }
             } catch is CancellationError {
-                self.statusMessage = "Auto Draft cancelled."
+                self.statusMessage = String(localized: "Auto Draft cancelled.")
             } catch {
                 self.errorMessage = error.localizedDescription
             }
@@ -269,7 +271,7 @@ final class AutomationIngestReviewModel {
                 storageDirectory: MCPIngestReviewRequestStore.defaultStorageDirectory()
             )
             _ = try store.cancel(id, requestEpoch: epoch)
-            statusMessage = "Cancelled Ingest request \(record.requestID)."
+            statusMessage = String(localized: "Cancelled Ingest request \(record.requestID).")
             refresh()
         } catch {
             errorMessage = error.localizedDescription
@@ -283,7 +285,7 @@ final class AutomationIngestReviewModel {
         isRunning = true
         errorMessage = nil
         statusMessage = nil
-        progressText = "Validating paths and building ingest jobs…"
+        progressText = String(localized: "Validating paths and building ingest jobs…")
 
         activeTask = Task { [weak self] in
             guard let self else { return }
@@ -501,7 +503,7 @@ final class AutomationIngestReviewModel {
                             let authRevoked = (try? authStore.load()) != config
                             await MainActor.run {
                                 processed += 1
-                                self.progressText = "Ingesting \(processed)/\(total)…"
+                                self.progressText = String(localized: "Ingesting \(processed)/\(total)…")
                                 if cancelRequested || authRevoked {
                                     self.activeTask?.cancel()
                                 }
@@ -574,7 +576,7 @@ final class AutomationIngestReviewModel {
 
                     let outcome: AutomationOperationRegistry.Outcome = failedCount == 0 ? .verified : .failed
                     _ = try? registry.finish(operationID, ownerID: ownerID, outcome: outcome)
-                    self.statusMessage = "Ingest finished: \(copiedCount) copied, \(skippedCount) skipped, \(failedCount) failed (operation \(operationID.uuidString.lowercased()))."
+                    self.statusMessage = String(localized: "Ingest finished: \(copiedCount) copied, \(skippedCount) skipped, \(failedCount) failed (operation \(operationID.uuidString.lowercased())).")
                 } catch is CancellationError {
                     // Record any files committed before Stop/cancellation so they aren't re-imported.
                     let partial = committedResults.withLock { $0 }
@@ -603,7 +605,9 @@ final class AutomationIngestReviewModel {
                     }.value
                     _ = try? registry.requestCancellation(operationID)
                     _ = try? registry.acknowledgeCancellation(operationID, ownerID: ownerID, outcome: .cancelled)
-                    self.statusMessage = "Ingest cancelled after \(copiedBeforeCancel) file(s) copied."
+                    self.statusMessage = copiedBeforeCancel == 1
+                        ? String(localized: "Ingest cancelled after 1 file copied.")
+                        : String(localized: "Ingest cancelled after \(copiedBeforeCancel) files copied.")
                 } catch {
                     if operationStarted {
                         _ = try? registry.finish(operationID, ownerID: ownerID, outcome: .failed)
@@ -613,7 +617,7 @@ final class AutomationIngestReviewModel {
                     throw error
                 }
             } catch is CancellationError {
-                self.statusMessage = "Ingest cancelled."
+                self.statusMessage = String(localized: "Ingest cancelled.")
             } catch {
                 self.errorMessage = error.localizedDescription
             }
@@ -725,7 +729,7 @@ final class AutomationExportReviewModel {
                 storageDirectory: MCPExportReviewRequestStore.defaultStorageDirectory()
             )
             _ = try store.cancel(id, requestEpoch: epoch)
-            statusMessage = "Cancelled Export request \(record.requestID)."
+            statusMessage = String(localized: "Cancelled Export request \(record.requestID).")
             refresh()
         } catch {
             errorMessage = error.localizedDescription
@@ -739,7 +743,7 @@ final class AutomationExportReviewModel {
         isRunning = true
         errorMessage = nil
         statusMessage = nil
-        progressText = "Validating export paths and preparing renderer…"
+        progressText = String(localized: "Validating export paths and preparing renderer…")
 
         activeTask = Task { [weak self] in
             guard let self else { return }
@@ -823,7 +827,7 @@ final class AutomationExportReviewModel {
                         guard (try? authStore.load()) == config else {
                             throw MCPAuthorizationError.rootChanged
                         }
-                        self.progressText = "Exporting \(index + 1)/\(sourceTargets.count): \(item.url.lastPathComponent)"
+                        self.progressText = String(localized: "Exporting \(index + 1)/\(sourceTargets.count): \(item.url.lastPathComponent)")
                         do {
                             // Re-verify path containment and file identity under a photo reservation
                             // so post-approval symlink/file swaps or concurrent edits cannot race export.
@@ -874,16 +878,18 @@ final class AutomationExportReviewModel {
                     if Task.isCancelled || cancelledByRequest {
                         _ = try? registry.requestCancellation(operationID)
                         _ = try? registry.acknowledgeCancellation(operationID, ownerID: ownerID, outcome: .cancelled)
-                        self.statusMessage = "Export cancelled after \(exportedCount) photo(s)."
+                        self.statusMessage = exportedCount == 1
+                            ? String(localized: "Export cancelled after 1 photo.")
+                            : String(localized: "Export cancelled after \(exportedCount) photos.")
                     } else {
                         let outcome: AutomationOperationRegistry.Outcome = failedCount == 0 ? .verified : .failed
                         _ = try? registry.finish(operationID, ownerID: ownerID, outcome: outcome)
-                        self.statusMessage = "Export finished: \(exportedCount) exported, \(failedCount) failed (operation \(operationID.uuidString.lowercased()))."
+                        self.statusMessage = String(localized: "Export finished: \(exportedCount) exported, \(failedCount) failed (operation \(operationID.uuidString.lowercased())).")
                     }
                 } catch is CancellationError {
                     _ = try? registry.requestCancellation(operationID)
                     _ = try? registry.acknowledgeCancellation(operationID, ownerID: ownerID, outcome: .cancelled)
-                    self.statusMessage = "Export cancelled."
+                    self.statusMessage = String(localized: "Export cancelled.")
                 } catch {
                     if operationStarted {
                         _ = try? registry.finish(operationID, ownerID: ownerID, outcome: .failed)
@@ -893,7 +899,7 @@ final class AutomationExportReviewModel {
                     throw error
                 }
             } catch is CancellationError {
-                self.statusMessage = "Export cancelled."
+                self.statusMessage = String(localized: "Export cancelled.")
             } catch {
                 self.errorMessage = error.localizedDescription
             }

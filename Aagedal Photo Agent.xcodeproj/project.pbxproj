@@ -120,6 +120,7 @@
 		E31000000000000000000002 /* SettingsSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E31000000000000000000001 /* SettingsSearchTests.swift */; };
 		E31100000000000000000002 /* SettingsViewModelPreferencesSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E31100000000000000000001 /* SettingsViewModelPreferencesSyncTests.swift */; };
 		AB3600000000000000000002 /* FullScreenShortcutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB3600000000000000000001 /* FullScreenShortcutTests.swift */; };
+		ABA000000000000000000002 /* LocalizationCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABA000000000000000000001 /* LocalizationCatalogTests.swift */; };
 		AB3700000000000000000002 /* SourceImageRevisionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB3700000000000000000001 /* SourceImageRevisionTests.swift */; };
 		AB3800000000000000000002 /* AtomicJSONDocumentStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB3800000000000000000001 /* AtomicJSONDocumentStoreTests.swift */; };
 		AB3900000000000000000002 /* SourceImageDiscoveryServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB3900000000000000000001 /* SourceImageDiscoveryServiceTests.swift */; };
@@ -465,6 +466,7 @@
 		E31000000000000000000001 /* SettingsSearchTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsSearchTests.swift; sourceTree = "<group>"; };
 		E31100000000000000000001 /* SettingsViewModelPreferencesSyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsViewModelPreferencesSyncTests.swift; sourceTree = "<group>"; };
 		AB3600000000000000000001 /* FullScreenShortcutTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FullScreenShortcutTests.swift; sourceTree = "<group>"; };
+		ABA000000000000000000001 /* LocalizationCatalogTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocalizationCatalogTests.swift; sourceTree = "<group>"; };
 		AB3700000000000000000001 /* SourceImageRevisionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SourceImageRevisionTests.swift; sourceTree = "<group>"; };
 		AB3800000000000000000001 /* AtomicJSONDocumentStoreTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AtomicJSONDocumentStoreTests.swift; sourceTree = "<group>"; };
 		AB3900000000000000000001 /* SourceImageDiscoveryServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SourceImageDiscoveryServiceTests.swift; sourceTree = "<group>"; };
@@ -866,6 +868,7 @@
 				E31000000000000000000001 /* SettingsSearchTests.swift */,
 				E31100000000000000000001 /* SettingsViewModelPreferencesSyncTests.swift */,
 				AB3600000000000000000001 /* FullScreenShortcutTests.swift */,
+				ABA000000000000000000001 /* LocalizationCatalogTests.swift */,
 				AB3700000000000000000001 /* SourceImageRevisionTests.swift */,
 				AB3800000000000000000001 /* AtomicJSONDocumentStoreTests.swift */,
 				AB3900000000000000000001 /* SourceImageDiscoveryServiceTests.swift */,
@@ -1190,6 +1193,11 @@
 			knownRegions = (
 				en,
 				Base,
+				nb,
+				de,
+				fr,
+				es,
+				"zh-Hans",
 			);
 			mainGroup = 8E0556AA2F28C3F600BCFB49;
 			minimizedProjectReferenceProxies = 1;
@@ -1411,6 +1419,7 @@
 				E31000000000000000000002 /* SettingsSearchTests.swift in Sources */,
 				E31100000000000000000002 /* SettingsViewModelPreferencesSyncTests.swift in Sources */,
 				AB3600000000000000000002 /* FullScreenShortcutTests.swift in Sources */,
+				ABA000000000000000000002 /* LocalizationCatalogTests.swift in Sources */,
 				AB3700000000000000000002 /* SourceImageRevisionTests.swift in Sources */,
 				AB3800000000000000000002 /* AtomicJSONDocumentStoreTests.swift in Sources */,
 				AB3900000000000000000002 /* SourceImageDiscoveryServiceTests.swift in Sources */,

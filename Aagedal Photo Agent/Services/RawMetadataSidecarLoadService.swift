@@ -19,7 +19,7 @@ nonisolated enum RawMetadataSidecarLoadError: LocalizedError, Equatable {
     case unsupportedEncoding
 
     var errorDescription: String? {
-        "Unable to encode app sidecar."
+        String(localized: "Unable to encode app sidecar.")
     }
 }
 

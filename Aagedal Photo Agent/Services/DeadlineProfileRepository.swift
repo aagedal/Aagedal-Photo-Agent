@@ -22,17 +22,17 @@ nonisolated enum DeadlineProfileRepositoryError: Error, Equatable, LocalizedErro
     var errorDescription: String? {
         switch self {
         case let .profileNotFound(id):
-            "No deadline profile exists with ID \(id.uuidString.lowercased())."
+            String(localized: "No deadline profile exists with ID \(id.uuidString.lowercased()).")
         case let .profileAlreadyExists(id):
-            "A deadline profile with ID \(id.uuidString.lowercased()) already exists."
+            String(localized: "A deadline profile with ID \(id.uuidString.lowercased()) already exists.")
         case let .duplicateProfileName(name):
-            "A deadline profile named “\(name)” already exists."
+            String(localized: "A deadline profile named “\(name)” already exists.")
         case let .selectedProfileMissing(id):
-            "The selected deadline profile \(id.uuidString.lowercased()) does not exist."
+            String(localized: "The selected deadline profile \(id.uuidString.lowercased()) does not exist.")
         case .selectionRequired:
-            "A non-empty deadline profile repository must have a selected profile."
+            String(localized: "A non-empty deadline profile repository must have a selected profile.")
         case let .exportDestinationExists(url):
-            "The export destination already exists: \(url.path)"
+            String(localized: "The export destination already exists: \(url.path)")
         }
     }
 }
@@ -334,7 +334,7 @@ actor DeadlineProfileRepository {
 
     private func nextCopyName(for sourceName: String, profiles: [DeadlineProfile]) -> String {
         let existing = Set(profiles.map { canonicalProfileName($0.name) })
-        let first = "\(sourceName) Copy"
+        let first = String(localized: "\(sourceName) Copy", comment: "Default name for a duplicated deadline profile")
         if !existing.contains(canonicalProfileName(first)) {
             return first
         }

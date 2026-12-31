@@ -20,9 +20,9 @@ nonisolated enum TextFileImportError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .unsupportedEncoding:
-            return "Could not decode file contents."
+            return String(localized: "Could not decode file contents.")
         case .fileTooLarge:
-            return "The file is too large to import as text (limit 50 MB)."
+            return String(localized: "The file is too large to import as text (limit 50 MB).")
         }
     }
 }
@@ -149,7 +149,7 @@ nonisolated enum BundleTextResourceError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .unsupportedEncoding:
-            return "Could not decode bundled text resource."
+            return String(localized: "Could not decode bundled text resource.")
         }
     }
 }

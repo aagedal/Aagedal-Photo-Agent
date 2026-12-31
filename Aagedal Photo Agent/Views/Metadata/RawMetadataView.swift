@@ -16,6 +16,14 @@ struct RawMetadataView: View {
         case embedded = "Embedded"
         case xmpSidecar = "XMP Sidecar"
         case appSidecar = "App Sidecar"
+
+        var displayName: String {
+            switch self {
+            case .embedded: String(localized: "Embedded", comment: "Raw metadata source: metadata embedded in the image file")
+            case .xmpSidecar: String(localized: "XMP Sidecar")
+            case .appSidecar: String(localized: "App Sidecar")
+            }
+        }
     }
 
     @State private var selectedTab: MetadataTab = .embedded
@@ -95,11 +103,11 @@ struct RawMetadataView: View {
     private func placeholder(for tab: MetadataTab) -> String {
         switch tab {
         case .embedded:
-            return "No embedded metadata could be read from this image."
+            return String(localized: "No embedded metadata could be read from this image.")
         case .xmpSidecar:
-            return "No .xmp sidecar exists for this image yet."
+            return String(localized: "No .xmp sidecar exists for this image yet.")
         case .appSidecar:
-            return "No app sidecar (history / pending edits) exists for this image yet."
+            return String(localized: "No app sidecar (history / pending edits) exists for this image yet.")
         }
     }
 
@@ -134,7 +142,7 @@ struct RawMetadataView: View {
     private var sourcePicker: some View {
         Picker("Source", selection: $selectedTab) {
             ForEach(MetadataTab.allCases, id: \.self) { tab in
-                Text(tab.rawValue).tag(tab)
+                Text(tab.displayName).tag(tab)
             }
         }
         .pickerStyle(.segmented)
@@ -199,7 +207,7 @@ struct RawMetadataView: View {
                 bracketDepth -= line.filter({ $0 == "]" }).count
             }
         }
-        return result.isEmpty ? "No matches for \"\(searchText)\"" : result.joined(separator: "\n")
+        return result.isEmpty ? String(localized: "No matches for \"\(searchText)\"") : result.joined(separator: "\n")
     }
 
     private func loadRawMetadata() async {

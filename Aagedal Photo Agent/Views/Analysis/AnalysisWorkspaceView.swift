@@ -9,8 +9,8 @@ private enum AnalysisLayersInspectorMode: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .list: "Layers"
-        case .closeUps: "Close-Ups"
+        case .list: String(localized: "Layers")
+        case .closeUps: String(localized: "Close-Ups")
         }
     }
 }
@@ -23,10 +23,10 @@ private enum AnalysisPixelInspectorSection: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .evidence: "Evidence"
-        case .scopes: "Scopes"
-        case .layers: "Layers"
-        case .metadata: "Metadata"
+        case .evidence: String(localized: "Evidence")
+        case .scopes: String(localized: "Scopes")
+        case .layers: String(localized: "Layers")
+        case .metadata: String(localized: "Metadata")
         }
     }
 }
@@ -193,10 +193,10 @@ struct AnalysisWorkspaceView: View {
         ) {
             Button("OK") { reportExportError = nil }
         } message: {
-            Text(reportExportError ?? "The export could not be completed.")
+            Text(reportExportError ?? String(localized: "The export could not be completed."))
         }
         .alert(
-            exportConfirmation?.title ?? "Exported",
+            exportConfirmation?.title ?? String(localized: "Exported"),
             isPresented: Binding(
                 get: { exportConfirmation != nil },
                 set: { if !$0 { exportConfirmation = nil } }
@@ -284,7 +284,7 @@ struct AnalysisWorkspaceView: View {
         ) {
             Button("OK") { annotationPasteError = nil }
         } message: {
-            Text(annotationPasteError ?? "The annotations could not be pasted.")
+            Text(annotationPasteError ?? String(localized: "The annotations could not be pasted."))
         }
         .onChange(of: isExportRunning, initial: true) { _, running in
             model.isExportRunning = running
@@ -677,8 +677,8 @@ struct AnalysisWorkspaceView: View {
 
             if evidenceExportTask != nil {
                 backgroundJobIndicator(
-                    "Exporting JPEG…",
-                    cancelHelp: "Cancel the annotated JPEG export"
+                    String(localized: "Exporting JPEG…"),
+                    cancelHelp: String(localized: "Cancel the annotated JPEG export")
                 ) {
                     evidenceExportTask?.cancel()
                 }
@@ -687,7 +687,7 @@ struct AnalysisWorkspaceView: View {
             if let projectArchiveStatus {
                 backgroundJobIndicator(
                     projectArchiveStatus,
-                    cancelHelp: "Cancel the Image Analysis Project operation"
+                    cancelHelp: String(localized: "Cancel the Image Analysis Project operation")
                 ) {
                     projectArchiveTask?.cancel()
                 }
@@ -968,8 +968,8 @@ struct AnalysisWorkspaceView: View {
         ) else { return }
 
         let panel = NSSavePanel()
-        panel.title = "Export Analysis Report"
-        panel.prompt = "Export"
+        panel.title = String(localized: "Export Analysis Report")
+        panel.prompt = String(localized: "Export")
         panel.allowedContentTypes = [.pdf]
         panel.canCreateDirectories = true
         let baseName = analysisCase.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1026,7 +1026,7 @@ struct AnalysisWorkspaceView: View {
                 guard case .committed = result else { return }
                 reportExportProgress = 1
                 exportConfirmation = AnalysisExportConfirmation(
-                    title: "Analysis Report Exported",
+                    title: String(localized: "Analysis Report Exported"),
                     url: outputURL
                 )
             } catch is CancellationError {
@@ -1036,7 +1036,7 @@ struct AnalysisWorkspaceView: View {
             } catch {
                 guard reportExportRequestID == requestID else { return }
                 reportExportError = error.localizedDescription.isEmpty
-                    ? "The report could not be exported."
+                    ? String(localized: "The report could not be exported.")
                     : error.localizedDescription
             }
         }
@@ -1074,7 +1074,7 @@ struct AnalysisWorkspaceView: View {
             containsRedactedPhoto: sourcePhotoRedacts(sourceURL)
         ) else { return }
         guard let outputURL = chooseJPEGDestination(
-            title: "Export Annotated Image",
+            title: String(localized: "Export Annotated Image"),
             suggestedName: "\(analysisCase.title) Annotated.jpg"
         ) else { return }
 
@@ -1100,7 +1100,7 @@ struct AnalysisWorkspaceView: View {
                 )
                 if case .committed = result, evidenceExportRequestID == requestID {
                     exportConfirmation = AnalysisExportConfirmation(
-                        title: "Annotated Image Exported",
+                        title: String(localized: "Annotated Image Exported"),
                         url: outputURL
                     )
                 }
@@ -1109,7 +1109,7 @@ struct AnalysisWorkspaceView: View {
             } catch {
                 guard evidenceExportRequestID == requestID else { return }
                 reportExportError = error.localizedDescription.isEmpty
-                    ? "The annotated image could not be exported."
+                    ? String(localized: "The annotated image could not be exported.")
                     : error.localizedDescription
             }
         }
@@ -1129,7 +1129,7 @@ struct AnalysisWorkspaceView: View {
                   capturedAt: Date()
               ), evidenceExportTask == nil else { return }
         guard let outputURL = chooseJPEGDestination(
-            title: "Export Annotated Map",
+            title: String(localized: "Export Annotated Map"),
             suggestedName: "\(analysisCase.title) Map.jpg"
         ) else { return }
 
@@ -1155,7 +1155,7 @@ struct AnalysisWorkspaceView: View {
                 )
                 if case .committed = result, evidenceExportRequestID == requestID {
                     exportConfirmation = AnalysisExportConfirmation(
-                        title: "Annotated Map Exported",
+                        title: String(localized: "Annotated Map Exported"),
                         url: outputURL
                     )
                 }
@@ -1164,7 +1164,7 @@ struct AnalysisWorkspaceView: View {
             } catch {
                 guard evidenceExportRequestID == requestID else { return }
                 reportExportError = error.localizedDescription.isEmpty
-                    ? "The annotated map could not be exported."
+                    ? String(localized: "The annotated map could not be exported.")
                     : error.localizedDescription
             }
         }
@@ -1173,7 +1173,7 @@ struct AnalysisWorkspaceView: View {
     private func chooseJPEGDestination(title: String, suggestedName: String) -> URL? {
         let panel = NSSavePanel()
         panel.title = title
-        panel.prompt = "Export"
+        panel.prompt = String(localized: "Export")
         panel.allowedContentTypes = [.jpeg]
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = suggestedName
@@ -1190,8 +1190,8 @@ struct AnalysisWorkspaceView: View {
         ) else { return }
         let sourceFolder = sourceURL.deletingLastPathComponent()
         let panel = NSSavePanel()
-        panel.title = "Export Image Analysis Project"
-        panel.prompt = "Export"
+        panel.title = String(localized: "Export Image Analysis Project")
+        panel.prompt = String(localized: "Export")
         panel.allowedContentTypes = [.photoIntelligenceProject]
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = "\(sourceFolder.lastPathComponent).pint"
@@ -1203,7 +1203,7 @@ struct AnalysisWorkspaceView: View {
         let appBuild = Bundle.main.object(
             forInfoDictionaryKey: "CFBundleVersion"
         ) as? String ?? "unknown"
-        projectArchiveStatus = "Exporting project…"
+        projectArchiveStatus = String(localized: "Exporting project…")
         projectArchiveTask = Task { @MainActor in
             defer {
                 projectArchiveTask = nil
@@ -1213,7 +1213,7 @@ struct AnalysisWorkspaceView: View {
                 // A failed save would leave stale case data on disk: retry it, and refuse to
                 // export anything older than what the workspace shows.
                 guard await model.savePendingChanges() else {
-                    reportExportError = "The project was not exported because the latest Analysis changes could not be saved. \(model.saveError ?? "")"
+                    reportExportError = String(localized: "The project was not exported because the latest Analysis changes could not be saved. \(model.saveError ?? "")")
                     return
                 }
                 try Task.checkCancellation()
@@ -1233,14 +1233,14 @@ struct AnalysisWorkspaceView: View {
                 )
                 // The archive is committed; report it even if Cancel arrived during the final move.
                 exportConfirmation = AnalysisExportConfirmation(
-                    title: "Image Analysis Project Exported",
+                    title: String(localized: "Image Analysis Project Exported"),
                     url: destination
                 )
             } catch is CancellationError {
                 return
             } catch {
                 reportExportError = error.localizedDescription.isEmpty
-                    ? "The Image Analysis Project could not be exported."
+                    ? String(localized: "The Image Analysis Project could not be exported.")
                     : error.localizedDescription
             }
         }
@@ -1249,15 +1249,15 @@ struct AnalysisWorkspaceView: View {
     private func chooseProjectArchiveAndImport() {
         guard projectArchiveTask == nil else { return }
         let openPanel = NSOpenPanel()
-        openPanel.title = "Import Image Analysis Project"
-        openPanel.prompt = "Open"
+        openPanel.title = String(localized: "Import Image Analysis Project")
+        openPanel.prompt = String(localized: "Open")
         openPanel.allowedContentTypes = [.photoIntelligenceProject, .zip]
         openPanel.canChooseFiles = true
         openPanel.canChooseDirectories = false
         openPanel.allowsMultipleSelection = false
         guard openPanel.runModal() == .OK, let archiveURL = openPanel.url else { return }
 
-        projectArchiveStatus = "Reading project…"
+        projectArchiveStatus = String(localized: "Reading project…")
         projectArchiveTask = Task { @MainActor in
             defer {
                 projectArchiveTask = nil
@@ -1269,14 +1269,14 @@ struct AnalysisWorkspaceView: View {
                 projectArchiveStatus = nil
 
                 let savePanel = NSSavePanel()
-                savePanel.title = "Choose Imported Project Folder"
-                savePanel.prompt = "Import"
+                savePanel.title = String(localized: "Choose Imported Project Folder")
+                savePanel.prompt = String(localized: "Import")
                 savePanel.canCreateDirectories = true
                 savePanel.allowedContentTypes = [.folder]
                 savePanel.nameFieldStringValue = sanitizedProjectFolderName(preview.title)
                 guard savePanel.runModal() == .OK, let destination = savePanel.url else { return }
 
-                projectArchiveStatus = "Importing project…"
+                projectArchiveStatus = String(localized: "Importing project…")
                 _ = try await ImageAnalysisProjectArchive.importProject(
                     from: archiveURL,
                     to: destination
@@ -1291,7 +1291,7 @@ struct AnalysisWorkspaceView: View {
                 return
             } catch {
                 reportExportError = error.localizedDescription.isEmpty
-                    ? "The Image Analysis Project could not be imported."
+                    ? String(localized: "The Image Analysis Project could not be imported.")
                     : error.localizedDescription
             }
         }
@@ -1556,7 +1556,7 @@ struct AnalysisWorkspaceView: View {
                 try await model.pastePhotoAnnotations(annotations, to: image)
             } catch {
                 annotationPasteError = error.localizedDescription.isEmpty
-                    ? "The annotations could not be pasted to \(image.filename)."
+                    ? String(localized: "The annotations could not be pasted to \(image.filename).")
                     : error.localizedDescription
             }
         }
@@ -1593,14 +1593,14 @@ struct AnalysisWorkspaceView: View {
             onCalibrate: presentCalibrationEditor,
             onDelete: deleteActiveAnnotation,
             tools: AnalysisAnnotationTool.photoTools,
-            contextLabel: "Photo",
+            contextLabel: String(localized: "Photo", comment: "Annotation toolbar context: the photo surface"),
             secondaryTool: $mapAnnotationTool,
             secondaryTools: AnalysisAnnotationTool.mapTools,
-            secondaryContextLabel: "Map",
+            secondaryContextLabel: String(localized: "Map", comment: "Annotation toolbar context: the map surface"),
             canEditLabel: activeSelectedAnnotationID != nil,
             selectedHasLabel: activeSelectedAnnotationHasDetails,
             showsLabelActionTitle: true,
-            photoFinishActionTitle: photoPolygonDraftCount >= 3 ? "Finish Polygon" : nil,
+            photoFinishActionTitle: photoPolygonDraftCount >= 3 ? String(localized: "Finish Polygon") : nil,
             photoDraftIsActive: photoPolygonDraftCount > 0,
             onPhotoFinishAction: { photoPolygonFinishRequestID += 1 },
             onCancelPhotoDraft: { photoPolygonCancelRequestID += 1 },
@@ -1620,17 +1620,17 @@ struct AnalysisWorkspaceView: View {
     private var mapToolbarActionTitle: String? {
         switch mapAnnotationTool {
         case .select, .hand: nil
-        case .marker: "Add Marker"
-        case .line: mapDraftCoordinateCount == 0 ? "Set Start" : "Set End"
-        case .distance: mapDraftCoordinateCount == 0 ? "Set Start" : "Set End"
-        case .shape: "Add Vertex"
-        case .label: "Add Label"
+        case .marker: String(localized: "Add Marker")
+        case .line: mapDraftCoordinateCount == 0 ? String(localized: "Set Start") : String(localized: "Set End")
+        case .distance: mapDraftCoordinateCount == 0 ? String(localized: "Set Start") : String(localized: "Set End")
+        case .shape: String(localized: "Add Vertex")
+        case .label: String(localized: "Add Label")
         case .arrow, .rectangle, .ellipse, .counter: nil
         }
     }
 
     private var mapToolbarFinishActionTitle: String? {
-        mapAnnotationTool == .shape && mapDraftCoordinateCount >= 3 ? "Finish Shape" : nil
+        mapAnnotationTool == .shape && mapDraftCoordinateCount >= 3 ? String(localized: "Finish Shape") : nil
     }
 
     private var caseSidebar: some View {
@@ -1699,10 +1699,9 @@ struct AnalysisWorkspaceView: View {
                                                 .foregroundStyle(.secondary)
                                                 .labelStyle(.titleAndIcon)
                                                 .accessibilityLabel(
-                                                    "\(linkedCount) linked "
-                                                        + (linkedCount == 1
-                                                            ? "annotation"
-                                                            : "annotations")
+                                                    linkedCount == 1
+                                                        ? String(localized: "1 linked annotation")
+                                                        : String(localized: "\(linkedCount) linked annotations")
                                                 )
                                         }
                                     }
@@ -1806,14 +1805,14 @@ struct AnalysisWorkspaceView: View {
         .frame(width: 380, height: 580)
     }
 
-    private func verificationToolsHeading(_ title: String) -> some View {
+    private func verificationToolsHeading(_ title: LocalizedStringKey) -> some View {
         Text(title)
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.secondary)
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func verificationToolLink(_ title: String, url: URL, description: String) -> some View {
+    private func verificationToolLink(_ title: LocalizedStringKey, url: URL, description: LocalizedStringKey) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Link(destination: url) {
                 Label(title, systemImage: "arrow.up.right.square")
@@ -1988,7 +1987,7 @@ struct AnalysisWorkspaceView: View {
                     selectedHasLabel: selectedPhotoAnnotation?.text?
                         .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
                     photoFinishActionTitle: photoPolygonDraftCount >= 3
-                        ? "Finish Polygon"
+                        ? String(localized: "Finish Polygon")
                         : nil,
                     photoDraftIsActive: photoPolygonDraftCount > 0,
                     onPhotoFinishAction: { photoPolygonFinishRequestID += 1 },
@@ -2005,7 +2004,7 @@ struct AnalysisWorkspaceView: View {
 
     private func chooseComparisonImageFile() {
         let panel = NSOpenPanel()
-        panel.title = "Choose Comparison Image"
+        panel.title = String(localized: "Choose Comparison Image")
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -2205,7 +2204,7 @@ struct AnalysisWorkspaceView: View {
                 guard let analysisCase = model.analysisCase, !model.sourceChanged else { return }
                 metadataNoteRequest = AnalysisMetadataNoteRequest(
                     caseID: analysisCase.id,
-                    sourceName: model.sourceFacts?.filename ?? model.sourceURL?.lastPathComponent ?? "Source",
+                    sourceName: model.sourceFacts?.filename ?? model.sourceURL?.lastPathComponent ?? String(localized: "Source", comment: "Fallback name for the analysed source photo"),
                     field: field,
                     value: value
                 )
@@ -2290,11 +2289,11 @@ struct AnalysisWorkspaceView: View {
     /// The status icon beside Source Facts is otherwise silent to VoiceOver.
     private var sourceFactsAccessibilityLabel: String {
         switch model.sourceFactsRun?.status {
-        case .queued, .running: "Source Facts, analyzing"
-        case .completed: "Source Facts, complete"
-        case .cancelled: "Source Facts, cancelled"
-        case .failed: "Source Facts, failed"
-        case nil: "Source Facts"
+        case .queued, .running: String(localized: "Source Facts, analyzing")
+        case .completed: String(localized: "Source Facts, complete")
+        case .cancelled: String(localized: "Source Facts, cancelled")
+        case .failed: String(localized: "Source Facts, failed")
+        case nil: String(localized: "Source Facts")
         }
     }
 
@@ -2380,7 +2379,7 @@ private struct AnalysisComparisonImagePickerBar: View {
             HStack(spacing: 4) {
                 Image(systemName: comparisonImageFile == nil ? "photo" : "photo.on.rectangle")
                     .font(.caption)
-                Text(comparisonImageFile?.filename ?? "Same image")
+                Text(comparisonImageFile?.filename ?? String(localized: "Same image"))
                     .font(.caption)
                     .lineLimit(1)
                     .truncationMode(.middle)

@@ -20,19 +20,19 @@ nonisolated enum DeliveryWorkflowRegistryError: Error, Equatable, LocalizedError
 
     var errorDescription: String? {
         switch self {
-        case .invalidRoot: "The private delivery-workflow store is unavailable."
-        case .workflowAlreadyExists: "A delivery workflow with that identity already exists."
-        case .workflowNotFound: "The delivery workflow was not found."
-        case .unsafeStoredPath: "The delivery workflow contains an unsafe stored path."
-        case .incompleteWorkflow: "The delivery workflow is only partially stored."
-        case .invalidStoredPlan: "The stored frozen delivery plan is invalid."
-        case .invalidStoredManifest: "The stored delivery workflow state is invalid."
-        case .invalidStagingEvidence: "The stored delivery staging evidence is invalid."
-        case .retainedStagingUnavailable: "Verified retained staging bytes are unavailable."
-        case .duplicateWorkflowIdentity: "The delivery store contains a duplicate workflow identity."
-        case .newerSchema: "A delivery workflow was created by a newer app version."
-        case .persistenceFailed: "The private delivery workflow could not be stored safely."
-        case .cleanupFailed: "The delivery workflow could not be removed safely."
+        case .invalidRoot: String(localized: "The private delivery-workflow store is unavailable.")
+        case .workflowAlreadyExists: String(localized: "A delivery workflow with that identity already exists.")
+        case .workflowNotFound: String(localized: "The delivery workflow was not found.")
+        case .unsafeStoredPath: String(localized: "The delivery workflow contains an unsafe stored path.")
+        case .incompleteWorkflow: String(localized: "The delivery workflow is only partially stored.")
+        case .invalidStoredPlan: String(localized: "The stored frozen delivery plan is invalid.")
+        case .invalidStoredManifest: String(localized: "The stored delivery workflow state is invalid.")
+        case .invalidStagingEvidence: String(localized: "The stored delivery staging evidence is invalid.")
+        case .retainedStagingUnavailable: String(localized: "Verified retained staging bytes are unavailable.")
+        case .duplicateWorkflowIdentity: String(localized: "The delivery store contains a duplicate workflow identity.")
+        case .newerSchema: String(localized: "A delivery workflow was created by a newer app version.")
+        case .persistenceFailed: String(localized: "The private delivery workflow could not be stored safely.")
+        case .cleanupFailed: String(localized: "The delivery workflow could not be removed safely.")
         }
     }
 }

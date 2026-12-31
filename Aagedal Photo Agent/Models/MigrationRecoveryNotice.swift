@@ -12,8 +12,8 @@ enum MigrationRecoveryCategory: String, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .keywordLists: "Keyword Lists"
-        case .knownPeople: "Known People"
+        case .keywordLists: String(localized: "Keyword Lists")
+        case .knownPeople: String(localized: "Known People")
         }
     }
 }
@@ -21,20 +21,20 @@ enum MigrationRecoveryCategory: String, CaseIterable, Sendable {
 struct MigrationRecoveryNotice: Equatable, Sendable {
     let affectedCategories: [MigrationRecoveryCategory]
 
-    var title: String { "Some data still needs updating" }
+    var title: String { String(localized: "Some data still needs updating") }
 
     var message: String {
         let names = affectedCategories.map(\.displayName)
         let categoryText: String
         switch names.count {
         case 0:
-            categoryText = "app data"
+            categoryText = String(localized: "app data")
         case 1:
             categoryText = names[0]
         default:
-            categoryText = names.dropLast().joined(separator: ", ") + " and " + names.last!
+            categoryText = String(localized: "\(names.dropLast().joined(separator: ", ")) and \(names.last!)", comment: "Joins a list of data categories: \"A, B and C\"")
         }
-        return "Photo Agent could not finish updating \(categoryText). Your existing data was kept. Photo Agent will try again the next time it opens."
+        return String(localized: "Photo Agent could not finish updating \(categoryText). Your existing data was kept. Photo Agent will try again the next time it opens.")
     }
 }
 

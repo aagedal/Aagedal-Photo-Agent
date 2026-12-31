@@ -253,7 +253,7 @@ struct TemplateEditorView: View {
                             AppAccessibilityAnnouncement.failure(.templateSave).spokenText
                         )
 
-                    Text(viewModel.saveError?.recoverySuggestion ?? "Your edits are still here.")
+                    Text(viewModel.saveError?.recoverySuggestion ?? String(localized: "Your edits are still here."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -327,7 +327,7 @@ struct TemplateEditorView: View {
                                     )) {
                                         Text("None").tag(nil as Int?)
                                         ForEach(1...8, id: \.self) { urgency in
-                                            Text(urgency == 1 ? "1 — Most urgent" : urgency == 8 ? "8 — Least urgent" : String(urgency))
+                                            Text(urgency == 1 ? String(localized: "1 — Most urgent") : urgency == 8 ? String(localized: "8 — Least urgent") : String(urgency))
                                                 .tag(urgency as Int?)
                                         }
                                     }

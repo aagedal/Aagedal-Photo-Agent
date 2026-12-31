@@ -88,9 +88,9 @@ enum AnalysisFolderMapDocumentValidationError: Error, Equatable, LocalizedError,
     var errorDescription: String? {
         switch self {
         case .invalidTimestamps:
-            "The folder map contains invalid update times."
+            String(localized: "The folder map contains invalid update times.")
         case .invalidAnnotations:
-            "The folder map contains duplicate or invalid annotations."
+            String(localized: "The folder map contains duplicate or invalid annotations.")
         }
     }
 }

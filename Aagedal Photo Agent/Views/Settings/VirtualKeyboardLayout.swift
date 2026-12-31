@@ -38,9 +38,20 @@ struct VirtualKey: Identifiable, Hashable {
     var name: String {
         guard case let .key(key) = role else { return label }
         let names = [
-            "left": "Left Arrow", "right": "Right Arrow", "up": "Up Arrow", "down": "Down Arrow",
-            "delete": "Delete", "forwarddelete": "Forward Delete", "return": "Return", "escape": "Escape",
-            "space": "Space", "tab": "Tab", "home": "Home", "end": "End", "pageup": "Page Up", "pagedown": "Page Down",
+            "left": String(localized: "Left Arrow", comment: "Key name"),
+            "right": String(localized: "Right Arrow", comment: "Key name"),
+            "up": String(localized: "Up Arrow", comment: "Key name"),
+            "down": String(localized: "Down Arrow", comment: "Key name"),
+            "delete": String(localized: "Delete", comment: "Key name"),
+            "forwarddelete": String(localized: "Forward Delete", comment: "Key name"),
+            "return": String(localized: "Return", comment: "Key name"),
+            "escape": String(localized: "Escape", comment: "Key name"),
+            "space": String(localized: "Space", comment: "Key name"),
+            "tab": String(localized: "Tab", comment: "Key name"),
+            "home": String(localized: "Home", comment: "Key name"),
+            "end": String(localized: "End", comment: "Key name"),
+            "pageup": String(localized: "Page Up", comment: "Key name"),
+            "pagedown": String(localized: "Page Down", comment: "Key name"),
         ]
         return names[key] ?? key.uppercased()
     }
@@ -88,9 +99,9 @@ struct VirtualKeyboardLayout: Equatable {
         let letters4: [Spec] = [6, 7, 8, 9, 11, 45, 46, 43, 47, 44].map { .code($0) }
         let digits: [Spec] = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29, 27, 24].map { .code($0) }
         let bottom: [Spec] = [
-            .inert("fn", 1), .modifier(.control, "⌃ control", 1.25), .modifier(.option, "⌥ option", 1.25),
-            .modifier(.command, "⌘ command", 1.5), .code(49, 5.5), .modifier(.command, "⌘ command", 1.5),
-            .modifier(.option, "⌥ option", 1.25), .modifier(.control, "⌃ control", 1.75),
+            .inert("fn", 1), .modifier(.control, String(localized: "⌃ control", comment: "Keycap legend"), 1.25), .modifier(.option, String(localized: "⌥ option", comment: "Keycap legend"), 1.25),
+            .modifier(.command, String(localized: "⌘ command", comment: "Keycap legend"), 1.5), .code(49, 5.5), .modifier(.command, String(localized: "⌘ command", comment: "Keycap legend"), 1.5),
+            .modifier(.option, String(localized: "⌥ option", comment: "Keycap legend"), 1.25), .modifier(.control, String(localized: "⌃ control", comment: "Keycap legend"), 1.75),
         ]
         // ISO keyboards have a key left of 1 (code 10), one beside left Shift (code 50) and a tall Return.
         let main: [[Spec]] = isISO ? [
@@ -98,14 +109,14 @@ struct VirtualKeyboardLayout: Equatable {
             [.code(10)] + digits + [.code(51, 2)],
             [.code(48, 1.5)] + letters2 + [.code(36, 1.5)],
             [.inert("⇪", 1.75)] + letters3 + [.code(42), .code(36, 1.25)],
-            [.modifier(.shift, "⇧ shift", 1.25), .code(50)] + letters4 + [.modifier(.shift, "⇧ shift", 2.75)],
+            [.modifier(.shift, String(localized: "⇧ shift", comment: "Keycap legend"), 1.25), .code(50)] + letters4 + [.modifier(.shift, String(localized: "⇧ shift", comment: "Keycap legend"), 2.75)],
             bottom,
         ] : [
             functionRow,
             [.code(50)] + digits + [.code(51, 2)],
             [.code(48, 1.5)] + letters2 + [.code(42, 1.5)],
             [.inert("⇪", 1.75)] + letters3 + [.code(36, 2.25)],
-            [.modifier(.shift, "⇧ shift", 2.25)] + letters4 + [.modifier(.shift, "⇧ shift", 2.75)],
+            [.modifier(.shift, String(localized: "⇧ shift", comment: "Keycap legend"), 2.25)] + letters4 + [.modifier(.shift, String(localized: "⇧ shift", comment: "Keycap legend"), 2.75)],
             bottom,
         ]
         let navigation: [[Spec]] = [
@@ -147,9 +158,17 @@ struct VirtualKeyboardLayout: Equatable {
 
     private static func key(code: UInt16, width: CGFloat, id: String, layoutData: Data?) -> VirtualKey {
         if let name = KeyboardShortcutChord.keyCodeNames[code] {
-            let labels = [
-                "escape": "esc", "delete": "⌫ delete", "forwarddelete": "⌦", "tab": "⇥ tab", "return": "↩ return",
-                "space": "", "home": "home", "end": "end", "pageup": "pg up", "pagedown": "pg dn",
+            let labels: [String: String] = [
+                "escape": String(localized: "esc", comment: "Keycap legend"),
+                "delete": String(localized: "⌫ delete", comment: "Keycap legend"),
+                "forwarddelete": "⌦",
+                "tab": String(localized: "⇥ tab", comment: "Keycap legend"),
+                "return": String(localized: "↩ return", comment: "Keycap legend"),
+                "space": "",
+                "home": String(localized: "home", comment: "Keycap legend"),
+                "end": String(localized: "end", comment: "Keycap legend"),
+                "pageup": String(localized: "pg up", comment: "Keycap legend"),
+                "pagedown": String(localized: "pg dn", comment: "Keycap legend"),
             ]
             return VirtualKey(
                 id: id, keyCode: code, role: .key(name), width: width,

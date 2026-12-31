@@ -146,7 +146,7 @@ struct FaceGroupDetailView: View {
 
             // Count + Apply
             HStack {
-                Text("\(faces.count) face\(faces.count == 1 ? "" : "s") · \(imageCount) image\(imageCount == 1 ? "" : "s")")
+                Text(verbatim: "\(faces.count == 1 ? String(localized: "1 face") : String(localized: "\(faces.count) faces")) · \(imageCount == 1 ? String(localized: "1 image") : String(localized: "\(imageCount) images"))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -362,7 +362,7 @@ struct FaceGroupDetailView: View {
                     Picker("", selection: $moveTargetID) {
                         Text("Move to…").tag(nil as UUID?)
                         ForEach(otherGroups) { other in
-                            Text(other.name ?? "Unnamed (\(other.faceIDs.count))").tag(other.id as UUID?)
+                            Text(other.name ?? String(localized: "Unnamed (\(other.faceIDs.count))")).tag(other.id as UUID?)
                         }
                     }
                     .labelsHidden()
@@ -386,7 +386,7 @@ struct FaceGroupDetailView: View {
             Picker("", selection: $mergeTargetID) {
                 Text("Select group…").tag(nil as UUID?)
                 ForEach(otherGroups) { other in
-                    Text(other.name ?? "Unnamed (\(other.faceIDs.count))").tag(other.id as UUID?)
+                    Text(other.name ?? String(localized: "Unnamed (\(other.faceIDs.count))")).tag(other.id as UUID?)
                 }
             }
             .labelsHidden()
@@ -409,7 +409,7 @@ struct FaceGroupDetailView: View {
     /// A small bordered icon button used across the action rows.
     private func iconAction(
         _ systemImage: String,
-        help: String,
+        help: LocalizedStringKey,
         role: ButtonRole? = nil,
         disabled: Bool = false,
         action: @escaping () -> Void
@@ -543,9 +543,13 @@ struct FaceGroupDetailView: View {
                 guard knownPeopleRequestID == requestID, trimmedName == trimmed,
                       viewModel.group(byID: group.id) != nil else { return }
                 if result.addedToExisting {
-                    knownPeopleMessage = "Added \(result.embeddingCount) sample(s) to \(result.name)"
+                    knownPeopleMessage = result.embeddingCount == 1
+                        ? String(localized: "Added 1 sample to \(result.name)")
+                        : String(localized: "Added \(result.embeddingCount) samples to \(result.name)")
                 } else {
-                    knownPeopleMessage = "Added \(result.name) with \(result.embeddingCount) sample(s)"
+                    knownPeopleMessage = result.embeddingCount == 1
+                        ? String(localized: "Added \(result.name) with 1 sample")
+                        : String(localized: "Added \(result.name) with \(result.embeddingCount) samples")
                 }
 
                 // Clear message after delay
@@ -558,7 +562,7 @@ struct FaceGroupDetailView: View {
             } catch {
                 isAddingToKnownPeople = false
                 guard knownPeopleRequestID == requestID, trimmedName == trimmed else { return }
-                knownPeopleMessage = "Failed: \(error.localizedDescription)"
+                knownPeopleMessage = String(localized: "Failed: \(error.localizedDescription)")
             }
         }
     }

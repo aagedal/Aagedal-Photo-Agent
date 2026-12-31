@@ -195,8 +195,10 @@ struct DeliverWorkspaceView: View {
     }
 
     private func queueSubtitle(count: Int) -> String {
-        let folder = browserViewModel.currentFolderName ?? "No folder open"
-        return "\(count) \(count == 1 ? "photo" : "photos") queued · \(folder)"
+        let folder = browserViewModel.currentFolderName ?? String(localized: "No folder open")
+        return count == 1
+            ? String(localized: "1 photo queued · \(folder)")
+            : String(localized: "\(count) photos queued · \(folder)")
     }
 
     private func queueRow(for image: ImageFile) -> some View {
@@ -228,7 +230,7 @@ struct DeliverWorkspaceView: View {
                             .background(Color.orange.opacity(0.14), in: Capsule())
                     }
                 }
-                Text(headline.isEmpty ? "Missing headline" : headline)
+                Text(headline.isEmpty ? String(localized: "Missing headline") : headline)
                     .font(.caption)
                     .foregroundStyle(headline.isEmpty ? .orange : .secondary)
                     .lineLimit(1)
@@ -267,7 +269,9 @@ struct DeliverWorkspaceView: View {
                                 .foregroundStyle(.secondary)
                         } else if snapshot.missingMetadataCount == 0 {
                             Label(
-                                "All \(targetCount) queued \(targetCount == 1 ? "photo has" : "photos have") Headline & Description.",
+                                targetCount == 1
+                                    ? String(localized: "All 1 queued photo has Headline & Description.")
+                                    : String(localized: "All \(targetCount) queued photos have Headline & Description."),
                                 systemImage: "checkmark.seal.fill"
                             )
                             .font(.caption)
@@ -353,7 +357,10 @@ struct DeliverWorkspaceView: View {
                         Button {
                             onUploadFTP(targetURLs)
                         } label: {
-                            Label("Upload \(targetURLs.count) \(targetURLs.count == 1 ? "Photo" : "Photos") via FTP…", systemImage: "icloud.and.arrow.up")
+                            Label(targetURLs.count == 1
+                                  ? String(localized: "Upload 1 Photo via FTP…")
+                                  : String(localized: "Upload \(targetURLs.count) Photos via FTP…"),
+                                  systemImage: "icloud.and.arrow.up")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
@@ -371,7 +378,7 @@ struct DeliverWorkspaceView: View {
                             let contacts = context.effectiveContacts
                             if !contacts.isEmpty {
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text(contacts.count == 1 ? "Contact Person" : "Contacts")
+                                    Text(contacts.count == 1 ? String(localized: "Contact Person") : String(localized: "Contacts"))
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(.secondary)
                                     ForEach(contacts) { contact in

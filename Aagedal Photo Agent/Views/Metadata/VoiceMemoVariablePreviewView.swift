@@ -66,7 +66,9 @@ struct VoiceMemoVariablePreviewView: View {
                         .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel(
-                            "\(row.imageURL.lastPathComponent), \(row.writeDestination), \(row.fields.count) changed \(row.fields.count == 1 ? "field" : "fields")"
+                            row.fields.count == 1
+                                ? String(localized: "\(row.imageURL.lastPathComponent), \(row.writeDestination), 1 changed field")
+                                : String(localized: "\(row.imageURL.lastPathComponent), \(row.writeDestination), \(row.fields.count) changed fields")
                         )
                         .accessibilityIdentifier(
                             "voiceMemoTranscript.photo.\(row.imageURL.lastPathComponent)"
@@ -102,12 +104,12 @@ struct VoiceMemoVariablePreviewView: View {
         }
     }
 
-    private func valueLine(_ label: String, value: String) -> some View {
+    private func valueLine(_ label: LocalizedStringKey, value: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(label)
                 .frame(width: 48, alignment: .trailing)
                 .foregroundStyle(.secondary)
-            Text(value.isEmpty ? "Empty" : value)
+            Text(value.isEmpty ? String(localized: "Empty", comment: "Shown for a metadata value with no text") : value)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -116,9 +118,15 @@ struct VoiceMemoVariablePreviewView: View {
     }
 
     private var summaryText: String {
-        "\(preview.action.rawValue) will change \(preview.affectedFieldCount) "
-            + "\(preview.affectedFieldCount == 1 ? "field" : "fields") across "
-            + "\(preview.affectedImageCount) \(preview.affectedImageCount == 1 ? "photo" : "photos"). "
-            + "Nothing is written until you confirm."
+        let action = preview.action.displayName
+        let fields = preview.affectedFieldCount
+        let photos = preview.affectedImageCount
+        let change: String = switch (fields == 1, photos == 1) {
+        case (true, true): String(localized: "\(action) will change 1 field across 1 photo.")
+        case (true, false): String(localized: "\(action) will change 1 field across \(photos) photos.")
+        case (false, true): String(localized: "\(action) will change \(fields) fields across 1 photo.")
+        case (false, false): String(localized: "\(action) will change \(fields) fields across \(photos) photos.")
+        }
+        return change + " " + String(localized: "Nothing is written until you confirm.")
     }
 }

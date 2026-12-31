@@ -625,9 +625,15 @@ final class BackgroundOperationMonitor {
     var activeOperations: [String] {
         pruneDeadSources()
         var parts: [String] = []
-        if isImporting { parts.append("an import") }
-        if isUploading { parts.append("an upload") }
-        if isRenderingForUpload { parts.append("upload rendering") }
+        if isImporting {
+            parts.append(String(localized: "an import", comment: "Running-work noun phrase, inserted into '… is still running'"))
+        }
+        if isUploading {
+            parts.append(String(localized: "an upload", comment: "Running-work noun phrase, inserted into '… is still running'"))
+        }
+        if isRenderingForUpload {
+            parts.append(String(localized: "upload rendering", comment: "Running-work noun phrase, inserted into '… is still running'"))
+        }
         for source in sources { parts.append(contentsOf: source.activities()) }
         return parts
     }
@@ -640,23 +646,32 @@ final class BackgroundOperationMonitor {
     nonisolated static func summary(of operations: [String]) -> String {
         guard let last = operations.last else { return "" }
         guard operations.count > 1 else { return last }
-        return operations.dropLast().joined(separator: ", ") + " and " + last
+        let head = operations.dropLast().joined(
+            separator: String(localized: ", ", comment: "Separator between items of a running-work list")
+        )
+        return String(localized: "\(head) and \(last)", comment: "Joins the last item of a running-work list")
     }
 
     /// Alert text for the quit warning: "A face scan is still running. …".
     nonisolated static func quitWarningText(for operations: [String]) -> String {
         let summary = summary(of: operations)
-        let subject = summary.isEmpty ? "Background work" : summary.prefix(1).uppercased() + summary.dropFirst()
-        let verb = operations.count > 1 ? "are" : "is"
-        return "\(subject) \(verb) still running. Quit anyway? Quitting first waits for metadata writes, and offers to stop waiting if they take long; other work stops."
+        let subject = summary.isEmpty
+            ? String(localized: "Background work")
+            : summary.prefix(1).uppercased() + summary.dropFirst()
+        return operations.count > 1
+            ? String(localized: "\(subject) are still running. Quit anyway? Quitting first waits for metadata writes, and offers to stop waiting if they take long; other work stops.")
+            : String(localized: "\(subject) is still running. Quit anyway? Quitting first waits for metadata writes, and offers to stop waiting if they take long; other work stops.")
     }
 
     /// Alert text for the main-window close warning (⌘W): "An Auto Draft batch is still running. …".
     nonisolated static func windowCloseWarningText(for operations: [String]) -> String {
         let summary = summary(of: operations)
-        let subject = summary.isEmpty ? "Background work" : summary.prefix(1).uppercased() + summary.dropFirst()
-        let verb = operations.count > 1 ? "are" : "is"
-        return "\(subject) \(verb) still running. Close the main window anyway?"
+        let subject = summary.isEmpty
+            ? String(localized: "Background work")
+            : summary.prefix(1).uppercased() + summary.dropFirst()
+        return operations.count > 1
+            ? String(localized: "\(subject) are still running. Close the main window anyway?")
+            : String(localized: "\(subject) is still running. Close the main window anyway?")
     }
 
     init() {}
@@ -708,10 +723,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !operations.isEmpty {
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "Background Work Still Running"
+            alert.messageText = String(localized: "Background Work Still Running")
             alert.informativeText = BackgroundOperationMonitor.quitWarningText(for: operations)
-            alert.addButton(withTitle: "Keep Running")
-            alert.addButton(withTitle: "Quit Anyway")
+            alert.addButton(withTitle: String(localized: "Keep Running"))
+            alert.addButton(withTitle: String(localized: "Quit Anyway"))
             if alert.runModal() == .alertFirstButtonReturn { return .terminateCancel }
         }
 
@@ -782,16 +797,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard NSApp.modalWindow == nil else { return .keepWaiting }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Saving Changes…"
-        alert.addButton(withTitle: "Keep Waiting")
+        alert.messageText = String(localized: "Saving Changes…")
+        alert.addButton(withTitle: String(localized: "Keep Waiting"))
         if context.allowsQuitWithoutSaving {
-            alert.informativeText = "Still saving \(context.activityDescription). Keep waiting for it to finish, quit without saving this (the remaining changes are still saved first), or cancel quitting and keep working."
-            alert.addButton(withTitle: "Quit Without Saving")
+            alert.informativeText = String(localized: "Still saving \(context.activityDescription). Keep waiting for it to finish, quit without saving this (the remaining changes are still saved first), or cancel quitting and keep working.")
+            alert.addButton(withTitle: String(localized: "Quit Without Saving"))
             alert.buttons[1].hasDestructiveAction = true
         } else {
-            alert.informativeText = "Still saving \(context.activityDescription). Captured Develop edits cannot be abandoned: keep waiting, or cancel quitting and use Retry Develop Writes or Review Develop Conflicts."
+            alert.informativeText = String(localized: "Still saving \(context.activityDescription). Captured Develop edits cannot be abandoned: keep waiting, or cancel quitting and use Retry Develop Writes or Review Develop Conflicts.")
         }
-        alert.addButton(withTitle: "Cancel Quit")
+        alert.addButton(withTitle: String(localized: "Cancel Quit"))
         let presence = TerminationModalPresence()
         context.whenFlushFinishes {
             guard presence.isShowing else { return }
@@ -828,13 +843,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = presentation.title
         alert.informativeText = presentation.message
         guard presentation.offersRetryAndQuit else {
-            alert.addButton(withTitle: "Keep App Open")
+            alert.addButton(withTitle: String(localized: "Keep App Open"))
             alert.runModal()
             return .keepOpen
         }
-        alert.addButton(withTitle: "Retry Save")
-        alert.addButton(withTitle: "Keep App Open")
-        alert.addButton(withTitle: "Quit Without Saving")
+        alert.addButton(withTitle: String(localized: "Retry Save"))
+        alert.addButton(withTitle: String(localized: "Keep App Open"))
+        alert.addButton(withTitle: String(localized: "Quit Without Saving"))
         switch alert.runModal() {
         case .alertFirstButtonReturn: return .retry
         case .alertThirdButtonReturn: return .quitWithoutSaving
@@ -887,7 +902,7 @@ private struct RatingLabelCommands: Commands {
             .keyboardShortcut(shortcut(for: .rating(0), in: profile))
 
             ForEach(1...5, id: \.self) { value in
-                Button("\(value) Star\(value > 1 ? "s" : "")") {
+                Button(value > 1 ? String(localized: "\(value) Stars") : String(localized: "1 Star")) {
                     guard let rating = StarRating(rawValue: value) else { return }
                     commandRouter.send(.setRating(rating))
                 }

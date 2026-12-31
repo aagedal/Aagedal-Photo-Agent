@@ -51,7 +51,7 @@ nonisolated struct SwiftExifRenameOriginalFilenameMetadataCodec:
         case invalidMutation
 
         var errorDescription: String? {
-            "The planned original-filename XMP mutation is invalid or unsupported"
+            String(localized: "The planned original-filename XMP mutation is invalid or unsupported")
         }
     }
 }

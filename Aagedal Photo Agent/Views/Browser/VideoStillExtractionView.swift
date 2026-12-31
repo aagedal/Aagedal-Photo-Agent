@@ -180,7 +180,7 @@ struct VideoStillExtractionView: View {
                 timecode = try await VideoTimecode.load(url: url)
                 playback.duration = loadedDuration.seconds
                 playback.player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
-            } catch { loadFailed = true; message = "Cannot open this video: \(error.localizedDescription)" }
+            } catch { loadFailed = true; message = String(localized: "Cannot open this video: \(error.localizedDescription)") }
         }
         .onDisappear {
             saveTask?.cancel()
@@ -220,7 +220,7 @@ struct VideoStillExtractionView: View {
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled else { return }
-                message = "Cannot mark this frame: \(error.localizedDescription)"
+                message = String(localized: "Cannot mark this frame: \(error.localizedDescription)")
             }
         }
     }
@@ -255,7 +255,7 @@ struct VideoStillExtractionView: View {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.directoryURL = url.deletingLastPathComponent()
-        panel.prompt = "Save stills here"
+        panel.prompt = String(localized: "Save stills here")
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         saving = true
         message = nil
@@ -298,14 +298,16 @@ struct VideoStillExtractionView: View {
                     saved += 1
                 }
                 frames.removeAll()
-                message = "Saved \(saved) \(saved == 1 ? "still" : "stills") to \(destination.lastPathComponent)."
+                message = saved == 1
+                    ? String(localized: "Saved \(saved) still to \(destination.lastPathComponent).")
+                    : String(localized: "Saved \(saved) stills to \(destination.lastPathComponent).")
             } catch let error where error is CancellationError || Task.isCancelled {
                 // AVFoundation may surface cancellation as its own error type.
                 frames.removeFirst(saved)
-                message = "Cancelled. Saved \(saved) of \(selectedFrames.count) still(s)."
+                message = String(localized: "Cancelled. Saved \(saved) of \(selectedFrames.count) still(s).")
             } catch {
                 frames.removeFirst(saved)
-                message = "Saved \(saved) of \(selectedFrames.count) still(s). \(error.localizedDescription)"
+                message = String(localized: "Saved \(saved) of \(selectedFrames.count) still(s). \(error.localizedDescription)")
             }
             if saved > 0 { onSaved() }
             saving = false

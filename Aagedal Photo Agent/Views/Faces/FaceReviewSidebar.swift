@@ -144,7 +144,7 @@ struct FaceReviewSidebar: View {
             Divider()
             if items.isEmpty {
                 Text(hiddenByFilter > 0
-                     ? "Nothing to review in the photos the browser's filters show. \(ReviewQueueFilterBadge.questions(hiddenByFilter)) about other photos."
+                     ? "Nothing to review in the photos the browser's filters show. \(ReviewQueueFilterBadge.questionsAboutOtherPhotos(hiddenByFilter))"
                      : "Nothing left to review.")
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -248,7 +248,7 @@ struct FaceReviewSidebar: View {
             Spacer()
             if viewModel.reviewPhotoScope != nil {
                 ReviewQueueFilterBadge(hiddenDescription: hiddenByFilter > 0
-                                       ? "\(ReviewQueueFilterBadge.questions(hiddenByFilter)) about other photos." : nil)
+                                       ? ReviewQueueFilterBadge.questionsAboutOtherPhotos(hiddenByFilter) : nil)
             }
             if count > 0 {
                 Text("\(count)")
@@ -290,7 +290,7 @@ struct FaceReviewSidebar: View {
         }
     }
 
-    private func legendItem(_ key: String, _ label: String) -> some View {
+    private func legendItem(_ key: String, _ label: LocalizedStringKey) -> some View {
         HStack(spacing: 3) {
             KeyCap(key)
             Text(label).font(.system(size: 10)).foregroundStyle(.secondary)
@@ -377,12 +377,12 @@ struct FaceReviewSidebar: View {
     /// as the jersey queue marks its target.
     static func reviewTarget(for item: FaceRecognitionViewModel.FaceReviewItem) -> FaceSelectionState.ReviewTarget {
         let note: String = switch item.kind {
-        case .uncertainFace(_, _, .couldBe): "+ this face"
-        case .uncertainFace: "keeps this face"
+        case .uncertainFace(_, _, .couldBe): String(localized: "+ this face")
+        case .uncertainFace: String(localized: "keeps this face")
         case .autoNamed(_, let name): "✓ \(name)"
         case .knownPerson(let suggestion):
-            suggestion.targetGroupID == nil ? "→ \(suggestion.personName)" : "+ merges a group"
-        case .possibleMerge: "+ merges a group"
+            suggestion.targetGroupID == nil ? "→ \(suggestion.personName)" : String(localized: "+ merges a group")
+        case .possibleMerge: String(localized: "+ merges a group")
         }
         return .group(item.targetGroupID, note: note)
     }
@@ -475,21 +475,21 @@ private struct FaceReviewRow: View {
     }
 
     private func groupName(_ groupID: UUID) -> String {
-        viewModel.group(byID: groupID)?.name ?? "this unnamed group"
+        viewModel.group(byID: groupID)?.name ?? String(localized: "this unnamed group")
     }
 
     private var title: String {
         switch item.kind {
-        case .autoNamed(_, let name): "Is this \(name)?"
-        case .knownPerson(let suggestion): "Is this \(suggestion.personName)?"
+        case .autoNamed(_, let name): String(localized: "Is this \(name)?")
+        case .knownPerson(let suggestion): String(localized: "Is this \(suggestion.personName)?")
         case .possibleMerge(_, let other, _):
-            viewModel.group(byID: other)?.name.map { "Is this also \($0)?" } ?? "Same person?"
+            viewModel.group(byID: other)?.name.map { String(localized: "Is this also \($0)?") } ?? String(localized: "Same person?")
         case .uncertainFace(_, let groupID, let doubt):
             switch doubt {
-            case .weakResemblance: "Does this face belong in \(groupName(groupID))?"
-            case .closerTo(let name, _): "\(groupName(groupID).capitalizedFirst) or \(name)?"
+            case .weakResemblance: String(localized: "Does this face belong in \(groupName(groupID))?")
+            case .closerTo(let name, _): String(localized: "\(groupName(groupID).capitalizedFirst) or \(name)?")
             case .couldBe(let candidates):
-                candidates.count > 1 ? "\(candidates[0].name) or \(candidates[1].name)?" : "Is this \(candidates[0].name)?"
+                candidates.count > 1 ? String(localized: "\(candidates[0].name) or \(candidates[1].name)?") : String(localized: "Is this \(candidates[0].name)?")
             }
         }
     }
@@ -501,19 +501,19 @@ private struct FaceReviewRow: View {
     private var whyAsked: String {
         switch item.kind {
         case .autoNamed:
-            "Named automatically from Known People. Confirm it, or say no and the name is removed."
+            String(localized: "Named automatically from Known People. Confirm it, or say no and the name is removed.")
         case .knownPerson(let suggestion):
             (suggestion.targetGroupID == nil
-                ? "Looks like this person in Known People (\(suggestion.matchedFaceCount) of \(suggestion.sampledFaceCount) faces agree)."
-                : "Looks like this person in Known People, who already has a group here. Yes merges the groups.")
-                + (suggestion.alternatives.isEmpty ? "" : " Could also be \(Self.list(suggestion.alternatives.map(\.personName))).")
+                ? String(localized: "Looks like this person in Known People (\(suggestion.matchedFaceCount) of \(suggestion.sampledFaceCount) faces agree).")
+                : String(localized: "Looks like this person in Known People, who already has a group here. Yes merges the groups."))
+                + (suggestion.alternatives.isEmpty ? "" : " " + String(localized: "Could also be \(Self.list(suggestion.alternatives.map(\.personName)))."))
         case .possibleMerge:
-            "These groups look alike, but not enough to group them automatically."
+            String(localized: "These groups look alike, but not enough to group them automatically.")
         case .uncertainFace(_, _, let doubt):
             switch doubt {
-            case .weakResemblance: "This face only loosely resembles the others in the group."
-            case .closerTo: "This face looks more like another named person than the group it is in."
-            case .couldBe: "This face was left unmatched, but it looks like a named person."
+            case .weakResemblance: String(localized: "This face only loosely resembles the others in the group.")
+            case .closerTo: String(localized: "This face looks more like another named person than the group it is in.")
+            case .couldBe: String(localized: "This face was left unmatched, but it looks like a named person.")
             }
         }
     }
@@ -522,28 +522,46 @@ private struct FaceReviewRow: View {
     /// under the face.
     private var jerseyNote: String? {
         if let agreement = item.jerseyAgreement {
-            return agreement.source == .subject
-                ? "\(shirtUnder(agreement).capitalizedFirst) agrees."
-                : "#\(agreement.number) is in the photo too."
+            guard agreement.source == .subject else {
+                return String(localized: "#\(agreement.number) is in the photo too.")
+            }
+            if let faces = shirtUnderFaces(agreement) {
+                return String(localized: "Shirt #\(agreement.number) under \(faces.count) of its \(faces.total) faces agrees.")
+            }
+            return String(localized: "Shirt #\(agreement.number) under the face agrees.")
         }
         guard let hint = item.jerseyHints.first(where: { $0.source == .subject }) else { return nil }
-        return "\(shirtUnder(hint).capitalizedFirst) is \(hint.playerName) on the team sheet."
+        return teamSheetSentence(hint, player: hint.playerName)
     }
 
-    /// "shirt #7 under the face", "shirt #7 under 3 of its 5 faces".
-    private func shirtUnder(_ hint: FaceRecognitionViewModel.FaceReviewItem.JerseyHint) -> String {
-        guard !item.isAboutOneFace, let group = viewModel.group(byID: item.groupID) else {
-            return "shirt #\(hint.number) under the face"
-        }
+    /// For a group with several faces: how many of them the shirt is under ("shirt #7 under 3 of
+    /// its 5 faces"); nil when the shirt is simply "under the face".
+    private func shirtUnderFaces(_ hint: FaceRecognitionViewModel.FaceReviewItem.JerseyHint) -> (count: Int, total: Int)? {
+        guard !item.isAboutOneFace, let group = viewModel.group(byID: item.groupID) else { return nil }
         let faceCount = viewModel.faces(in: group).count
-        return faceCount > 1
-            ? "shirt #\(hint.number) under \(hint.faceCount) of its \(faceCount) faces"
-            : "shirt #\(hint.number) under the face"
+        return faceCount > 1 ? (count: hint.faceCount, total: faceCount) : nil
+    }
+
+    /// "Shirt #7 under the face is Kari on the team sheet.", as one sentence per placement.
+    private func teamSheetSentence(_ hint: FaceRecognitionViewModel.FaceReviewItem.JerseyHint, player: String) -> String {
+        switch hint.source {
+        case .subject:
+            if let faces = shirtUnderFaces(hint) {
+                return String(localized: "Shirt #\(hint.number) under \(faces.count) of its \(faces.total) faces is \(player) on the team sheet.")
+            }
+            return String(localized: "Shirt #\(hint.number) under the face is \(player) on the team sheet.")
+        case .photo:
+            return String(localized: "#\(hint.number), in the photo under no face, is \(player) on the team sheet.")
+        case .otherFace:
+            return String(localized: "#\(hint.number), in the photo under another face, is \(player) on the team sheet.")
+        }
     }
 
     /// "Kari", "Kari or Per".
     private static func list(_ names: [String]) -> String {
-        names.count > 1 ? names.dropLast().joined(separator: ", ") + " or " + names.last! : names.first ?? ""
+        names.count > 1
+            ? String(localized: "\(names.dropLast().joined(separator: ", ")) or \(names.last!)", comment: "Joins alternative names: \"Kari, Per or Ola\"")
+            : names.first ?? ""
     }
 
     /// Faces on the left: the one in question, or a group's best faces, starting with the face
@@ -566,7 +584,7 @@ private struct FaceReviewRow: View {
         case .knownPerson(let suggestion):
             // The group a Yes merges into.
             guard let target = suggestion.targetGroupID else { return [] }
-            return [("\(groupName(target).capitalizedFirst) in this folder", sampleFaceIDs(target, excluding: nil))]
+            return [(String(localized: "\(groupName(target).capitalizedFirst) in this folder"), sampleFaceIDs(target, excluding: nil))]
         case .possibleMerge(_, let other, _):
             return [(groupName(other).capitalizedFirst, sampleFaceIDs(other, excluding: nil))]
         case .uncertainFace(let faceID, let groupID, let doubt):
@@ -820,29 +838,29 @@ private struct FaceReviewRow: View {
 
     private var acceptLabel: String {
         switch item.kind {
-        case .autoNamed: "Yes"
-        case .knownPerson(let suggestion): suggestion.targetGroupID == nil ? "Yes, name it" : "Yes, merge"
-        case .possibleMerge: "Yes, merge"
+        case .autoNamed: String(localized: "Yes")
+        case .knownPerson(let suggestion): suggestion.targetGroupID == nil ? String(localized: "Yes, name it") : String(localized: "Yes, merge")
+        case .possibleMerge: String(localized: "Yes, merge")
         case .uncertainFace(_, _, let doubt):
             switch doubt {
             case .couldBe(let candidates): candidates[0].name
-            case .closerTo: "Keep here"
-            case .weakResemblance: "Belongs here"
+            case .closerTo: String(localized: "Keep here")
+            case .weakResemblance: String(localized: "Belongs here")
             }
         }
     }
 
     private var declineLabel: String {
         switch item.kind {
-        case .possibleMerge: "Different people"
-        case .uncertainFace: "New person"
-        case .autoNamed, .knownPerson: "Someone else"
+        case .possibleMerge: String(localized: "Different people")
+        case .uncertainFace: String(localized: "New person")
+        case .autoNamed, .knownPerson: String(localized: "Someone else")
         }
     }
 
     private var unmatchedLabel: String {
-        if case .uncertainFace(_, _, .couldBe) = item.kind { return "Leave unmatched" }
-        return "Unmatched"
+        if case .uncertainFace(_, _, .couldBe) = item.kind { return String(localized: "Leave unmatched") }
+        return String(localized: "Unmatched")
     }
 
     /// Yes is the prominent choice, with a checkmark, as Confirm is in the jersey queue; then the
@@ -884,32 +902,32 @@ private struct FaceReviewRow: View {
 
     private func namingPrompt(_ naming: FaceRecognitionViewModel.FaceReviewNaming) -> String {
         switch naming {
-        case .nameGroup: "Keep the face here and name the group:"
-        case .mergeAndName: "Merge the groups and name the person:"
-        case .nameFace: "Who is this?"
-        case .otherName: "Who is this instead?"
+        case .nameGroup: String(localized: "Keep the face here and name the group:")
+        case .mergeAndName: String(localized: "Merge the groups and name the person:")
+        case .nameFace: String(localized: "Who is this?")
+        case .otherName: String(localized: "Who is this instead?")
         }
     }
 
     private func namingLabel(_ naming: FaceRecognitionViewModel.FaceReviewNaming) -> String {
         switch naming {
-        case .nameGroup: "Name it…"
-        case .mergeAndName: "Merge and name…"
-        case .nameFace: "Name…"
-        case .otherName: "Other name…"
+        case .nameGroup: String(localized: "Name it…")
+        case .mergeAndName: String(localized: "Merge and name…")
+        case .nameFace: String(localized: "Name…")
+        case .otherName: String(localized: "Other name…")
         }
     }
 
     private func namingHelp(_ naming: FaceRecognitionViewModel.FaceReviewNaming) -> String {
         switch naming {
         case .nameGroup:
-            "Keep the face in this group and type the group's name."
+            String(localized: "Keep the face in this group and type the group's name.")
         case .mergeAndName:
-            "Merge the groups and type the person's name."
+            String(localized: "Merge the groups and type the person's name.")
         case .nameFace:
-            "Type who this is. A name another group has moves the face there; a new name gets a group of its own."
+            String(localized: "Type who this is. A name another group has moves the face there; a new name gets a group of its own.")
         case .otherName:
-            "Type who this is instead. A name another group has merges this group into it."
+            String(localized: "Type who this is instead. A name another group has merges this group into it.")
         }
     }
 
@@ -936,7 +954,7 @@ private struct FaceReviewRow: View {
                     .help(unmatchedHelp)
             }
             if isActive {
-                actionButton("Decide later", systemImage: "clock.arrow.circlepath", key: "L",
+                actionButton(String(localized: "Decide later"), systemImage: "clock.arrow.circlepath", key: "L",
                              prominent: false, action: onLater)
                     .help("Not sure yet: move this question to the end of the queue (L)")
             }
@@ -968,52 +986,47 @@ private struct FaceReviewRow: View {
 
     private func alternativeLabel(_ alternative: FaceRecognitionViewModel.FaceReviewItem.Alternative) -> String {
         let name = alternative.jersey.map { "#\($0.number) \(alternative.name)" } ?? alternative.name
-        if case .uncertainFace(_, _, .closerTo) = item.kind { return "Move to \(name)" }
+        if case .uncertainFace(_, _, .closerTo) = item.kind { return String(localized: "Move to \(name)") }
         return name
     }
 
     private func alternativeHelp(_ alternative: FaceRecognitionViewModel.FaceReviewItem.Alternative) -> String {
         let effect: String = switch alternative.target {
-        case .group: "Move the face to \(alternative.name)."
+        case .group: String(localized: "Move the face to \(alternative.name).")
         case .knownPerson(let other):
             other.targetGroupID == nil
-                ? "Name the group \(alternative.name)."
-                : "\(alternative.name) already has a group here. This merges the groups."
+                ? String(localized: "Name the group \(alternative.name).")
+                : String(localized: "\(alternative.name) already has a group here. This merges the groups.")
         case .player: playerEffect(alternative.name)
         }
         guard let jersey = alternative.jersey else { return effect }
-        let place: String = switch jersey.source {
-        case .subject: shirtUnder(jersey).capitalizedFirst
-        case .photo: "#\(jersey.number), in the photo under no face,"
-        case .otherFace: "#\(jersey.number), in the photo under another face,"
-        }
-        return "\(place) is \(alternative.name) on the team sheet. \(effect)"
+        return "\(teamSheetSentence(jersey, player: alternative.name)) \(effect)"
     }
 
     /// What answering with a player's name does, as typing it would.
     private func playerEffect(_ name: String) -> String {
         if let existing = viewModel.groupNamed(name), existing.id != item.groupID {
             return item.isAboutOneFace && naming != .nameGroup
-                ? "Move the face to \(name)."
-                : "\(name) already has a group here. This merges the groups."
+                ? String(localized: "Move the face to \(name).")
+                : String(localized: "\(name) already has a group here. This merges the groups.")
         }
-        return naming == .nameFace ? "Give the face a group of its own named \(name)." : "Name the group \(name)."
+        return naming == .nameFace ? String(localized: "Give the face a group of its own named \(name).") : String(localized: "Name the group \(name).")
     }
 
     private var declineHelp: String {
         switch item.kind {
-        case .uncertainFace: "Put the face in a new group of its own, to name later. It won't be offered to these people again."
-        case .autoNamed: "Remove the name. This person won't be matched to this group again."
-        case .knownPerson: "Keep the group unnamed. This person won't be suggested for it again."
-        case .possibleMerge: "Keep the groups apart. They won't be suggested together again."
+        case .uncertainFace: String(localized: "Put the face in a new group of its own, to name later. It won't be offered to these people again.")
+        case .autoNamed: String(localized: "Remove the name. This person won't be matched to this group again.")
+        case .knownPerson: String(localized: "Keep the group unnamed. This person won't be suggested for it again.")
+        case .possibleMerge: String(localized: "Keep the groups apart. They won't be suggested together again.")
         }
     }
 
     private var unmatchedHelp: String {
         if case .uncertainFace(_, _, .couldBe) = item.kind {
-            return "Leave the face unmatched. It won't be suggested for these people again."
+            return String(localized: "Leave the face unmatched. It won't be suggested for these people again.")
         }
-        return "Move the face to Unmatched. It won't be put back in this group."
+        return String(localized: "Move the face to Unmatched. It won't be put back in this group.")
     }
 }
 
@@ -1044,7 +1057,7 @@ private struct FaceReviewNameField: NSViewRepresentable {
     func makeNSView(context: Context) -> FaceGroupNameTextField {
         let field = FaceGroupNameTextField(frame: .zero)
         field.commitsOnEndEditing = false
-        field.placeholderString = "Name"
+        field.placeholderString = String(localized: "Name", comment: "Placeholder: person name field")
         field.controlSize = isLarge ? .regular : .small
         field.font = .systemFont(ofSize: isLarge ? NSFont.systemFontSize + 1 : NSFont.smallSystemFontSize)
         let coordinator = context.coordinator
@@ -1364,16 +1377,18 @@ struct ReviewQueueFilterBadge: View {
     /// What the filters hide, e.g. "3 questions are about other photos."
     var hiddenDescription: String?
 
-    /// "1 question is", "3 questions are".
-    static func questions(_ count: Int) -> String {
-        count == 1 ? "1 question is" : "\(count) questions are"
+    /// "1 question is about other photos.", "3 questions are about other photos."
+    static func questionsAboutOtherPhotos(_ count: Int) -> String {
+        count == 1
+            ? String(localized: "1 question is about other photos.")
+            : String(localized: "\(count) questions are about other photos.")
     }
 
     var body: some View {
         Image(systemName: "line.3.horizontal.decrease.circle.fill")
             .font(.caption)
             .foregroundStyle(.tint)
-            .help("Only photos the browser's filters show are reviewed." + (hiddenDescription.map { " " + $0 } ?? ""))
+            .help(String(localized: "Only photos the browser's filters show are reviewed.") + (hiddenDescription.map { " " + $0 } ?? ""))
             .accessibilityLabel("Filtered by the browser's filters")
     }
 }

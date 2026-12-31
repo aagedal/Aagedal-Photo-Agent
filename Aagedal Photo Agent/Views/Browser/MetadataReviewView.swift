@@ -137,7 +137,7 @@ struct MetadataReviewView: View {
             guard let review, let failure, failure.photoURL == review.photoURL,
                   failure.generation != review.failure.generation || failure.affectedRequestCount != review.requestCount else { return }
             receipt = nil
-            recoveryError = "The queued edits changed. Cancel this review and open Review Queued Conflict again to export the current set."
+            recoveryError = String(localized: "The queued edits changed. Cancel this review and open Review Queued Conflict again to export the current set.")
         }
         .sheet(isPresented: Binding(get: { review != nil }, set: { if !$0 { cancelReview() } })) {
             if let review {
@@ -145,7 +145,7 @@ struct MetadataReviewView: View {
                     requestCount: review.requestCount, exportURL: receipt?.exportURL,
                     isBusy: operation != nil, errorMessage: recoveryError,
                     onExport: exportReview, onDiscard: discardReview, onCancel: cancelReview,
-                    title: "Review Queued Metadata Conflict")
+                    title: String(localized: "Review Queued Metadata Conflict"))
             }
         }
     }
@@ -194,8 +194,8 @@ struct MetadataReviewView: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.canCreateDirectories = true
-        panel.nameFieldStringValue = "\(review.photoURL.lastPathComponent) Metadata Recovery.json"
-        panel.title = "Export Queued Metadata Recovery"
+        panel.nameFieldStringValue = String(localized: "\(review.photoURL.lastPathComponent) Metadata Recovery.json")
+        panel.title = String(localized: "Export Queued Metadata Recovery")
         let completion: (NSApplication.ModalResponse) -> Void = { response in
             Task { @MainActor in
                 guard owns(id, lifetime: currentLifetime, reviewID: review.id) else { return }
@@ -235,8 +235,17 @@ struct MetadataReviewView: View {
                 if let frozenOwner { viewModel.endMetadataReviewRecovery(for: review.photoURL, owner: frozenOwner) }
                 guard owns(id, lifetime: currentLifetime, reviewID: review.id) else { return }
                 self.review = nil; self.receipt = nil; reviewedEditorID = nil; frozenPhoto = nil; freezeOwner = nil
-                let exportedPrefix = currentReceipt != nil ? "exported " : ""
-                notice = "Removed \(result.discardedCount) \(exportedPrefix)queued \(result.discardedCount == 1 ? "edit" : "edits"). Saved files and other photos' queued edits were kept."
+                let count = result.discardedCount
+                switch (currentReceipt != nil, count == 1) {
+                case (true, true):
+                    notice = String(localized: "Removed 1 exported queued edit. Saved files and other photos' queued edits were kept.")
+                case (true, false):
+                    notice = String(localized: "Removed \(count) exported queued edits. Saved files and other photos' queued edits were kept.")
+                case (false, true):
+                    notice = String(localized: "Removed 1 queued edit. Saved files and other photos' queued edits were kept.")
+                case (false, false):
+                    notice = String(localized: "Removed \(count) queued edits. Saved files and other photos' queued edits were kept.")
+                }
                 recoveryError = result.remainingFailure?.message
             } catch {
                 guard owns(id, lifetime: currentLifetime, reviewID: review.id) else {
@@ -273,7 +282,7 @@ struct MetadataReviewView: View {
 
     private func recoveryMessage(_ error: any Error) -> String {
         if let error = error as? CaptionConflictRecoveryError, case .obsoleteReview = error {
-            return "The queued edits changed. Cancel this review and open Review Queued Conflict again to export the current set."
+            return String(localized: "The queued edits changed. Cancel this review and open Review Queued Conflict again to export the current set.")
         }
         return error.localizedDescription
     }
@@ -379,7 +388,7 @@ private struct MetadataReviewRow: View {
                 .accessibilityLabel(field.displayName)
                 .accessibilityValue(
                     failures.isEmpty
-                        ? "No validation issues"
+                        ? String(localized: "No validation issues")
                         : failures.map(\.accessibleDescription).joined(separator: "; ")
                 )
 
@@ -408,13 +417,15 @@ private struct MetadataReviewRow: View {
 
     private func placeholder(for field: MetadataFieldID, isEmpty: Bool) -> String {
         guard isEmpty else { return field.displayName }
-        return field.usesReviewNameListSeparator ? "Missing (separate names with ;)" : "Missing"
+        return field.usesReviewNameListSeparator
+            ? String(localized: "Missing (separate names with ;)")
+            : String(localized: "Missing", comment: "Placeholder: the metadata field has no value")
     }
 
     private func helpText(for field: MetadataFieldID, value: String, failures: [MetadataReviewFieldFailure]) -> String {
         let base = failures.isEmpty ? value : failures.map(\.accessibleDescription).joined(separator: "\n")
         guard field.usesReviewNameListSeparator else { return base }
-        let hint = "Separate names with a semicolon (;). Commas stay inside a name, e.g. “Støre, Jonas Gahr”."
+        let hint = String(localized: "Separate names with a semicolon (;). Commas stay inside a name, e.g. “Støre, Jonas Gahr”.")
         return base.isEmpty ? hint : base + "\n\n" + hint
     }
 

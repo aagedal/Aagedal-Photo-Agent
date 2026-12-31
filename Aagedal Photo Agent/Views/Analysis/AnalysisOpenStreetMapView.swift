@@ -123,7 +123,7 @@ struct AnalysisOpenStreetMapView: NSViewRepresentable {
                 keys.append(AnalysisOSMEvidenceKey(
                     shape: .point(color: .system(.blue), usesSmallSymbol: false),
                     coordinates: [embeddedLocation],
-                    title: "Embedded GPS",
+                    title: String(localized: "Embedded GPS"),
                     annotationID: nil
                 ))
             }
@@ -131,7 +131,7 @@ struct AnalysisOpenStreetMapView: NSViewRepresentable {
                 keys.append(AnalysisOSMEvidenceKey(
                     shape: .point(color: .system(.orange), usesSmallSymbol: false),
                     coordinates: [investigationLocation.coordinate],
-                    title: investigationLocation.placeName ?? "Photo location",
+                    title: investigationLocation.placeName ?? String(localized: "Photo location"),
                     annotationID: nil
                 ))
             }

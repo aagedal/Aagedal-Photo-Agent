@@ -10,18 +10,18 @@ nonisolated enum RAWDecodeProfile: String, CaseIterable, Identifiable, Sendable,
     var title: String {
         switch self {
         case .linear:
-            return "Linear RAW"
+            return String(localized: "Linear RAW")
         case .camera:
-            return "Camera RAW"
+            return String(localized: "Camera RAW")
         }
     }
 
     var subtitle: String {
         switch self {
         case .linear:
-            return "Neutral decode without Apple's camera tone boost."
+            return String(localized: "Neutral decode without Apple's camera tone boost.")
         case .camera:
-            return "Apple's camera-matched RAW decode, closer to Finder and Preview. Default."
+            return String(localized: "Apple's camera-matched RAW decode, closer to Finder and Preview. Default.")
         }
     }
 
@@ -49,15 +49,15 @@ nonisolated enum RAWDecoderVersionPreference: String, CaseIterable, Identifiable
     var title: String {
         switch self {
         case .auto:
-            return "Auto (Newest)"
+            return String(localized: "Auto (Newest)", comment: "RAW decoder version: newest available")
         case .v9:
-            return "Version 9"
+            return String(localized: "Version 9", comment: "RAW decoder version")
         case .v8:
-            return "Version 8"
+            return String(localized: "Version 8", comment: "RAW decoder version")
         case .v7:
-            return "Version 7"
+            return String(localized: "Version 7", comment: "RAW decoder version")
         case .v6:
-            return "Version 6"
+            return String(localized: "Version 6", comment: "RAW decoder version")
         }
     }
 

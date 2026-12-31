@@ -7,7 +7,7 @@ nonisolated enum LlamaCPPDescriptionBackend {
         let url = bundle.bundleURL.appendingPathComponent("Contents/Resources/llama-runtime/llama-completion")
         guard FileManager.default.isExecutableFile(atPath: url.path) else {
             throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey:
-                "The bundled llama.cpp runtime is missing. Rebuild or reinstall the app."])
+                String(localized: "The bundled llama.cpp runtime is missing. Rebuild or reinstall the app.")])
         }
         return url
     }

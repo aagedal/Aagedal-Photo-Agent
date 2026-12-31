@@ -41,8 +41,8 @@ nonisolated struct KnownPeopleDataSummary: Equatable, Sendable {
 
     var storageDestination: String {
         if syncEnabled {
-            return "iCloud Drive › Aagedal Photo Agent › KnownPeople"
+            return String(localized: "iCloud Drive › Aagedal Photo Agent › KnownPeople")
         }
-        return "This Mac › Application Support › Aagedal Photo Agent › KnownPeople"
+        return String(localized: "This Mac › Application Support › Aagedal Photo Agent › KnownPeople")
     }
 }

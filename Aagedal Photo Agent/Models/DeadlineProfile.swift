@@ -326,6 +326,15 @@ nonisolated struct DeadlineExportSnapshot: Codable, Equatable, Sendable {
 
     nonisolated enum ColorGamut: String, Codable, Equatable, Sendable {
         case sRGB, displayP3, rec2020, adobeRGB
+
+        var displayName: String {
+            switch self {
+            case .sRGB: "sRGB"
+            case .displayP3: "Display P3"
+            case .rec2020: "Rec. 2020"
+            case .adobeRGB: "Adobe RGB"
+            }
+        }
     }
 
     nonisolated enum TIFFCompressionMode: String, Codable, Equatable, Sendable {
@@ -334,6 +343,17 @@ nonisolated struct DeadlineExportSnapshot: Codable, Equatable, Sendable {
 
     nonisolated enum ResolutionLimit: String, Codable, Equatable, Sendable {
         case original, pixels6000, pixels4000, pixels3000, pixels2048, pixels1600
+
+        var displayName: String {
+            switch self {
+            case .original: String(localized: "Original size", comment: "Export resolution limit: no downscaling")
+            case .pixels6000: String(localized: "6000 px")
+            case .pixels4000: String(localized: "4000 px")
+            case .pixels3000: String(localized: "3000 px")
+            case .pixels2048: String(localized: "2048 px")
+            case .pixels1600: String(localized: "1600 px")
+            }
+        }
     }
 }
 
@@ -369,17 +389,17 @@ nonisolated enum DeadlineVoiceMemoDeliveryPolicy: String, CaseIterable, Codable,
 
     var title: String {
         switch self {
-        case .exclude: "Exclude voice memos"
-        case .includeWhenAvailable: "Include when available"
-        case .require: "Require for every image"
+        case .exclude: String(localized: "Exclude voice memos")
+        case .includeWhenAvailable: String(localized: "Include when available")
+        case .require: String(localized: "Require for every image")
         }
     }
 
     var detail: String {
         switch self {
-        case .exclude: "WAV companions are never staged or sent."
-        case .includeWhenAvailable: "Proven WAV companions are sent; images without one remain eligible."
-        case .require: "Every image must have a proven, readable WAV companion before Send."
+        case .exclude: String(localized: "WAV companions are never staged or sent.")
+        case .includeWhenAvailable: String(localized: "Proven WAV companions are sent; images without one remain eligible.")
+        case .require: String(localized: "Every image must have a proven, readable WAV companion before Send.")
         }
     }
 }
@@ -390,7 +410,7 @@ nonisolated enum DeadlineProfileSnapshotError: Error, Equatable, LocalizedError,
     var errorDescription: String? {
         switch self {
         case let .unsupportedMetadataTemplateFieldKey(key):
-            "The metadata template field key “\(key)” is not supported by deadline profiles."
+            String(localized: "The metadata template field key “\(key)” is not supported by deadline profiles.")
         }
     }
 }

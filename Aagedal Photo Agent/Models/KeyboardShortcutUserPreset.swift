@@ -41,7 +41,7 @@ nonisolated extension KeyboardShortcutUserPreset {
         }
         guard file.version <= Self.fileVersion else { throw KeyboardShortcutPresetError.newerVersion }
         let name = file.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.init(name: name.isEmpty ? "Imported Shortcuts" : name, shortcuts: file.shortcuts)
+        self.init(name: name.isEmpty ? String(localized: "Imported Shortcuts") : name, shortcuts: file.shortcuts)
     }
 }
 
@@ -50,8 +50,8 @@ nonisolated enum KeyboardShortcutPresetError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notAPreset: "This file is not a Photo Agent keyboard preset."
-        case .newerVersion: "This keyboard preset was made by a newer version of Photo Agent."
+        case .notAPreset: String(localized: "This file is not a Photo Agent keyboard preset.")
+        case .newerVersion: String(localized: "This keyboard preset was made by a newer version of Photo Agent.")
         }
     }
 }

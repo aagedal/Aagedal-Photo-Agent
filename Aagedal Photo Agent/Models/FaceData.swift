@@ -27,23 +27,23 @@ nonisolated enum FaceFolderScanRefusal: Sendable, Equatable {
 
     var message: String {
         switch self {
-        case .scanAlreadyRunning: "A face scan is already running."
+        case .scanAlreadyRunning: String(localized: "A face scan is already running.")
         case .modelUnavailable(let availability): availability.detail
-        case .renameInProgress: "Face scanning is paused while files in this folder are being renamed."
+        case .renameInProgress: String(localized: "Face scanning is paused while files in this folder are being renamed.")
         case .invalidInventory(let detail):
             switch detail {
             case "an image is not downloaded locally":
-                "Some photos in this folder are still in iCloud. Download them in Finder, then scan again."
+                String(localized: "Some photos in this folder are still in iCloud. Download them in Finder, then scan again.")
             case "the folder must be local":
-                "Face scanning works on folders on this Mac or a connected drive."
+                String(localized: "Face scanning works on folders on this Mac or a connected drive.")
             case "symbolic-link images require a separate scan scope":
-                "Linked photos (aliases) can't be scanned here. Scan the folder they are stored in."
+                String(localized: "Linked photos (aliases) can't be scanned here. Scan the folder they are stored in.")
             case "an item is not a supported immediate folder image", "duplicate image URLs",
                  "the image list differs from the folder contents; refresh and retry":
-                "Couldn't list every photo in this folder. Reload the folder and try again."
+                String(localized: "Couldn't list every photo in this folder. Reload the folder and try again.")
             default:
                 // A folder-listing failure; its detail is Foundation's own explanation.
-                "Couldn't list the photos in this folder. \(detail)"
+                String(localized: "Couldn't list the photos in this folder. \(detail)")
             }
         case .reservationFailed(let detail): detail
         case .resetFailed(let detail): detail
@@ -350,20 +350,20 @@ nonisolated enum FaceLens: String, Codable, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .face: "Face"
-        case .redCarpet: "Red Carpet"
-        case .sports: "Sports"
-        case .expression: "Expression"
+        case .face: String(localized: "Face")
+        case .redCarpet: String(localized: "Red Carpet")
+        case .sports: String(localized: "Sports")
+        case .expression: String(localized: "Expression")
         }
     }
 
     /// One-line explanation of the lens, shown in the lens view.
     var caption: String {
         switch self {
-        case .face: "Groups people by who they are."
-        case .redCarpet: "Same people groups — clothing suggests extra merges when faces are weak."
-        case .sports: "Names players from jersey numbers — review each claim before it's written."
-        case .expression: "Groups by look and expression, not identity."
+        case .face: String(localized: "Groups people by who they are.")
+        case .redCarpet: String(localized: "Same people groups — clothing suggests extra merges when faces are weak.")
+        case .sports: String(localized: "Names players from jersey numbers — review each claim before it's written.")
+        case .expression: String(localized: "Groups by look and expression, not identity.")
         }
     }
 

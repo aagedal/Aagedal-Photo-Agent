@@ -28,44 +28,44 @@ nonisolated enum FaceRecognitionModelAvailability: Equatable, Sendable {
 
     var title: String {
         switch self {
-        case .checking: "Checking Face Recognition"
-        case .notInstalled: "Face Recognition Unavailable"
-        case .downloading: "Downloading Face Model"
-        case .ready: "Face Recognition Available"
-        case .updateAvailable: "Face Model Update Available"
-        case .incompatible: "Face Model Incompatible"
-        case .verificationFailed: "Face Model Verification Failed"
-        case .offline: "Face Model Download Offline"
+        case .checking: String(localized: "Checking Face Recognition")
+        case .notInstalled: String(localized: "Face Recognition Unavailable")
+        case .downloading: String(localized: "Downloading Face Model")
+        case .ready: String(localized: "Face Recognition Available")
+        case .updateAvailable: String(localized: "Face Model Update Available")
+        case .incompatible: String(localized: "Face Model Incompatible")
+        case .verificationFailed: String(localized: "Face Model Verification Failed")
+        case .offline: String(localized: "Face Model Download Offline")
         }
     }
 
     var detail: String {
         switch self {
         case .checking:
-            "Checking the verified AuraFace component on this Mac."
+            String(localized: "Checking the verified AuraFace component on this Mac.")
         case .notInstalled:
-            "AuraFace is not installed. Face scanning and recognition remain unavailable until the verified model is downloaded."
+            String(localized: "AuraFace is not installed. Face scanning and recognition remain unavailable until the verified model is downloaded.")
         case .downloading(let progress):
             if progress >= 0.95 && progress < 1.0 {
-                "Preparing and compiling AuraFace on this Mac…"
+                String(localized: "Preparing and compiling AuraFace on this Mac…")
             } else {
-                "Downloading and verifying AuraFace (\(Int(min(max(progress, 0), 1) * 100))%)."
+                String(localized: "Downloading and verifying AuraFace (\(Int(min(max(progress, 0), 1) * 100))%).")
             }
         case .ready(let version):
-            "AuraFace \(version) is installed and runs only on this Mac."
+            String(localized: "AuraFace \(version) is installed and runs only on this Mac.")
         case .updateAvailable(let installedVersion, let availableVersion):
-            "AuraFace \(installedVersion) remains usable. Version \(availableVersion) is available to download."
+            String(localized: "AuraFace \(installedVersion) remains usable. Version \(availableVersion) is available to download.")
         case .incompatible(let requiredSystemVersion):
-            "This AuraFace model requires macOS \(requiredSystemVersion) or later."
+            String(localized: "This AuraFace model requires macOS \(requiredSystemVersion) or later.")
         case .verificationFailed:
-            "The downloaded AuraFace model could not be verified and was not installed."
+            String(localized: "The downloaded AuraFace model could not be verified and was not installed.")
         case .offline:
-            "The AuraFace model is not installed and the download service is currently unreachable."
+            String(localized: "The AuraFace model is not installed and the download service is currently unreachable.")
         }
     }
 
     static let downloadExplanation =
-        "AuraFace is approximately 131 MB. It is downloaded from Hugging Face (taagedal/auraface-r100-coreml), verified with SHA-256 before installation, used only on this Mac, works offline after installation, and can be removed later in Settings."
+        String(localized: "AuraFace is approximately 131 MB. It is downloaded from Hugging Face (taagedal/auraface-r100-coreml), verified with SHA-256 before installation, used only on this Mac, works offline after installation, and can be removed later in Settings.")
 
     /// Exact copy release operators can use when intentionally shipping without the optional model.
     static let releaseNotesDisclosure =
@@ -292,9 +292,9 @@ nonisolated final class CoreMLFaceEmbedder: FaceEmbedder, @unchecked Sendable {
         case badOutput
         var errorDescription: String? {
             switch self {
-            case .modelNotFound: return "AuraFace CoreML model (AuraFaceR100.mlmodelc) not found in app bundle."
-            case .badInput: return "Failed to build the face-embedding model input buffer."
-            case .badOutput: return "Face-embedding model returned no embedding."
+            case .modelNotFound: return String(localized: "AuraFace CoreML model (AuraFaceR100.mlmodelc) not found in app bundle.")
+            case .badInput: return String(localized: "Failed to build the face-embedding model input buffer.")
+            case .badOutput: return String(localized: "Face-embedding model returned no embedding.")
             }
         }
     }

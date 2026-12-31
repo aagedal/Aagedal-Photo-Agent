@@ -744,17 +744,17 @@ final class StructuredKeywordService {
         ) -> String {
             let name = item.path.node.name.trimmingCharacters(in: .whitespacesAndNewlines)
             let normalized = Self.canonicalKey(name)
-            let countSuffix = "(\(item.entries.count))"
+            let count = item.entries.count
             guard (countsByName[normalized] ?? 0) > 1 else {
-                return "\(name) — Category \(countSuffix)"
+                return String(localized: "\(name) — Category (\(count))", comment: "Typeahead label for a keyword category; the number is how many keywords it holds")
             }
             let ancestors = (rootsAreGroups && !includeGroup)
                 ? Array(item.path.ancestors.dropFirst())
                 : item.path.ancestors
             let parentContext = ancestors.map(\.name).joined(separator: " > ")
             return parentContext.isEmpty
-                ? "\(name) — Category \(countSuffix)"
-                : "\(name) — \(parentContext) · Category \(countSuffix)"
+                ? String(localized: "\(name) — Category (\(count))", comment: "Typeahead label for a keyword category; the number is how many keywords it holds")
+                : String(localized: "\(name) — \(parentContext) · Category (\(count))", comment: "Typeahead label for a keyword category with its parent path; the number is how many keywords it holds")
         }
         var baseLabelCounts: [String: Int] = [:]
         for item in rawCategories {
@@ -903,8 +903,9 @@ final class StructuredKeywordService {
                 source = try await self.resolveStorageURL(self.key)
             } catch {
                 guard !Task.isCancelled, self.loadRequestID == requestID else { return }
-                let listTitle = self.key == .structuredPersonShown ? "Person Names" : "structured keywords"
-                self.installReadFailure("Could not resolve \(listTitle) storage.")
+                self.installReadFailure(self.key == .structuredPersonShown
+                    ? String(localized: "Could not resolve Person Names storage.")
+                    : String(localized: "Could not resolve structured keywords storage."))
                 return
             }
             guard !Task.isCancelled, self.loadRequestID == requestID else { return }
@@ -926,8 +927,9 @@ final class StructuredKeywordService {
                     self.loadFromStore()
                     return
                 }
-                let listTitle = self.key == .structuredPersonShown ? "Person Names" : "structured keywords"
-                self.installReadFailure("Could not read \(listTitle) file.")
+                self.installReadFailure(self.key == .structuredPersonShown
+                    ? String(localized: "Could not read Person Names file.")
+                    : String(localized: "Could not read structured keywords file."))
             }
         }
     }
@@ -963,7 +965,7 @@ final class StructuredKeywordService {
         storedRoots = parsed
         loadedText = text
         sourcePath = storageURL(key).path
-        loadError = parsed.isEmpty ? "File contained no keywords." : nil
+        loadError = parsed.isEmpty ? String(localized: "File contained no keywords.") : nil
         bumpVersion()
     }
 

@@ -116,15 +116,15 @@ nonisolated enum TemplateJSONPreservation {
         var errorDescription: String? {
             switch self {
             case .mismatchedIdentity:
-                "The existing template file belongs to a different template identity. The original file was preserved. Save as New to keep an independent copy."
+                String(localized: "The existing template file belongs to a different template identity. The original file was preserved. Save as New to keep an independent copy.")
             case .ambiguousJSON:
-                "The template has ambiguous or unsupported JSON structure. The original file was preserved."
+                String(localized: "The template has ambiguous or unsupported JSON structure. The original file was preserved.")
             case .numericExtension:
-                "The template contains extension numbers this version cannot safely preserve. The original file was preserved. Save as New to keep an independent copy of the supported fields."
+                String(localized: "The template contains extension numbers this version cannot safely preserve. The original file was preserved. Save as New to keep an independent copy of the supported fields.")
             case .ambiguousFieldIdentity:
-                "The template contains duplicate field identities. The original file was preserved. Save as New to keep an independent copy."
+                String(localized: "The template contains duplicate field identities. The original file was preserved. Save as New to keep an independent copy.")
             case .unsupportedDevelopSettings:
-                "The Develop template contains settings this version cannot safely preserve. The original file was preserved. Save as New to keep an independent copy of the supported settings."
+                String(localized: "The Develop template contains settings this version cannot safely preserve. The original file was preserved. Save as New to keep an independent copy of the supported settings.")
             }
         }
     }

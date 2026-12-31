@@ -332,7 +332,7 @@ final class DescriptionAssistantModelSetup {
         case .appleFoundationModels:
             if !appleAvailability.isAvailable { return appleAvailability.message }
             if !appleSupportedLanguages.contains(language) {
-                return DescriptionAssistantError.appleUnsupportedLanguage(language.rawValue).localizedDescription
+                return DescriptionAssistantError.appleUnsupportedLanguage(language.displayName).localizedDescription
             }
             if action == .writeFromImage, !appleSupportsImages {
                 return AppleFoundationDescriptionBackend.imageUnavailableMessage
@@ -368,7 +368,7 @@ final class DescriptionAssistantModelSetup {
                 models[index] = .init(url: directory, name: model.name, source: model.source, format: model.format)
             } else {
                 models.append(.init(url: directory, name: directory.lastPathComponent,
-                                    source: "Selected file", format: DescriptionModelDiscovery.isGGUF(directory) ? "GGUF" : "MLX"))
+                                    source: String(localized: "Selected file"), format: DescriptionModelDiscovery.isGGUF(directory) ? "GGUF" : "MLX"))
             }
         }
         return models.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
@@ -420,14 +420,14 @@ final class DescriptionAssistantModelSetup {
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
             guard try handle.read(upToCount: 4) == Data("GGUF".utf8) else {
-                throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "Choose a valid instruction-tuned GGUF model file."])
+                throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: String(localized: "Choose a valid instruction-tuned GGUF model file.")])
             }
         } else {
             guard FileManager.default.fileExists(atPath: url.appendingPathComponent("config.json").path),
                   FileManager.default.fileExists(atPath: url.appendingPathComponent("tokenizer_config.json").path),
                   try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
                     .contains(where: { $0.pathExtension == "safetensors" }) else {
-                throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "Choose a GGUF model file or a converted MLX model folder."])
+                throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: String(localized: "Choose a GGUF model file or a converted MLX model folder.")])
             }
         }
         let bookmark = try url.bookmarkData(options: .withSecurityScope,
@@ -435,7 +435,7 @@ final class DescriptionAssistantModelSetup {
         defaults.set(bookmark, forKey: Self.bookmarkKey)
         directory = url
         if activateProvider { provider = .localModel }
-        message = "Model selected. It will be loaded when you generate a description."
+        message = String(localized: "Model selected. It will be loaded when you generate a description.")
     }
 
     func refreshDownloadedModels() {
@@ -467,7 +467,7 @@ final class DescriptionAssistantModelSetup {
         guard !isInstalling else { return }
         isInstalling = true
         progress = 0
-        message = "Checking shared caches for an existing copy…"
+        message = String(localized: "Checking shared caches for an existing copy…")
         task = Task {
             defer { isInstalling = false; task = nil; refreshDownloadedModels(); refreshDiscoveredModels() }
             do {
@@ -481,7 +481,7 @@ final class DescriptionAssistantModelSetup {
                 } onCancel: { lookup.cancel() }
                 try Task.checkCancellation()
                 if existing != nil {
-                    message = "\(model.title) is already on this Mac. Select it in Description Assistant. No download needed."
+                    message = String(localized: "\(model.title) is already on this Mac. Select it in Description Assistant. No download needed.")
                     return
                 }
                 message = nil
@@ -489,8 +489,8 @@ final class DescriptionAssistantModelSetup {
                     Task { @MainActor in self.progress = value }
                 }
                 try Task.checkCancellation()
-                message = "\(model.title) is ready. Select it in Description Assistant."
-            } catch is CancellationError { message = "Download cancelled. You can retry when ready." }
+                message = String(localized: "\(model.title) is ready. Select it in Description Assistant.")
+            } catch is CancellationError { message = String(localized: "Download cancelled. You can retry when ready.") }
             catch { reportError(error.localizedDescription) }
         }
     }
@@ -512,9 +512,9 @@ final class DescriptionAssistantModelSetup {
                 defaults.removeObject(forKey: Self.bookmarkKey)
                 try? await DescriptionAssistantService.shared.unload()
             }
-            message = "\(model.title) was removed from this Mac."
+            message = String(localized: "\(model.title) was removed from this Mac.")
         } catch {
-            reportError("Could not remove \(model.title): \(error.localizedDescription)")
+            reportError(String(localized: "Could not remove \(model.title): \(error.localizedDescription)"))
         }
         refreshDownloadedModels()
         refreshDiscoveredModels()

@@ -265,7 +265,7 @@ nonisolated enum PlanningDaySpanOption: Int, CaseIterable, Identifiable, Sendabl
     static let defaultSpan: Self = .five
 
     var id: Int { rawValue }
-    var label: String { "\(rawValue) Days" }
+    var label: String { String(localized: "\(rawValue) Days") }
 
     static func load(from store: UserDefaults = AppDefaults.store) -> Int {
         let saved = store.integer(forKey: UserDefaultsKeys.planningVisibleDayCount)
@@ -622,7 +622,7 @@ struct PlanningSidebarView: View {
         let colors = MissionColorPreset.allCases
         let color = colors[store.missions.count % colors.count]
         let created = PlannedMission(
-            title: "New Mission",
+            title: String(localized: "New Mission"),
             startDate: start,
             endDate: end,
             colorHex: color.rawValue
@@ -666,7 +666,7 @@ struct PlanningSidebarView: View {
             state.selectedMissionID = store.missions(inDayRange: state.windowStartDay, dayCount: state.visibleDayCount).first?.id
                 ?? store.missions.first?.id
         }
-        let actionName = dayMissions.count == 1 ? "Delete Mission" : "Delete Missions"
+        let actionName = dayMissions.count == 1 ? String(localized: "Delete Mission") : String(localized: "Delete Missions")
         registerMissionRestoreUndo(
             missions: dayMissions,
             store: store,
@@ -688,7 +688,7 @@ struct PlanningSidebarView: View {
             store: store,
             state: state,
             undoManager: undoManager,
-            actionName: "Delete Mission"
+            actionName: String(localized: "Delete Mission")
         )
     }
 
@@ -786,7 +786,7 @@ struct PlanningSidebarView: View {
             Button {
                 var copy = preset
                 copy.id = UUID()
-                copy.title = "\(preset.title) Copy"
+                copy.title = String(localized: "\(preset.title) Copy", comment: "Name of a duplicated quick mission preset")
                 store.upsertQuickPreset(copy)
             } label: {
                 Label("Duplicate Preset", systemImage: "doc.on.doc")
@@ -1040,7 +1040,7 @@ struct PlanningWorkspaceView: View {
             store: store,
             state: state,
             undoManager: targetUndoManager,
-            actionName: "Delete Mission"
+            actionName: String(localized: "Delete Mission")
         )
     }
 
@@ -1071,7 +1071,7 @@ struct PlanningWorkspaceView: View {
         let colors = MissionColorPreset.allCases
         let color = colors[store.missions.count % colors.count]
         let created = PlannedMission(
-            title: "New Mission",
+            title: String(localized: "New Mission"),
             startDate: startDate,
             endDate: endDate,
             colorHex: color.rawValue
@@ -1226,7 +1226,12 @@ private struct PlanningMiniMonthCalendarView: View {
 
     private var calendar: Calendar { Self.mondayCalendar }
 
-    private let weekdayHeaders = ["M", "T", "W", "T", "F", "S", "S"]
+    private var weekdayHeaders: [String] {
+        // Monday-first single-letter headers in the user's language.
+        let symbols = calendar.veryShortStandaloneWeekdaySymbols
+        guard symbols.count == 7 else { return ["M", "T", "W", "T", "F", "S", "S"] }
+        return Array(symbols[1...]) + Array(symbols[..<1])
+    }
 
     @State private var isHoveringPrevMonth = false
     @State private var isHoveringNextMonth = false
@@ -1519,31 +1524,47 @@ private struct PlanningMiniMonthCalendarView: View {
             }
 
             if hasMission {
-                let countLabel = dayMissions.count == 1 ? "Mission" : "\(dayMissions.count) Missions"
+                let missionCount = dayMissions.count
                 Divider()
 
                 Button {
                     onCopyDayMissions(date, 1)
                 } label: {
-                    Label("Copy \(countLabel) to Next Day", systemImage: "plus.square.on.square")
+                    if dayMissions.count == 1 {
+                        Label("Copy Mission to Next Day", systemImage: "plus.square.on.square")
+                    } else {
+                        Label("Copy \(missionCount) Missions to Next Day", systemImage: "plus.square.on.square")
+                    }
                 }
 
                 Button {
                     onCopyDayMissions(date, -1)
                 } label: {
-                    Label("Copy \(countLabel) to Previous Day", systemImage: "plus.square.on.square")
+                    if dayMissions.count == 1 {
+                        Label("Copy Mission to Previous Day", systemImage: "plus.square.on.square")
+                    } else {
+                        Label("Copy \(missionCount) Missions to Previous Day", systemImage: "plus.square.on.square")
+                    }
                 }
 
                 Button {
                     onShiftDayMissions(date, 1)
                 } label: {
-                    Label("Move \(countLabel) to Next Day", systemImage: "chevron.right")
+                    if dayMissions.count == 1 {
+                        Label("Move Mission to Next Day", systemImage: "chevron.right")
+                    } else {
+                        Label("Move \(missionCount) Missions to Next Day", systemImage: "chevron.right")
+                    }
                 }
 
                 Button {
                     onShiftDayMissions(date, -1)
                 } label: {
-                    Label("Move \(countLabel) to Previous Day", systemImage: "chevron.left")
+                    if dayMissions.count == 1 {
+                        Label("Move Mission to Previous Day", systemImage: "chevron.left")
+                    } else {
+                        Label("Move \(missionCount) Missions to Previous Day", systemImage: "chevron.left")
+                    }
                 }
 
                 Divider()
@@ -1551,7 +1572,11 @@ private struct PlanningMiniMonthCalendarView: View {
                 Button(role: .destructive) {
                     onDeleteDayMissions(date)
                 } label: {
-                    Label("Delete \(countLabel) on \(dayLabel)", systemImage: "trash")
+                    if dayMissions.count == 1 {
+                        Label("Delete Mission on \(dayLabel)", systemImage: "trash")
+                    } else {
+                        Label("Delete \(missionCount) Missions on \(dayLabel)", systemImage: "trash")
+                    }
                 }
             }
         }
@@ -1583,6 +1608,14 @@ private struct QuickMissionPresetEditorSheet: View {
         case event = "Event / Startlist"
 
         var id: String { rawValue }
+
+        var displayName: String {
+            switch self {
+            case .none: String(localized: "None", comment: "Quick mission preset: no match or event setup")
+            case .team: String(localized: "Team Match")
+            case .event: String(localized: "Event / Startlist")
+            }
+        }
 
         var matchMode: MatchMode? {
             switch self {
@@ -1674,7 +1707,7 @@ private struct QuickMissionPresetEditorSheet: View {
 
                 Picker("Match / Event setup", selection: $matchModeSelection) {
                     ForEach(MatchModeOption.allCases) { option in
-                        Text(option.rawValue).tag(option)
+                        Text(option.displayName).tag(option)
                     }
                 }
 
@@ -1726,8 +1759,8 @@ private struct QuickMissionPresetEditorSheet: View {
     private func formatDuration(_ minutes: Int) -> String {
         let h = minutes / 60
         let m = minutes % 60
-        if h > 0 && m > 0 { return "\(h)h \(m)m" }
-        if h > 0 { return h == 1 ? "1 hour" : "\(h) hours" }
-        return "\(m) min"
+        if h > 0 && m > 0 { return String(localized: "\(h)h \(m)m", comment: "Duration: hours and minutes") }
+        if h > 0 { return h == 1 ? String(localized: "1 hour") : String(localized: "\(h) hours") }
+        return String(localized: "\(m) min", comment: "Duration in minutes")
     }
 }

@@ -5,9 +5,9 @@ nonisolated enum BrowserFileVisibility: String, CaseIterable, Sendable {
     case photos, media, all
     var title: String {
         switch self {
-        case .photos: "Photos"
-        case .media: "All media files"
-        case .all: "All files"
+        case .photos: String(localized: "Photos")
+        case .media: String(localized: "All media files")
+        case .all: String(localized: "All files")
         }
     }
     static func saved() -> Self {

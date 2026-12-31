@@ -46,7 +46,7 @@ nonisolated struct TemplateImportAuthority: Equatable, Sendable {
 
 nonisolated struct TemplateImportSnapshotConflict: LocalizedError, Sendable {
     var errorDescription: String? {
-        "The template folder changed or contains an ambiguous import target. Preview the bundle again before importing."
+        String(localized: "The template folder changed or contains an ambiguous import target. Preview the bundle again before importing.")
     }
 }
 
@@ -440,8 +440,9 @@ nonisolated struct TemplateImportCommitError: LocalizedError, Sendable {
     var errorDescription: String? {
         let committedCount = committedTemplateIDs.count
         guard committedCount > 0 else { return reason }
-        let noun = committedCount == 1 ? "template was" : "templates were"
-        return "\(reason) \(committedCount) \(noun) already imported."
+        return committedCount == 1
+            ? String(localized: "\(reason) 1 template was already imported.")
+            : String(localized: "\(reason) \(committedCount) templates were already imported.")
     }
 }
 

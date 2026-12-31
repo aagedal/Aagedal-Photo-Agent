@@ -17,9 +17,9 @@ struct DeadlineProfileManagementView: View {
 
         var title: String {
             switch self {
-            case .create: "Create Deadline Profile"
-            case .duplicate: "Duplicate Deadline Profile"
-            case .rename: "Rename Deadline Profile"
+            case .create: String(localized: "Create Deadline Profile")
+            case .duplicate: String(localized: "Duplicate Deadline Profile")
+            case .rename: String(localized: "Rename Deadline Profile")
             }
         }
     }
@@ -109,7 +109,7 @@ struct DeadlineProfileManagementView: View {
                     Label("New", systemImage: "plus")
                 }
                 Button("Duplicate") {
-                    proposedName = model.selectedProfile.map { "\($0.name) Copy" } ?? ""
+                    proposedName = model.selectedProfile.map { String(localized: "\($0.name) Copy") } ?? ""
                     namePrompt = .duplicate
                 }
                 .disabled(model.selectedProfile == nil)
@@ -134,13 +134,13 @@ struct DeadlineProfileManagementView: View {
         }
         .frame(minWidth: 620, minHeight: 420)
         .task { await model.loadIfNeeded() }
-        .alert(namePrompt?.title ?? "Deadline Profile", isPresented: Binding(
+        .alert(namePrompt?.title ?? String(localized: "Deadline Profile"), isPresented: Binding(
             get: { namePrompt != nil },
             set: { if !$0 { namePrompt = nil } }
         )) {
             TextField("Profile Name", text: $proposedName)
             Button("Cancel", role: .cancel) { namePrompt = nil }
-            Button(namePrompt == .rename ? "Rename" : "Save") {
+            Button(namePrompt == .rename ? String(localized: "Rename") : String(localized: "Save")) {
                 let prompt = namePrompt
                 namePrompt = nil
                 Task {
@@ -155,7 +155,8 @@ struct DeadlineProfileManagementView: View {
             .disabled(proposedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .confirmationDialog(
-            "Delete \(model.selectedProfile?.name ?? "this deadline profile")?",
+            model.selectedProfile.map { String(localized: "Delete \($0.name)?") }
+                ?? String(localized: "Delete this deadline profile?"),
             isPresented: $confirmsDelete,
             titleVisibility: .visible
         ) {
@@ -172,7 +173,7 @@ struct DeadlineProfileManagementView: View {
         )) {
             Button("OK", role: .cancel) { model.errorMessage = nil }
         } message: {
-            Text(model.errorMessage ?? "Unknown error")
+            Text(model.errorMessage ?? String(localized: "Unknown error"))
         }
     }
 
@@ -181,7 +182,7 @@ struct DeadlineProfileManagementView: View {
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.message = "Choose a versioned deadline-profile JSON file."
+        panel.message = String(localized: "Choose a versioned deadline-profile JSON file.")
         guard panel.runModal() == .OK, let source = panel.url else { return }
         Task { await model.importProfile(from: source) }
     }
@@ -192,7 +193,7 @@ struct DeadlineProfileManagementView: View {
         panel.allowedContentTypes = [.json]
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = "\(safeFilename(profile.name)).deadline.json"
-        panel.message = "Export a portable, secret-free deadline profile. Existing files are not overwritten."
+        panel.message = String(localized: "Export a portable, secret-free deadline profile. Existing files are not overwritten.")
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         Task { await model.exportSelected(to: destination) }
     }

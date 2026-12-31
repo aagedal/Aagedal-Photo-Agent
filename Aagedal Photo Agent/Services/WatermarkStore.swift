@@ -18,7 +18,7 @@ nonisolated enum WatermarkImportError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notAPNG: return "The selected file isn't a readable PNG image."
+        case .notAPNG: return String(localized: "The selected file isn't a readable PNG image.")
         }
     }
 }

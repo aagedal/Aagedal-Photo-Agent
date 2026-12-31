@@ -191,16 +191,16 @@ nonisolated enum DeliveryWorkflowError: Error, Equatable, LocalizedError, Sendab
 
     var errorDescription: String? {
         switch self {
-        case .invalidPlan: "The frozen delivery plan is invalid or was edited."
-        case .planFingerprintDrift: "The confirmed delivery-plan fingerprint changed."
-        case .profileDrift: "The deadline profile changed after the delivery plan was frozen."
-        case .invalidManifest: "The saved delivery workflow state is invalid."
-        case .manifestNotFound: "No saved delivery workflow state is available."
-        case .workflowIdentityMismatch: "The saved workflow belongs to another delivery."
-        case .resumeUnavailable: "This workflow has no wholly verified staged batch to resume."
-        case .resumeEvidenceMismatch: "The supplied staged bytes do not match the saved workflow."
-        case .alreadyExecuting: "This delivery workflow is already executing."
-        case .manifestPersistenceFailed: "Delivery progress could not be saved safely."
+        case .invalidPlan: String(localized: "The frozen delivery plan is invalid or was edited.")
+        case .planFingerprintDrift: String(localized: "The confirmed delivery-plan fingerprint changed.")
+        case .profileDrift: String(localized: "The deadline profile changed after the delivery plan was frozen.")
+        case .invalidManifest: String(localized: "The saved delivery workflow state is invalid.")
+        case .manifestNotFound: String(localized: "No saved delivery workflow state is available.")
+        case .workflowIdentityMismatch: String(localized: "The saved workflow belongs to another delivery.")
+        case .resumeUnavailable: String(localized: "This workflow has no wholly verified staged batch to resume.")
+        case .resumeEvidenceMismatch: String(localized: "The supplied staged bytes do not match the saved workflow.")
+        case .alreadyExecuting: String(localized: "This delivery workflow is already executing.")
+        case .manifestPersistenceFailed: String(localized: "Delivery progress could not be saved safely.")
         }
     }
 }
@@ -242,7 +242,7 @@ nonisolated struct DeliveryWorkflowManifestPersistence: Sendable {
             return
         }
         throw EditorialJSONSchemaError.newerSchemaRequiresReadOnly(
-            document: "delivery upload checkpoint",
+            document: String(localized: "delivery upload checkpoint"),
             found: version,
             supported: DeliveryUploadCheckpoint.currentSchemaVersion
         )

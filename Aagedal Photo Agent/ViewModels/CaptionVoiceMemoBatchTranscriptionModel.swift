@@ -37,7 +37,7 @@ final class CaptionVoiceMemoBatchTranscriptionModel {
         fileprivate let provider: AutomationVoiceTranscriptionBatchService.Provider
         var outputModeTitle: String? {
             guard case .whisper(let whisper) = provider else { return nil }
-            return whisper.configurationSnapshot.translate ? "Output: Translate into English" : "Output: Original language"
+            return whisper.configurationSnapshot.translate ? String(localized: "Output: Translate into English") : String(localized: "Output: Original language")
         }
     }
 
@@ -101,27 +101,26 @@ final class CaptionVoiceMemoBatchTranscriptionModel {
 
     var statusMessage: String {
         let saved = savedDraftImageURLs.count
-        let suffix = "\(saved) of \(activeImageURLs.count) transcripts saved. Existing reviews are kept."
+        let suffix = String(localized: "\(saved) of \(activeImageURLs.count) transcripts saved. Existing reviews are kept.")
         if isRequestingCancellation || (isRunning && cancellationRequested) {
-            return "Cancellation requested. Waiting for the current item to stop safely. " + suffix
+            return String(localized: "Cancellation requested. Waiting for the current item to stop safely. \(suffix)")
         }
-        if isRunning { return "Transcribing the confirmed photos. " + suffix }
-        if cancelledBeforeSubmission { return "Batch cancelled before transcription started. No drafts were saved." }
+        if isRunning { return String(localized: "Transcribing the confirmed photos. \(suffix)") }
+        if cancelledBeforeSubmission { return String(localized: "Batch cancelled before transcription started. No drafts were saved.") }
         if statusUnconfirmed {
-            return "Transcription stopped, but its final status could not be read. " + suffix
-                + " Check each photo's transcript in Caption before trying again."
+            return String(localized: "Transcription stopped, but its final status could not be read. \(suffix) Check each photo's transcript in Caption before trying again.")
         }
         switch record?.outcome {
-        case .verified: return suffix + " Open a transcript in Caption to use it in metadata."
-        case .cancelled: return "Batch cancelled. " + suffix + " Saved drafts remain available; unfinished photos were not restarted."
+        case .verified: return String(localized: "\(suffix) Open a transcript in Caption to use it in metadata.")
+        case .cancelled: return String(localized: "Batch cancelled. \(suffix) Saved drafts remain available; unfinished photos were not restarted.")
         case .recoveryRequired, .partialUncertain:
-            return "Batch stopped with an uncertain save. " + suffix + " Check the affected photo before trying again."
-        case .failed, .stale: return "Batch finished with failed or changed photos. " + suffix
+            return String(localized: "Batch stopped with an uncertain save. \(suffix) Check the affected photo before trying again.")
+        case .failed, .stale: return String(localized: "Batch finished with failed or changed photos. \(suffix)")
         case nil:
             if !activeImageURLs.isEmpty, errorMessage != nil {
-                return "The batch didn't start and nothing was saved. Fix the issue shown, then prepare the batch again."
+                return String(localized: "The batch didn't start and nothing was saved. Fix the issue shown, then prepare the batch again.")
             }
-            return "Confirm the Browser selection to transcribe its voice memos."
+            return String(localized: "Confirm the Browser selection to transcribe its voice memos.")
         }
     }
 
@@ -147,16 +146,16 @@ final class CaptionVoiceMemoBatchTranscriptionModel {
 
     func itemStatus(at index: Int) -> String {
         guard let item = record?.batchProgress?.items.first(where: { $0.index == index }) else {
-            return isRunning ? "Waiting to start" : "Not started"
+            return isRunning ? String(localized: "Waiting to start") : String(localized: "Not started")
         }
         switch item.outcome {
-        case .draftSaved: return "Transcript saved"
-        case .failed: return "Failed · no transcript saved"
-        case .stale: return "Source changed · no transcript saved"
-        case .cancelled: return "Cancelled · no transcript saved"
-        case .recoveryRequired: return "Save uncertain · check transcript"
+        case .draftSaved: return String(localized: "Transcript saved")
+        case .failed: return String(localized: "Failed · no transcript saved")
+        case .stale: return String(localized: "Source changed · no transcript saved")
+        case .cancelled: return String(localized: "Cancelled · no transcript saved")
+        case .recoveryRequired: return String(localized: "Save uncertain · check transcript")
         case nil:
-            return item.state == .running ? "Transcribing" : "Not started"
+            return item.state == .running ? String(localized: "Transcribing") : String(localized: "Not started")
         }
     }
 
@@ -175,18 +174,18 @@ final class CaptionVoiceMemoBatchTranscriptionModel {
         needsProviderSetup = false
         missingAppleLanguage = nil
         guard !reviewOrSaveBusy, !providerBusy else {
-            errorMessage = "Finish the current review, save, or transcription before preparing a batch."
+            errorMessage = String(localized: "Finish the current review, save, or transcription before preparing a batch.")
             return
         }
         let urls = selectedImageURLs
         guard (1...AutomationVoiceTranscriptionBatchService.maximumPhotos).contains(urls.count),
               urls.allSatisfy({ $0.isFileURL && $0.path.hasPrefix("/") }),
               Set(urls).count == urls.count else {
-            errorMessage = "Select 1–8 different photos with separate voice-memo sidecars."
+            errorMessage = String(localized: "Select 1–8 different photos with separate voice-memo sidecars.")
             return
         }
         guard let provider else {
-            errorMessage = "The selected transcription provider is not ready. Complete its setup in Settings."
+            errorMessage = String(localized: "The selected transcription provider is not ready. Complete its setup in Settings.")
             needsProviderSetup = true
             return
         }
@@ -231,7 +230,7 @@ final class CaptionVoiceMemoBatchTranscriptionModel {
         } catch is CancellationError {
             return false
         } catch {
-            errorMessage = "The language could not be downloaded. " + error.localizedDescription
+            errorMessage = String(localized: "The language could not be downloaded. \(error.localizedDescription)")
             return false
         }
     }
@@ -257,7 +256,7 @@ final class CaptionVoiceMemoBatchTranscriptionModel {
     func start(consent: Bool, reviewOrSaveBusy: Bool, providerBusy: Bool) -> Bool {
         guard consent, !isRunning, !isResetting, let snapshot else { return false }
         guard !reviewOrSaveBusy, !providerBusy, beginExecution() else {
-            errorMessage = "Finish the current review, save, or transcription before starting this batch."
+            errorMessage = String(localized: "Finish the current review, save, or transcription before starting this batch.")
             return false
         }
         self.snapshot = nil
@@ -285,7 +284,7 @@ final class CaptionVoiceMemoBatchTranscriptionModel {
         do { self.record = try await dependencies.cancel(record.id) }
         catch {
             isRequestingCancellation = false
-            errorMessage = "The cancellation request could not be saved. Transcription remains active. " + error.localizedDescription
+            errorMessage = String(localized: "The cancellation request could not be saved. Transcription remains active. \(error.localizedDescription)")
         }
     }
 
@@ -307,7 +306,7 @@ final class CaptionVoiceMemoBatchTranscriptionModel {
                 do { record = try await dependencies.cancel(id) }
                 catch {
                     isRequestingCancellation = false
-                    errorMessage = "The cancellation request could not be saved. Transcription remains active. " + error.localizedDescription
+                    errorMessage = String(localized: "The cancellation request could not be saved. Transcription remains active. \(error.localizedDescription)")
                 }
             }
             let polling = Task { [self] in
@@ -344,12 +343,12 @@ final class CaptionVoiceMemoBatchTranscriptionModel {
                         if let current = try? await dependencies.inspect(id) { record = current }
                         statusUnconfirmed = record?.isTerminal != true
                         errorMessage = statusUnconfirmed
-                            ? "Batch status could not be read: " + error.localizedDescription : nil
+                            ? String(localized: "Batch status could not be read: \(error.localizedDescription)") : nil
                         completionToken &+= 1
                         finishExecution()
                         return
                     }
-                    errorMessage = "Batch status could not be confirmed. Waiting for transcription to finish safely. " + error.localizedDescription
+                    errorMessage = String(localized: "Batch status could not be confirmed. Waiting for transcription to finish safely. \(error.localizedDescription)")
                     try? await Task.sleep(for: waitRetryDelay(failedWaits))
                 }
             }
@@ -380,11 +379,11 @@ final class CaptionVoiceMemoBatchTranscriptionModel {
     private static func message(for error: Error) -> String {
         if let failure = error as? AutomationVoiceTranscriptionBatchService.Failure {
             switch failure {
-            case .invalidPhotos: return "Select 1–8 different photos with supported WAV voice memos and separate sidecars."
-            case .sourceChanged: return "A photo or voice memo changed after confirmation. Prepare the batch again."
-            case .invalidDraft: return "The generated transcript could not be validated."
-            case .guardRefused: return "Transcription authorization or input changed. Review the batch again."
-            case .cancelledBeforeSave: return "Transcription was cancelled before saving this draft."
+            case .invalidPhotos: return String(localized: "Select 1–8 different photos with supported WAV voice memos and separate sidecars.")
+            case .sourceChanged: return String(localized: "A photo or voice memo changed after confirmation. Prepare the batch again.")
+            case .invalidDraft: return String(localized: "The generated transcript could not be validated.")
+            case .guardRefused: return String(localized: "Transcription authorization or input changed. Review the batch again.")
+            case .cancelledBeforeSave: return String(localized: "Transcription was cancelled before saving this draft.")
             }
         }
         return error.localizedDescription

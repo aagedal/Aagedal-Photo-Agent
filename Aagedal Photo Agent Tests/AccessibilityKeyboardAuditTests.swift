@@ -425,7 +425,7 @@ struct AccessibilityKeyboardAuditTests {
     func orderedCreatorAndDateEditorAudit() throws {
         let metadataPanel = try source("Aagedal Photo Agent/Views/Metadata/MetadataPanel.swift")
         #expect(metadataPanel.contains("OrderedCreatorsEditor("))
-        #expect(metadataPanel.contains("label: \"Creator\""))
+        #expect(metadataPanel.contains("label: String(localized: \"Creator\")"))
         #expect(metadataPanel.contains("metadata.creator.editor"))
         #expect(metadataPanel.contains("EditorialDateCreatedEditor("))
         #expect(metadataPanel.contains("metadata.dateCreated.validationError"))
@@ -437,7 +437,7 @@ struct AccessibilityKeyboardAuditTests {
         let faceCard = try source("Aagedal Photo Agent/Views/Faces/FaceGroupCardView.swift")
         #expect(faceCard.contains("setAccessibilityRole(.button)"))
         #expect(faceCard.contains("override func accessibilityPerformPress() -> Bool"))
-        #expect(faceCard.contains("setAccessibilityValue(isSelected ? \"Selected\" : \"Not selected\")"))
+        #expect(faceCard.contains("setAccessibilityValue(isSelected ? String(localized: \"Selected\") : String(localized: \"Not selected\"))"))
 
         let faceDetail = try source("Aagedal Photo Agent/Views/Faces/FaceGroupDetailView.swift")
         #expect(faceDetail.contains("Button {"))

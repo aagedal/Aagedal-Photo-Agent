@@ -86,7 +86,7 @@ final class AutomationOperationHistoryModel {
         do { records = try await operation() }
         catch {
             // Keep the last observed records visible, explicitly marked as stale.
-            message = "Operation history could not be refreshed. Displayed records may be out of date. Try Refresh again before taking further action."
+            message = String(localized: "Operation history could not be refreshed. Displayed records may be out of date. Try Refresh again before taking further action.")
         }
     }
 }

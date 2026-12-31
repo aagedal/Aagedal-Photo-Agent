@@ -29,7 +29,7 @@ struct C2PAMetadataView: View {
                     row("Author", author)
                 }
                 if metadata.c2paEdited {
-                    row("Status", "Edited")
+                    row("Status", String(localized: "Edited", comment: "C2PA status: the image was edited"))
                 }
             }
             .font(.caption)
@@ -40,7 +40,7 @@ struct C2PAMetadataView: View {
 
     @ViewBuilder
     private func validationIndicator(_ validation: C2PAValidationResult) -> some View {
-        let presentation: (String, Color, String) = switch validation.status {
+        let presentation: (LocalizedStringKey, Color, LocalizedStringKey) = switch validation.status {
         case .trusted:
             switch validation.trustSource {
             case .official: ("Trusted", .green, "Trusted by the official C2PA list")
@@ -62,7 +62,7 @@ struct C2PAMetadataView: View {
             .accessibilityLabel(presentation.2)
     }
 
-    private func row(_ label: String, _ value: String) -> some View {
+    private func row(_ label: LocalizedStringKey, _ value: String) -> some View {
         HStack {
             Text(label)
                 .foregroundStyle(.secondary)

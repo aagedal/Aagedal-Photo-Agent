@@ -11,17 +11,17 @@ nonisolated enum TemplatePreviewSamplePreset: String, CaseIterable, Identifiable
 
     var displayName: String {
         switch self {
-        case .typical: "Typical Photo"
-        case .sparse: "Minimal / Missing Fields"
-        case .sports: "Sports"
+        case .typical: String(localized: "Typical Photo")
+        case .sparse: String(localized: "Minimal / Missing Fields")
+        case .sports: String(localized: "Sports")
         }
     }
 
     var shortDescription: String {
         switch self {
-        case .typical: "Populated editorial photo with people, location, GPS, and voice memo"
-        case .sparse: "Only filename, capture date, and GPS — tests empty variables and conditional affixes"
-        case .sports: "Match photo with jersey number (9), players, and stadium context"
+        case .typical: String(localized: "Populated editorial photo with people, location, GPS, and voice memo")
+        case .sparse: String(localized: "Only filename, capture date, and GPS — tests empty variables and conditional affixes")
+        case .sports: String(localized: "Match photo with jersey number (9), players, and stadium context")
         }
     }
 
@@ -195,21 +195,21 @@ nonisolated struct TemplatePreviewSampleInput: Equatable, Sendable {
                 .filter { !$0.isEmpty }
                 .joined(separator: ", ")
             if !gpsLoc.isEmpty {
-                parts.append("GPS: \(gpsLoc)")
+                parts.append(String(localized: "GPS: \(gpsLoc)"))
             }
         }
         let peopleCount = parsedPersonShown.count
         if peopleCount > 0 {
-            parts.append(peopleCount == 1 ? "1 person" : "\(peopleCount) people")
+            parts.append(peopleCount == 1 ? String(localized: "1 person") : String(localized: "\(peopleCount) people"))
         }
         let trimmedNumber = sportsNumber.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedNumber.isEmpty {
             parts.append("#\(trimmedNumber)")
         }
         if !voiceMemoTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            parts.append("Voice memo")
+            parts.append(String(localized: "Voice memo"))
         }
-        return parts.isEmpty ? "Empty sample photo" : parts.joined(separator: " · ")
+        return parts.isEmpty ? String(localized: "Empty sample photo") : parts.joined(separator: " · ")
     }
 
     func toIPTCMetadata() -> IPTCMetadata {
@@ -827,8 +827,8 @@ enum TemplatePreviewEvaluator {
             return metadata.digitalSourceType?.displayName ?? rawText
         case "urgency":
             guard let urgency = metadata.urgency else { return rawText }
-            if urgency == 1 { return "1 — Most urgent" }
-            if urgency == 8 { return "8 — Least urgent" }
+            if urgency == 1 { return String(localized: "1 — Most urgent") }
+            if urgency == 8 { return String(localized: "8 — Least urgent") }
             return String(urgency)
         case "imageSupplier":
             guard !metadata.imageSuppliers.isEmpty else { return rawText }

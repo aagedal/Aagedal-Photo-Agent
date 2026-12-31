@@ -15,12 +15,12 @@ nonisolated enum RAWArchiveFormat: String, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .jpegXLLinear: return "JPEG XL (Linear RAW Decode)"
-        case .jpegXLCamera: return "JPEG XL (Camera RAW Decode)"
-        case .tiffLinear: return "TIFF (Linear RAW Decode)"
-        case .tiffCamera: return "TIFF (Camera RAW Decode)"
-        case .dngLossless: return "Lossless DNG"
-        case .dngLossy: return "Lossy DNG"
+        case .jpegXLLinear: return String(localized: "JPEG XL (Linear RAW Decode)")
+        case .jpegXLCamera: return String(localized: "JPEG XL (Camera RAW Decode)")
+        case .tiffLinear: return String(localized: "TIFF (Linear RAW Decode)")
+        case .tiffCamera: return String(localized: "TIFF (Camera RAW Decode)")
+        case .dngLossless: return String(localized: "Lossless DNG")
+        case .dngLossy: return String(localized: "Lossy DNG")
         }
     }
 
@@ -49,12 +49,12 @@ nonisolated enum RAWArchiveFormat: String, CaseIterable, Sendable {
 
     var batchTitle: String {
         switch self {
-        case .jpegXLLinear: return "Archive RAW as JPEG XL (Linear RAW Decode)"
-        case .jpegXLCamera: return "Archive RAW as JPEG XL (Camera RAW Decode)"
-        case .tiffLinear: return "Archive RAW as TIFF (Linear RAW Decode)"
-        case .tiffCamera: return "Archive RAW as TIFF (Camera RAW Decode)"
-        case .dngLossless: return "Archive RAW as Lossless DNG"
-        case .dngLossy: return "Archive RAW as Lossy DNG"
+        case .jpegXLLinear: return String(localized: "Archive RAW as JPEG XL (Linear RAW Decode)")
+        case .jpegXLCamera: return String(localized: "Archive RAW as JPEG XL (Camera RAW Decode)")
+        case .tiffLinear: return String(localized: "Archive RAW as TIFF (Linear RAW Decode)")
+        case .tiffCamera: return String(localized: "Archive RAW as TIFF (Camera RAW Decode)")
+        case .dngLossless: return String(localized: "Archive RAW as Lossless DNG")
+        case .dngLossy: return String(localized: "Archive RAW as Lossy DNG")
         }
     }
 
@@ -69,8 +69,21 @@ nonisolated enum RAWArchiveFormat: String, CaseIterable, Sendable {
         }
     }
 
+    /// Written into the C2PA manifest, so it stays English regardless of the UI language.
     var c2paActionDescription: String {
-        "Archived as \(displayName) without applying develop edits"
+        "Archived as \(manifestName) without applying develop edits"
+    }
+
+    /// Untranslated `displayName` for interchange data (C2PA manifests).
+    private var manifestName: String {
+        switch self {
+        case .jpegXLLinear: return "JPEG XL (Linear RAW Decode)"
+        case .jpegXLCamera: return "JPEG XL (Camera RAW Decode)"
+        case .tiffLinear: return "TIFF (Linear RAW Decode)"
+        case .tiffCamera: return "TIFF (Camera RAW Decode)"
+        case .dngLossless: return "Lossless DNG"
+        case .dngLossy: return "Lossy DNG"
+        }
     }
 
 }
@@ -119,13 +132,13 @@ nonisolated enum ExportFormatSDR: String, CaseIterable, Identifiable, Sendable {
 
     var description: String {
         switch self {
-        case .jpeg: return "Widely compatible, lossy compression. Best for photos shared online."
-        case .png: return "Lossless compression. Larger files, best for graphics or when quality is critical."
-        case .tiff: return "Uncompressed or lossless. Very large files, used in print workflows."
-        case .heic: return "Modern Apple format with excellent compression. May not be compatible with all software."
-        case .avif: return "Native macOS AVIF encoding with embedded color-profile support."
-        case .avifFFmpeg: return "AVIF encoded with FFmpeg and libaom for improved compression efficiency."
-        case .jxl: return "JPEG XL — excellent quality and compression. Very limited software support currently."
+        case .jpeg: return String(localized: "Widely compatible, lossy compression. Best for photos shared online.")
+        case .png: return String(localized: "Lossless compression. Larger files, best for graphics or when quality is critical.")
+        case .tiff: return String(localized: "Uncompressed or lossless. Very large files, used in print workflows.")
+        case .heic: return String(localized: "Modern Apple format with excellent compression. May not be compatible with all software.")
+        case .avif: return String(localized: "Native macOS AVIF encoding with embedded color-profile support.")
+        case .avifFFmpeg: return String(localized: "AVIF encoded with FFmpeg and libaom for improved compression efficiency.")
+        case .jxl: return String(localized: "JPEG XL — excellent quality and compression. Very limited software support currently.")
         }
     }
 }
@@ -144,13 +157,13 @@ nonisolated enum ExportFormatHDR: String, CaseIterable, Identifiable, Sendable {
 
     var displayName: String {
         switch self {
-        case .jpegGainMap: return "JPEG (HDR Gain Map)"
-        case .heic10bit: return "HEIC (10-bit)"
-        case .avif10bit: return "AVIF (macOS, 10-bit)"
-        case .avifFFmpeg10bit: return "AVIF (FFmpeg, 10-bit)"
+        case .jpegGainMap: return String(localized: "JPEG (HDR Gain Map)")
+        case .heic10bit: return String(localized: "HEIC (10-bit)")
+        case .avif10bit: return String(localized: "AVIF (macOS, 10-bit)")
+        case .avifFFmpeg10bit: return String(localized: "AVIF (FFmpeg, 10-bit)")
         case .jxl: return "JPEG XL"
-        case .tiff16bit: return "TIFF (16-bit)"
-        case .png16bit: return "PNG (16-bit)"
+        case .tiff16bit: return String(localized: "TIFF (16-bit)")
+        case .png16bit: return String(localized: "PNG (16-bit)")
         }
     }
 
@@ -170,7 +183,7 @@ nonisolated enum ExportFormatHDR: String, CaseIterable, Identifiable, Sendable {
     func gamutFallbackNote(for requested: TargetColorGamut) -> String? {
         let effective = effectiveGamut(for: requested)
         guard effective != requested else { return nil }
-        return "\(displayName) has no \(requested.displayName) HDR variant; it is saved as \(effective.displayName)."
+        return String(localized: "\(displayName) has no \(requested.displayName) HDR variant; it is saved as \(effective.displayName).")
     }
 
     var fileExtension: String {
@@ -193,13 +206,13 @@ nonisolated enum ExportFormatHDR: String, CaseIterable, Identifiable, Sendable {
 
     var description: String {
         switch self {
-        case .jpegGainMap: return "Adaptive HDR JPEG with an SDR-compatible base image and an ISO HDR gain map. Best compatibility with JPEG workflows."
-        case .heic10bit: return "10-bit HEIC preserves HDR data with good compression. Best Apple ecosystem compatibility."
-        case .avif10bit: return "Native macOS 10-bit AVIF with embedded HDR color information."
-        case .avifFFmpeg10bit: return "10-bit HLG AVIF encoded with FFmpeg and libaom."
-        case .jxl: return "JPEG XL supports HDR natively with excellent quality. Very limited software support."
-        case .tiff16bit: return "16-bit TIFF preserves full dynamic range. Very large files, best for archival."
-        case .png16bit: return "16-bit PNG preserves full dynamic range. Large files, lossless."
+        case .jpegGainMap: return String(localized: "Adaptive HDR JPEG with an SDR-compatible base image and an ISO HDR gain map. Best compatibility with JPEG workflows.")
+        case .heic10bit: return String(localized: "10-bit HEIC preserves HDR data with good compression. Best Apple ecosystem compatibility.")
+        case .avif10bit: return String(localized: "Native macOS 10-bit AVIF with embedded HDR color information.")
+        case .avifFFmpeg10bit: return String(localized: "10-bit HLG AVIF encoded with FFmpeg and libaom.")
+        case .jxl: return String(localized: "JPEG XL supports HDR natively with excellent quality. Very limited software support.")
+        case .tiff16bit: return String(localized: "16-bit TIFF preserves full dynamic range. Very large files, best for archival.")
+        case .png16bit: return String(localized: "16-bit PNG preserves full dynamic range. Large files, lossless.")
         }
     }
 }
@@ -224,10 +237,10 @@ nonisolated enum TargetColorGamut: String, CaseIterable, Identifiable, Sendable 
 
     var description: String {
         switch self {
-        case .sRGB: return "Standard gamut for web and most displays. Widest compatibility."
-        case .displayP3: return "Wider gamut used by modern Apple displays. 25% more colors than sRGB."
-        case .rec2020: return "Ultra-wide gamut for HDR and cinema workflows. Limited display support."
-        case .adobeRGB: return "Wide gamut for print and photography workflows. Common in Adobe software."
+        case .sRGB: return String(localized: "Standard gamut for web and most displays. Widest compatibility.")
+        case .displayP3: return String(localized: "Wider gamut used by modern Apple displays. 25% more colors than sRGB.")
+        case .rec2020: return String(localized: "Ultra-wide gamut for HDR and cinema workflows. Limited display support.")
+        case .adobeRGB: return String(localized: "Wide gamut for print and photography workflows. Common in Adobe software.")
         }
     }
 
@@ -286,7 +299,7 @@ nonisolated enum TIFFCompression: String, CaseIterable, Identifiable, Sendable {
 
     var displayName: String {
         switch self {
-        case .none: return "None"
+        case .none: return String(localized: "None", comment: "TIFF compression: none")
         case .lzw: return "LZW"
         case .zip: return "ZIP"
         }
@@ -294,9 +307,9 @@ nonisolated enum TIFFCompression: String, CaseIterable, Identifiable, Sendable {
 
     var description: String {
         switch self {
-        case .none: return "No compression. Largest files, fastest processing."
-        case .lzw: return "Lossless LZW compression. Good balance of size and compatibility."
-        case .zip: return "Lossless ZIP/Deflate compression. Slightly better compression than LZW."
+        case .none: return String(localized: "No compression. Largest files, fastest processing.")
+        case .lzw: return String(localized: "Lossless LZW compression. Good balance of size and compatibility.")
+        case .zip: return String(localized: "Lossless ZIP/Deflate compression. Slightly better compression than LZW.")
         }
     }
 }
@@ -325,7 +338,7 @@ nonisolated enum ExportResolutionLimit: String, CaseIterable, Identifiable, Send
     }
 
     var displayName: String {
-        guard let maximumPixelSize else { return "Original" }
+        guard let maximumPixelSize else { return String(localized: "Original", comment: "Export size: keep original resolution") }
         return "\(maximumPixelSize.formatted()) px"
     }
 }
@@ -339,17 +352,17 @@ nonisolated enum ExportEditVersionsMode: String, CaseIterable, Identifiable, Sen
 
     var displayName: String {
         switch self {
-        case .mainOnly: "Main Version Only"
-        case .allVersions: "All Edit Versions"
+        case .mainOnly: String(localized: "Main Version Only")
+        case .allVersions: String(localized: "All Edit Versions")
         }
     }
 
     var description: String {
         switch self {
         case .mainOnly:
-            "Exports only the main edit (or default version if one is set) for each photo."
+            String(localized: "Exports only the main edit (or default version if one is set) for each photo.")
         case .allVersions:
-            "Exports the main edit plus every named version, adding each version's name to its filename."
+            String(localized: "Exports the main edit plus every named version, adding each version's name to its filename.")
         }
     }
 }

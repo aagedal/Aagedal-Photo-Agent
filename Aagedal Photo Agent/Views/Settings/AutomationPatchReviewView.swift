@@ -30,7 +30,7 @@ struct AutomationPatchReviewView: View {
                     .accessibilityIdentifier("automation.inspectReviewRequestCapacity")
                 if model.isBusyWithNativeRequestCapacity { ProgressView().controlSize(.small) }
                 if let capacity = model.nativeRequestCapacity {
-                    Text("Retained requests: \(capacity.retainedCount) of \(capacity.maximumRecords). Cancelled before admission: \(capacity.cancelledBeforeAdmissionCount). Confirmed finished: \(capacity.confirmedTerminalCount.map { String($0) } ?? "unavailable").")
+                    Text("Retained requests: \(capacity.retainedCount) of \(capacity.maximumRecords). Cancelled before admission: \(capacity.cancelledBeforeAdmissionCount). Confirmed finished: \(capacity.confirmedTerminalCount.map { String($0) } ?? String(localized: "unavailable")).")
                         .font(.caption)
                         .accessibilityIdentifier("automation.reviewRequestCapacity")
                     Button("Remove cancelled review requests", role: .destructive) {
@@ -69,7 +69,7 @@ struct AutomationPatchReviewView: View {
                                 .disabled(model.isRecoveringNativeRequestCapacity || model.isLoading || model.isApplying)
                                 .accessibilityIdentifier("automation.inspectRequestedPlan.\(request.requestID.uuidString.lowercased())")
                         } else if let operationID = request.operationID {
-                            Text(verbatim: "Operation: \(operationID.uuidString.lowercased())")
+                            Text("Operation: \(operationID.uuidString.lowercased())")
                                 .font(.caption).textSelection(.enabled)
                             Text(verbatim: model.nativeRequestOperationStatus(request))
                                 .font(.caption)
@@ -168,7 +168,9 @@ struct AutomationPatchReviewView: View {
                 .font(.caption).foregroundStyle(.secondary)
             ForEach(review.changes) { change in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: "\(change.id) — \(change.operation == "clear" ? "Clear" : "Set")")
+                    Text(verbatim: change.operation == "clear"
+                         ? String(localized: "\(change.id) — Clear", comment: "Metadata field name, then the operation: clear the value")
+                         : String(localized: "\(change.id) — Set", comment: "Metadata field name, then the operation: set the value"))
                         .font(.headline)
                     Text("Before").font(.caption).foregroundStyle(.secondary)
                     value(change.before)
@@ -189,7 +191,7 @@ struct AutomationPatchReviewView: View {
                     if let result = model.xmpPreflight {
                         Text("XMP dry run verified. No photo or sidecar was changed.")
                             .accessibilityIdentifier("automation.patchXMPStatus")
-                        Text(verbatim: "Proposed destination: \(result.targetPath)")
+                        Text("Proposed destination: \(result.targetPath)")
                             .font(.caption).textSelection(.enabled)
                         ForEach(Array(result.warnings.enumerated()), id: \.offset) { _, warning in
                             Text(verbatim: warning).font(.caption).foregroundStyle(.secondary)
@@ -198,7 +200,7 @@ struct AutomationPatchReviewView: View {
                             publicationConsent(publicationReview)
                         }
                         DisclosureGroup("Verification details") {
-                            Text(verbatim: "Temporary XMP: \(result.stagedByteCount) bytes\nSHA-256: \(result.stagedSHA256)")
+                            Text("Temporary XMP: \(result.stagedByteCount) bytes\nSHA-256: \(result.stagedSHA256)")
                                 .font(.caption.monospaced()).textSelection(.enabled)
                         }
                     }
@@ -209,7 +211,7 @@ struct AutomationPatchReviewView: View {
             if let result = model.applicationResult {
                 Text(verbatim: applicationMessage(result))
                     .accessibilityIdentifier("automation.patchDraftStatus")
-                Text(verbatim: "Operation: \(result.id.uuidString.lowercased())")
+                Text("Operation: \(result.id.uuidString.lowercased())")
                     .font(.caption).textSelection(.enabled)
             } else if model.isApproved && (model.selectedRequest == nil || model.selectedRequest?.purpose == .pendingDraft) {
                 Text("Reviewed plan approved for this session. No metadata has been written.")
@@ -267,29 +269,29 @@ struct AutomationPatchReviewView: View {
         if result.kind == .iptcPatch {
             switch result.outcome {
             case .verified:
-                return "XMP published and local metadata history verified. Original photo bytes were unchanged."
+                return String(localized: "XMP published and local metadata history verified. Original photo bytes were unchanged.")
             case .cancelled:
-                return "XMP publication cancelled before saving. No metadata was changed."
+                return String(localized: "XMP publication cancelled before saving. No metadata was changed.")
             case .stale, .failed:
-                return "XMP publication was refused before saving. Deselect the photo in all metadata editors and inspect a fresh plan. Retained recovery may need review before retrying."
+                return String(localized: "XMP publication was refused before saving. Deselect the photo in all metadata editors and inspect a fresh plan. Retained recovery may need review before retrying.")
             case .partialUncertain, .recoveryRequired, nil:
-                return "XMP publication needs recovery. Metadata may have changed. Original and candidate recovery files are retained; inspect operation history and the photo’s metadata before retrying. Automatic restore is unavailable."
+                return String(localized: "XMP publication needs recovery. Metadata may have changed. Original and candidate recovery files are retained; inspect operation history and the photo’s metadata before retrying. Automatic restore is unavailable.")
             }
         }
         return switch result.outcome {
         case .verified:
-            "Pending draft saved and verified. The photo and XMP were unchanged. Review the draft in the metadata workspace before publishing."
+            String(localized: "Pending draft saved and verified. The photo and XMP were unchanged. Review the draft in the metadata workspace before publishing.")
         case .cancelled:
-            "Draft application cancelled before saving. No metadata was changed."
+            String(localized: "Draft application cancelled before saving. No metadata was changed.")
         case .stale, .failed:
-            "Draft application was refused before saving. Deselect the photo in all metadata editors, then prepare and review a fresh plan."
+            String(localized: "Draft application was refused before saving. Deselect the photo in all metadata editors, then prepare and review a fresh plan.")
         case .partialUncertain, .recoveryRequired, nil:
-            "Draft application needs recovery. Inspect the photo’s pending metadata and retained operation before retrying; a draft may have been saved."
+            String(localized: "Draft application needs recovery. Inspect the photo’s pending metadata and retained operation before retrying; a draft may have been saved.")
         }
     }
 
     private func value(_ text: String) -> some View {
-        Text(verbatim: text.isEmpty ? "(empty)" : text)
+        Text(verbatim: text.isEmpty ? String(localized: "(empty)") : text)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(8)

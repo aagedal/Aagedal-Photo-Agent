@@ -9,13 +9,13 @@ nonisolated enum RAWArchiveLocationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .archiveRootNotConfigured:
-            return "Choose a separate Archive root in Settings → Locations before archiving."
+            return String(localized: "Choose a separate Archive root in Settings → Locations before archiving.")
         case .sourceOutsideIngestRoot(let source, let ingestRoot):
-            return """
-            \(source.path) is outside the configured main ingest folder (\(ingestRoot.path)). Choose the correct ingest folder in Settings → Locations or use another archive location.
-            """
+            let sourcePath = source.path
+            let ingestPath = ingestRoot.path
+            return String(localized: "\(sourcePath) is outside the configured main ingest folder (\(ingestPath)). Choose the correct ingest folder in Settings → Locations or use another archive location.")
         case .manualDestinationMissing:
-            return "No archive destination folder was selected."
+            return String(localized: "No archive destination folder was selected.")
         }
     }
 }

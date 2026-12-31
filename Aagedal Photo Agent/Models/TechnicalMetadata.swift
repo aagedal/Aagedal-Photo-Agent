@@ -152,7 +152,7 @@ struct TechnicalMetadata: Sendable {
 
         // White balance (EXIF numeric: 0 = Auto, 1 = Manual)
         if let wb = dict[ExifKey.whiteBalance] as? Int {
-            whiteBalance = wb == 0 ? "Auto" : "Manual"
+            whiteBalance = wb == 0 ? String(localized: "Auto", comment: "Camera white balance mode") : String(localized: "Manual", comment: "Camera white balance mode")
         } else if let wb = dict[ExifKey.whiteBalance] as? String {
             whiteBalance = wb
         }
@@ -189,8 +189,8 @@ struct TechnicalMetadata: Sendable {
             switch cs {
             case 1: colorSpace = "sRGB"
             case 2: colorSpace = "Adobe RGB"
-            case 0xFFFF: colorSpace = "Uncalibrated"
-            default: colorSpace = "Unknown (\(cs))"
+            case 0xFFFF: colorSpace = String(localized: "Uncalibrated")
+            default: colorSpace = String(localized: "Unknown (\(cs))")
             }
         } else if let cs = dict[ExifKey.colorSpace] as? String {
             colorSpace = cs

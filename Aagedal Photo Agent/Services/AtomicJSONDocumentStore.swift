@@ -61,15 +61,15 @@ enum AtomicJSONDocumentStoreError: Error, Equatable, LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .invalidTopLevelJSON:
-            "The JSON document must contain a top-level object."
+            String(localized: "The JSON document must contain a top-level object.")
         case .missingOrInvalidSchemaVersion:
-            "The JSON document has no valid schema version."
+            String(localized: "The JSON document has no valid schema version.")
         case .unsupportedOlderSchema(let found, let supported):
-            "Schema version \(found) cannot be opened without a migration to version \(supported)."
+            String(localized: "Schema version \(found) cannot be opened without a migration to version \(supported).")
         case .newerSchemaRequiresReadOnly(let found, let supported):
-            "Schema version \(found) is newer than supported version \(supported) and can only be opened read-only."
+            String(localized: "Schema version \(found) is newer than supported version \(supported) and can only be opened read-only.")
         case .schemaVersionMismatch(let found, let expected):
-            "The document uses schema version \(found), but version \(expected) is required when saving."
+            String(localized: "The document uses schema version \(found), but version \(expected) is required when saving.")
         }
     }
 }

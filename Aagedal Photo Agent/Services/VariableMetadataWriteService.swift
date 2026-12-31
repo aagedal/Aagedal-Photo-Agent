@@ -81,7 +81,7 @@ nonisolated struct VariableMetadataWriteRequest: Sendable {
         guard resolved.cameraRaw == original.cameraRaw,
               resolved.exifOrientation == original.exifOrientation else {
             throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey:
-                "Save or apply the pending Develop and rotation edits before processing variables. The captured edits were retained."])
+                String(localized: "Save or apply the pending Develop and rotation edits before processing variables. The captured edits were retained.")])
         }
         if let baselineSidecar, baselineSidecar.sourceFile != imageURL.lastPathComponent {
             throw CocoaError(.fileWriteInvalidFileName)
@@ -141,7 +141,7 @@ nonisolated struct VariableMetadataWriteService: Sendable {
     func execute(_ request: VariableMetadataWriteRequest) async -> VariableMetadataWriteResult {
         var result = VariableMetadataWriteResult(requestID: request.id, imageURL: request.imageURL)
         guard request.receipt.begin() else {
-            result.failure = "This variable request is already being saved. Its captured values were retained."
+            result.failure = String(localized: "This variable request is already being saved. Its captured values were retained.")
             return result
         }
         defer { request.receipt.recordLastResult(result); request.receipt.end() }
@@ -195,7 +195,7 @@ nonisolated struct VariableMetadataWriteService: Sendable {
             result.preparedSidecar = prepared.installedSidecar
             result.wasCancelled = prepared.wasCancelled
             result.failure = prepared.failure?.kind == .replayConflict
-                ? "This variable request conflicts with newer metadata. Newer metadata was preserved, and the captured variable request remains retained."
+                ? String(localized: "This variable request conflicts with newer metadata. Newer metadata was preserved, and the captured variable request remains retained.")
                 : prepared.failure?.message
             result.committedButUnverifiedSidecarURL = prepared.committedButUnverifiedSidecarURL
             guard prepared.completed, let installed = prepared.installedSidecar else { return result }

@@ -261,7 +261,9 @@ struct AnalysisAnnotationLayerControls: View {
                                 }
                                 .buttonStyle(.borderless)
                                 .disabled(isReadOnly)
-                                .accessibilityLabel("\(group.visibleCount == 0 ? "Show" : "Hide") \(group.color.displayName) \(group.kind.displayName) layers")
+                                .accessibilityLabel(group.visibleCount == 0
+                                    ? String(localized: "Show \(group.color.displayName) \(group.kind.displayName) layers")
+                                    : String(localized: "Hide \(group.color.displayName) \(group.kind.displayName) layers"))
                             }
                         }
                     }
@@ -405,10 +407,9 @@ struct AnalysisAnnotationList: View {
                                 .foregroundStyle(.secondary)
                                 .labelStyle(.titleAndIcon)
                                 .accessibilityLabel(
-                                    "\(annotation.findingIDs.count) linked "
-                                        + (annotation.findingIDs.count == 1
-                                            ? "finding"
-                                            : "findings")
+                                    annotation.findingIDs.count == 1
+                                        ? String(localized: "\(annotation.findingIDs.count) linked finding")
+                                        : String(localized: "\(annotation.findingIDs.count) linked findings")
                                 )
                         }
 
@@ -442,8 +443,9 @@ struct AnalysisAnnotationList: View {
                     .tag(annotation.id)
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel(
-                        "\(annotation.listName(index: index)), "
-                            + (annotation.isVisible ? "visible" : "hidden")
+                        annotation.isVisible
+                            ? String(localized: "\(annotation.listName(index: index)), visible")
+                            : String(localized: "\(annotation.listName(index: index)), hidden")
                     )
                     .contextMenu {
                         if isMultiSelectedRow {
@@ -1070,7 +1072,9 @@ struct AnalysisTimelineView: View {
                 LabeledContent("Precision", value: item.value.precision.displayName)
                 LabeledContent(
                     "Timezone",
-                    value: item.value.timezoneKnown ? "Known" : "Unknown"
+                    value: item.value.timezoneKnown
+                        ? String(localized: "Known", comment: "Timezone of a timestamp is known")
+                        : String(localized: "Unknown", comment: "Timezone of a timestamp is unknown")
                 )
                 Text(item.sourceDetail)
                     .foregroundStyle(.secondary)
@@ -1408,10 +1412,9 @@ struct AnalysisMapLayersView: View {
                         }
                         if !linkedMapAnnotations.isEmpty {
                             Label(
-                                "\(linkedMapAnnotations.count) linked map "
-                                    + (linkedMapAnnotations.count == 1
-                                        ? "annotation"
-                                        : "annotations"),
+                                linkedMapAnnotations.count == 1
+                                    ? String(localized: "\(linkedMapAnnotations.count) linked map annotation")
+                                    : String(localized: "\(linkedMapAnnotations.count) linked map annotations"),
                                 systemImage: "link"
                             )
                             .font(.caption2)
@@ -1590,10 +1593,9 @@ struct AnalysisMapLayersView: View {
                             .font(.callout.weight(.semibold))
                             .lineLimit(1)
                         Label(
-                            "\(globalAnnotation.photoAnnotationReferences.count) linked photo "
-                                + (globalAnnotation.photoAnnotationReferences.count == 1
-                                    ? "annotation"
-                                    : "annotations"),
+                            globalAnnotation.photoAnnotationReferences.count == 1
+                                ? String(localized: "\(globalAnnotation.photoAnnotationReferences.count) linked photo annotation")
+                                : String(localized: "\(globalAnnotation.photoAnnotationReferences.count) linked photo annotations"),
                             systemImage: "link"
                         )
                         .font(.caption2)
@@ -1694,7 +1696,7 @@ struct AnalysisMapLayersView: View {
            !text.isEmpty {
             return text
         }
-        return "\(annotation.kind.displayName) \(index + 1)"
+        return String(localized: "\(annotation.kind.displayName) \(index + 1)", comment: "Default layer name: annotation kind and its position")
     }
 
     private func icon(for kind: AnalysisMapAnnotationKind) -> String {
@@ -1711,7 +1713,7 @@ struct AnalysisMapLayersView: View {
 struct AnalysisTimestampEditor: View {
     let onSave: (AnalysisTimestampEvidence) -> Void
     let onCancel: () -> Void
-    @State private var title = "Observed time"
+    @State private var title = String(localized: "Observed time")
     @State private var selectedDate = Date()
     @State private var precision: AnalysisTimestampPrecision = .minute
     /// The UTC offset the observed time was stated in; nil while it isn't established.
@@ -1794,14 +1796,14 @@ struct AnalysisTimestampEditor: View {
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
             value: value,
             source: .userEntered,
-            sourceDetail: "Entered in this analysis case"
+            sourceDetail: String(localized: "Entered in this analysis case")
         )
     }
 
     private static func offsetLabel(_ minutes: Int) -> String {
         let sign = minutes < 0 ? "−" : "+"
         let label = String(format: "UTC%@%02d:%02d", sign, abs(minutes) / 60, abs(minutes) % 60)
-        return minutes == macOffsetMinutes ? "\(label) (this Mac)" : label
+        return minutes == macOffsetMinutes ? String(localized: "\(label) (this Mac)", comment: "UTC offset choice that matches this computer's time zone") : label
     }
 }
 
@@ -1845,10 +1847,12 @@ struct AnalysisMetadataNoteEditor: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Add Note") {
                     let trimmed = comment.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let evidence = "Source: \(request.sourceName)\n\(request.field): \(request.value)"
+                    let evidence = String(localized: "Source: \(request.sourceName)\n\(request.field): \(request.value)")
                     onSave(AnalysisObservation(
-                        title: "Metadata: \(request.field)",
-                        note: evidence + (trimmed.isEmpty ? "" : "\n\nComment: \(trimmed)")
+                        title: String(localized: "Metadata: \(request.field)"),
+                        note: trimmed.isEmpty
+                            ? evidence
+                            : String(localized: "\(evidence)\n\nComment: \(trimmed)")
                     ))
                 }
                 .keyboardShortcut(.defaultAction)
@@ -1862,7 +1866,7 @@ struct AnalysisMetadataNoteEditor: View {
 struct AnalysisObservationEditor: View {
     let onSave: (AnalysisObservation) -> Void
     let onCancel: () -> Void
-    @State private var title = "Observation"
+    @State private var title = String(localized: "Observation", comment: "Default title of an investigator note")
     @State private var note = ""
 
     var body: some View {
@@ -2077,7 +2081,12 @@ enum AnalysisMarkupSurface: String {
     case photo
     case map
 
-    var displayName: String { rawValue.capitalized }
+    var displayName: String {
+        switch self {
+        case .photo: String(localized: "Photo", comment: "Analysis markup surface")
+        case .map: String(localized: "Map", comment: "Analysis markup surface")
+        }
+    }
 }
 
 struct AnalysisAnnotationLabelEditorRequest: Identifiable {
@@ -2117,10 +2126,8 @@ struct AnalysisAnnotationLabelEditor: View {
 
             Text(
                 request.surface == .photo
-                    ? "Give this \(request.annotationName.lowercased()) a name so it can be identified "
-                        + "and connected to map evidence."
-                    : "Give this \(request.annotationName.lowercased()) a name so it can be identified "
-                        + "in the map layers and the report."
+                    ? String(localized: "Give this \(request.annotationName.lowercased()) a name so it can be identified and connected to map evidence.")
+                    : String(localized: "Give this \(request.annotationName.lowercased()) a name so it can be identified in the map layers and the report.")
             )
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -2217,8 +2224,7 @@ struct AnalysisCalibrationEditor: View {
                 .font(.headline)
 
             Text(
-                "Enter the real-world length represented by this distance segment. "
-                    + "Other distance annotations will use the same scale."
+                "Enter the real-world length represented by this distance segment. Other distance annotations will use the same scale."
             )
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -2289,27 +2295,27 @@ extension AnalysisAnnotation {
         if kind == .counter {
             let number = counterNumber.map(String.init) ?? "?"
             let label = text.map { " · " + $0 } ?? ""
-            return "\(style.color.displayName) Counter \(number)\(label)"
+            return String(localized: "\(style.color.displayName) Counter \(number)\(label)", comment: "Counter annotation name: colour, \"Counter\", number, optional label")
         }
         if let text = text?.trimmingCharacters(in: .whitespacesAndNewlines),
            !text.isEmpty {
             return text
         }
-        return "\(kind.displayName) \(index + 1)"
+        return String(localized: "\(kind.displayName) \(index + 1)", comment: "Default layer name: annotation kind and its position")
     }
 }
 
 extension AnalysisAnnotationKind {
     var displayName: String {
         switch self {
-        case .line: "Line"
-        case .arrow: "Arrow"
-        case .distance: "Distance"
-        case .rectangle: "Rectangle"
-        case .ellipse: "Ellipse"
-        case .polygon: "Polygon"
-        case .label: "Label"
-        case .counter: "Counter"
+        case .line: String(localized: "Line")
+        case .arrow: String(localized: "Arrow")
+        case .distance: String(localized: "Distance")
+        case .rectangle: String(localized: "Rectangle")
+        case .ellipse: String(localized: "Ellipse")
+        case .polygon: String(localized: "Polygon")
+        case .label: String(localized: "Label", comment: "Photo annotation kind: a text label")
+        case .counter: String(localized: "Counter")
         }
     }
 
@@ -2355,7 +2361,7 @@ struct SourceFactsDetailView: View {
                     }
                 } else if let run, run.status == .failed || run.status == .cancelled {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(run.errorMessage ?? "Analysis was cancelled.")
+                        Text(run.errorMessage ?? String(localized: "Analysis was cancelled."))
                             .font(.callout)
                             .foregroundStyle(.secondary)
                         Button("Run Again", action: onRetry)
@@ -2364,42 +2370,42 @@ struct SourceFactsDetailView: View {
 
                 if let facts {
                     factSection("FILE") {
-                        factRow("Name", facts.filename)
-                        factRow("Bytes", ByteCountFormatter.string(
+                        factRow(String(localized: "Name"), facts.filename)
+                        factRow(String(localized: "Bytes"), ByteCountFormatter.string(
                             fromByteCount: facts.byteCount,
                             countStyle: .file
                         ))
-                        factRow("Container", facts.detectedMIMEType ?? facts.detectedTypeIdentifier ?? "Unknown")
+                        factRow(String(localized: "Container"), facts.detectedMIMEType ?? facts.detectedTypeIdentifier ?? String(localized: "Unknown"))
                         factRow(
-                            "Dimensions",
+                            String(localized: "Dimensions"),
                             dimensions(width: facts.pixelWidth, height: facts.pixelHeight)
                         )
-                        factRow("Bit depth", facts.bitDepth.map(String.init))
-                        factRow("Color", facts.colorProfile)
-                        factRow("Frames", String(facts.frameCount))
-                        factRow("HDR", facts.isHDR ? "Detected" : "Not detected")
+                        factRow(String(localized: "Bit depth"), facts.bitDepth.map(String.init))
+                        factRow(String(localized: "Color"), facts.colorProfile)
+                        factRow(String(localized: "Frames"), String(facts.frameCount))
+                        factRow(String(localized: "HDR"), facts.isHDR ? String(localized: "Detected") : String(localized: "Not detected"))
                     }
 
                     factSection("CAPTURE") {
-                        factRow("Camera", facts.camera)
-                        factRow("Lens", facts.lens)
-                        factRow("Capture time", facts.captureDate)
-                        factRow("Exposure", exposureSummary(facts))
-                        factRow("Software", facts.software)
+                        factRow(String(localized: "Camera"), facts.camera)
+                        factRow(String(localized: "Lens"), facts.lens)
+                        factRow(String(localized: "Capture time"), facts.captureDate)
+                        factRow(String(localized: "Exposure"), exposureSummary(facts))
+                        factRow(String(localized: "Software"), facts.software)
                         if let latitude = facts.latitude, let longitude = facts.longitude {
                             factRow(
-                                "GPS",
+                                String(localized: "GPS"),
                                 String(format: "%.6f, %.6f", latitude, longitude)
                             )
                         }
                     }
 
                     factSection("PROVENANCE") {
-                        factRow("C2PA present", facts.c2pa.isPresent ? "Yes" : "No")
-                        factRow("C2PA validity", facts.c2pa.validity.rawValue.capitalized)
-                        factRow("Signer trust", displayTrust(facts.c2pa.trust))
-                        factRow("Digital source", facts.digitalSourceType?.displayName)
-                        factRow("XMP sidecar", facts.sidecarPath)
+                        factRow(String(localized: "C2PA present"), facts.c2pa.isPresent ? String(localized: "Yes") : String(localized: "No"))
+                        factRow(String(localized: "C2PA validity"), displayValidity(facts.c2pa.validity))
+                        factRow(String(localized: "Signer trust"), displayTrust(facts.c2pa.trust))
+                        factRow(String(localized: "Digital source"), facts.digitalSourceType?.displayName)
+                        factRow(String(localized: "XMP sidecar"), facts.sidecarPath)
                     }
 
                     DisclosureGroup("Raw metadata (\(rawMetadata.count))") {
@@ -2438,7 +2444,7 @@ struct SourceFactsDetailView: View {
     }
 
     private func factSection<Content: View>(
-        _ title: String,
+        _ title: LocalizedStringKey,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -2482,13 +2488,22 @@ struct SourceFactsDetailView: View {
         return values.isEmpty ? nil : values.joined(separator: " · ")
     }
 
+    private func displayValidity(_ validity: C2PAValidityState) -> String {
+        switch validity {
+        case .absent: String(localized: "Absent", comment: "C2PA validity: no manifest")
+        case .valid: String(localized: "Valid", comment: "C2PA validity")
+        case .invalid: String(localized: "Invalid", comment: "C2PA validity")
+        case .unknown: String(localized: "Unknown")
+        }
+    }
+
     private func displayTrust(_ trust: C2PATrustState) -> String {
         switch trust {
-        case .trusted: "Trusted"
-        case .untrusted: "Not trusted"
-        case .notConfigured: "Trust list unavailable"
-        case .notApplicable: "Not applicable"
-        case .unknown: "Unknown"
+        case .trusted: String(localized: "Trusted")
+        case .untrusted: String(localized: "Not trusted")
+        case .notConfigured: String(localized: "Trust list unavailable")
+        case .notApplicable: String(localized: "Not applicable")
+        case .unknown: String(localized: "Unknown")
         }
     }
 }
@@ -2508,8 +2523,8 @@ struct FindingDetailView: View {
                     .font(.headline)
 
                 HStack {
-                    Label(finding.severity.rawValue.capitalized, systemImage: "circle.fill")
-                    Text(finding.evidenceClass.rawValue.displayCase)
+                    Label(Self.severityLabel(finding.severity), systemImage: "circle.fill")
+                    Text(Self.evidenceClassLabel(finding.evidenceClass))
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -2543,7 +2558,7 @@ struct FindingDetailView: View {
                 )
                 .help("Controls this finding's inclusion in a future analysis report")
 
-                Text("Analyzer \(finding.analyzerID) v\(finding.analyzerVersion) · \(finding.sourceRepresentation.rawValue.displayCase)")
+                Text("Analyzer \(finding.analyzerID) v\(finding.analyzerVersion) · \(Self.inputRepresentationLabel(finding.sourceRepresentation))")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .textSelection(.enabled)
@@ -2630,8 +2645,34 @@ struct FindingDetailView: View {
         .accessibilityLabel("Linked photo annotations")
     }
 
+    private static func severityLabel(_ severity: AnalysisFindingSeverity) -> String {
+        switch severity {
+        case .informational: String(localized: "Informational", comment: "Analysis finding severity")
+        case .notable: String(localized: "Notable", comment: "Analysis finding severity")
+        case .caution: String(localized: "Caution", comment: "Analysis finding severity")
+        }
+    }
+
+    private static func evidenceClassLabel(_ evidenceClass: AnalysisEvidenceClass) -> String {
+        switch evidenceClass {
+        case .fact: String(localized: "Fact", comment: "Analysis evidence class")
+        case .derivedObservation: String(localized: "Derived Observation", comment: "Analysis evidence class")
+        case .heuristic: String(localized: "Heuristic", comment: "Analysis evidence class")
+        case .userAssertion: String(localized: "User Assertion", comment: "Analysis evidence class")
+        case .unavailable: String(localized: "Unavailable", comment: "Analysis evidence class")
+        }
+    }
+
+    private static func inputRepresentationLabel(_ representation: AnalysisInputRepresentation) -> String {
+        switch representation {
+        case .originalBytes: String(localized: "Original Bytes", comment: "Analysis input: the file's raw bytes")
+        case .decodedOriginal: String(localized: "Decoded Original", comment: "Analysis input")
+        case .developedRendering: String(localized: "Developed Rendering", comment: "Analysis input")
+        }
+    }
+
     private func detailSection(
-        _ title: String,
+        _ title: LocalizedStringKey,
         _ value: String,
         monospaced: Bool = false
     ) -> some View {

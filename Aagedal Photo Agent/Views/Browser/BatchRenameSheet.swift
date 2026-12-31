@@ -9,9 +9,9 @@ enum BatchRenameExecutionQuiescenceError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .faceScan(let detail):
-            "Face-data writer could not be stopped safely: \(detail)"
+            String(localized: "Face-data writer could not be stopped safely: \(detail)")
         case .analysis(let detail):
-            "Analysis writer could not be stopped safely: \(detail)"
+            String(localized: "Analysis writer could not be stopped safely: \(detail)")
         }
     }
 }
@@ -225,7 +225,7 @@ final class BatchRenameSheetSession {
             requiresFreshSnapshotAfterFailure = false
             rebuildPlan()
         } catch is CancellationError {
-            snapshotError = "Planning was cancelled."
+            snapshotError = String(localized: "Planning was cancelled.")
         } catch {
             snapshotError = error.localizedDescription
         }
@@ -261,9 +261,9 @@ final class BatchRenameSheetSession {
         let flushOutcome = await DevelopVersionFlushCoordinator.shared.flush(.imageNavigation)
         if Task.isCancelled || flushOutcome != .succeeded {
             if case .failed(let message) = flushOutcome {
-                executionGuardError = "Named Develop changes could not be saved before rename: \(message)"
+                executionGuardError = String(localized: "Named Develop changes could not be saved before rename: \(message)")
             } else {
-                executionGuardError = "Rename was cancelled before any files were moved."
+                executionGuardError = String(localized: "Rename was cancelled before any files were moved.")
             }
             do {
                 try await executionQuiescence.complete(.abortedBeforeExecution)
@@ -282,7 +282,7 @@ final class BatchRenameSheetSession {
         do {
             reservation = try MCPProcessReservation.acquireFolder(request.folderURL)
         } catch {
-            executionGuardError = "This folder is busy with another task, such as a face scan or metadata save. When it finishes, refresh the preview and try again."
+            executionGuardError = String(localized: "This folder is busy with another task, such as a face scan or metadata save. When it finishes, refresh the preview and try again.")
             do {
                 try await executionQuiescence.complete(.abortedBeforeExecution)
             } catch {
@@ -428,7 +428,7 @@ final class BatchRenameSheetSession {
             return description
         }
         return error.localizedDescription.isEmpty
-            ? "The rename safety barrier could not complete."
+            ? String(localized: "The rename safety barrier could not complete.")
             : error.localizedDescription
     }
 }
@@ -449,9 +449,9 @@ struct BatchRenameSheet: View {
 
         var title: String {
             switch self {
-            case .save: "Save Rename Recipe"
-            case .duplicate: "Duplicate Rename Recipe"
-            case .rename: "Rename Recipe"
+            case .save: String(localized: "Save Rename Recipe")
+            case .duplicate: String(localized: "Duplicate Rename Recipe")
+            case .rename: String(localized: "Rename Recipe")
             }
         }
     }
@@ -500,7 +500,7 @@ struct BatchRenameSheet: View {
         }
         .onDisappear { executionTask?.cancel() }
         .alert(
-            recipeNamePrompt?.title ?? "Rename Recipe",
+            recipeNamePrompt?.title ?? String(localized: "Rename Recipe"),
             isPresented: Binding(
                 get: { recipeNamePrompt != nil },
                 set: { if !$0 { recipeNamePrompt = nil } }
@@ -508,7 +508,7 @@ struct BatchRenameSheet: View {
         ) {
             TextField("Recipe name", text: $proposedRecipeName)
             Button("Cancel", role: .cancel) { recipeNamePrompt = nil }
-            Button(recipeNamePrompt == .rename ? "Rename" : "Save") {
+            Button(recipeNamePrompt == .rename ? String(localized: "Rename") : String(localized: "Save")) {
                 performRecipeNameAction()
             }
             .disabled(proposedRecipeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -516,7 +516,7 @@ struct BatchRenameSheet: View {
             Text("Recipe names are unique. Presets contain filename rules only.")
         }
         .confirmationDialog(
-            "Delete \(selectedPreset?.name ?? "this rename recipe")?",
+            "Delete \(selectedPreset?.name ?? String(localized: "this rename recipe"))?",
             isPresented: $confirmsRecipeDelete,
             titleVisibility: .visible
         ) {
@@ -531,16 +531,18 @@ struct BatchRenameSheet: View {
         )) {
             Button("OK", role: .cancel) { recipeLibrary.errorMessage = nil }
         } message: {
-            Text(recipeLibrary.errorMessage ?? "Unknown error")
+            Text(recipeLibrary.errorMessage ?? String(localized: "Unknown error"))
         }
     }
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.request.items.count == 1 ? "Rename File" : "Batch Rename")
+                Text(session.request.items.count == 1 ? String(localized: "Rename File") : String(localized: "Batch Rename"))
                     .font(.title2.weight(.semibold))
-                Text("\(session.request.items.count) selected \(session.request.items.count == 1 ? "file" : "files") · recipe order follows the visible browser sort")
+                Text(session.request.items.count == 1
+                    ? String(localized: "1 selected file · recipe order follows the visible browser sort")
+                    : String(localized: "\(session.request.items.count) selected files · recipe order follows the visible browser sort"))
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -552,11 +554,13 @@ struct BatchRenameSheet: View {
             } else if session.isPlanning {
                 ProgressView()
                     .controlSize(.small)
-                Text(session.plan == nil ? "Building preview…" : "Updating preview…")
+                Text(session.plan == nil ? String(localized: "Building preview…") : String(localized: "Updating preview…"))
                     .foregroundStyle(.secondary)
             } else if let environment = session.environment {
                 Label(
-                    environment.caseSensitivity == .caseSensitive ? "Case-sensitive volume" : "Case-insensitive volume",
+                    environment.caseSensitivity == .caseSensitive
+                        ? String(localized: "Case-sensitive volume")
+                        : String(localized: "Case-insensitive volume"),
                     systemImage: "externaldrive"
                 )
                 .font(.caption)
@@ -596,7 +600,7 @@ struct BatchRenameSheet: View {
                     Button("Update Saved Recipe") { updateSelectedRecipe() }
                         .disabled(selectedPreset == nil)
                     Button("Duplicate…") {
-                        proposedRecipeName = selectedPreset.map { "\($0.name) Copy" } ?? ""
+                        proposedRecipeName = selectedPreset.map { String(localized: "\($0.name) Copy", comment: "Default name for a duplicated rename recipe") } ?? ""
                         recipeNamePrompt = .duplicate
                     }
                     .disabled(selectedPreset == nil)
@@ -747,7 +751,7 @@ struct BatchRenameSheet: View {
         .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func sequenceField(_ title: String, value: Binding<Int>) -> some View {
+    private func sequenceField(_ title: LocalizedStringKey, value: Binding<Int>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.caption)
@@ -790,8 +794,8 @@ struct BatchRenameSheet: View {
                     Spacer()
                     ProgressView(
                         session.isPreparing
-                            ? "Inspecting current filenames and associated files…"
-                            : "Building rename preview…"
+                            ? String(localized: "Inspecting current filenames and associated files…")
+                            : String(localized: "Building rename preview…")
                     )
                     Spacer()
                 }
@@ -893,7 +897,7 @@ struct BatchRenameSheet: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 12) {
                         ForEach(artifacts, id: \.identifier) { artifact in
-                            Text("\(artifact.displayName): \(artifact.presentCount) present, \(artifact.renamedCount) move")
+                            Text("\(RenameArtifactRegistry.localizedDisplayName(identifier: artifact.identifier, fallback: artifact.displayName)): \(artifact.presentCount) present, \(artifact.renamedCount) move")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -946,9 +950,9 @@ struct BatchRenameSheet: View {
 
     private static func subsystemLabel(_ subsystem: RenameReassociationIssue.Subsystem) -> String {
         switch subsystem {
-        case .faceData: return "Face data"
-        case .imageAnalysis: return "Image analysis"
-        case .voiceMemoCompanion: return "Voice memo link"
+        case .faceData: return String(localized: "Face data")
+        case .imageAnalysis: return String(localized: "Image analysis")
+        case .voiceMemoCompanion: return String(localized: "Voice memo link")
         }
     }
 
@@ -991,7 +995,7 @@ struct BatchRenameSheet: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button(session.isExecuting ? "Cancel Rename" : "Close") {
+            Button(session.isExecuting ? String(localized: "Cancel Rename") : String(localized: "Close")) {
                 if session.isExecuting {
                     executionTask?.cancel()
                 } else {
@@ -1023,17 +1027,17 @@ struct BatchRenameSheet: View {
     }
 
     private func statusText(_ row: BatchRenamePreviewRow) -> String {
-        if row.blockingIssueCount > 0 { return "Blocked (\(row.blockingIssueCount))" }
-        if row.warningIssueCount > 0 { return "Warning (\(row.warningIssueCount))" }
+        if row.blockingIssueCount > 0 { return String(localized: "Blocked (\(row.blockingIssueCount))") }
+        if row.warningIssueCount > 0 { return String(localized: "Warning (\(row.warningIssueCount))") }
         switch row.disposition {
-        case .rename: return "Rename"
-        case .unchanged: return "Unchanged"
-        case .skipped: return "Skipped"
-        case .blocked: return "Blocked"
+        case .rename: return String(localized: "Rename", comment: "Rename preview status: the file will be renamed")
+        case .unchanged: return String(localized: "Unchanged")
+        case .skipped: return String(localized: "Skipped")
+        case .blocked: return String(localized: "Blocked")
         }
     }
 
-    private func summaryBadge(_ text: String, color: Color) -> some View {
+    private func summaryBadge(_ text: LocalizedStringKey, color: Color) -> some View {
         Text(text)
             .font(.caption.weight(.medium))
             .foregroundStyle(color)
@@ -1110,7 +1114,7 @@ struct BatchRenameSheet: View {
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.message = "Choose a versioned rename-recipe JSON file."
+        panel.message = String(localized: "Choose a versioned rename-recipe JSON file.")
         guard panel.runModal() == .OK, let source = panel.url else { return }
         Task {
             if let preset = await recipeLibrary.importPreset(from: source) {
@@ -1125,7 +1129,7 @@ struct BatchRenameSheet: View {
         panel.allowedContentTypes = [.json]
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = "\(safeFilename(preset.name)).rename-recipe.json"
-        panel.message = "Export a portable rename recipe. Existing files are not overwritten."
+        panel.message = String(localized: "Export a portable rename recipe. Existing files are not overwritten.")
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         Task { await recipeLibrary.export(id: preset.id, to: destination) }
     }
@@ -1140,19 +1144,19 @@ struct BatchRenameSheet: View {
 
     private func metadataFieldName(_ field: BatchRenameMetadataField) -> String {
         switch field {
-        case .title: "Title"
-        case .creator: "Creator"
-        case .creatorJobTitle: "Creator job title"
-        case .jobID: "Job ID"
-        case .event: "Event"
-        case .city: "City"
-        case .country: "Country"
-        case .countryCode: "Country code"
-        case .cameraMake: "Camera make"
-        case .cameraModel: "Camera model"
-        case .cameraSerial: "Camera serial"
-        case .rating: "Rating"
-        case .colorLabel: "Color label"
+        case .title: String(localized: "Title")
+        case .creator: String(localized: "Creator")
+        case .creatorJobTitle: String(localized: "Creator job title")
+        case .jobID: String(localized: "Job ID")
+        case .event: String(localized: "Event")
+        case .city: String(localized: "City")
+        case .country: String(localized: "Country")
+        case .countryCode: String(localized: "Country code")
+        case .cameraMake: String(localized: "Camera make")
+        case .cameraModel: String(localized: "Camera model")
+        case .cameraSerial: String(localized: "Camera serial")
+        case .rating: String(localized: "Rating")
+        case .colorLabel: String(localized: "Color label")
         }
     }
 }

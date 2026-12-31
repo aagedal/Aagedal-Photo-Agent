@@ -25,11 +25,11 @@ struct ActivityHistoryButton: View {
     private var activeTaskSummaries: [String] {
         var summaries: [String] = []
         if faceViewModel.isScanning {
-            let title = faceViewModel.scanningOnlyJerseyNumbers ? "Jersey Scan" : faceViewModel.scanningIncludesJerseyNumbers ? "Face & Jersey Scan" : "Face Scan"
+            let title = faceViewModel.scanningOnlyJerseyNumbers ? String(localized: "Jersey Scan") : faceViewModel.scanningIncludesJerseyNumbers ? String(localized: "Face & Jersey Scan") : String(localized: "Face Scan")
             summaries.append("\(title) \(faceViewModel.scanProgress)")
         }
         if transcriptionModel.isRunning {
-            summaries.append("Transcribing \(transcriptionModel.savedDraftImageURLs.count)/\(transcriptionModel.activeImageURLs.count)")
+            summaries.append(String(localized: "Transcribing \(transcriptionModel.savedDraftImageURLs.count)/\(transcriptionModel.activeImageURLs.count)"))
         }
         for pane in activeAutoDraftPanes {
             if let progress = pane.autoDevelopBatchProgress {
@@ -49,7 +49,7 @@ struct ActivityHistoryButton: View {
                     if summaries.count > 1 {
                         Label("\(summaries.count) Active Tasks", systemImage: "arrow.trianglehead.2.clockwise.rotate.90")
                     } else if faceViewModel.isScanning {
-                        let title = faceViewModel.scanningOnlyJerseyNumbers ? "Jersey Scan" : faceViewModel.scanningIncludesJerseyNumbers ? "Face & Jersey Scan" : "Face Scan"
+                        let title = faceViewModel.scanningOnlyJerseyNumbers ? String(localized: "Jersey Scan") : faceViewModel.scanningIncludesJerseyNumbers ? String(localized: "Face & Jersey Scan") : String(localized: "Face Scan")
                         Label("\(title) \(faceViewModel.scanProgress)", systemImage: "viewfinder")
                     } else if transcriptionModel.isRunning {
                         Label("Transcribing \(transcriptionModel.savedDraftImageURLs.count)/\(transcriptionModel.activeImageURLs.count)", systemImage: "waveform")
@@ -161,6 +161,17 @@ struct ActivityHistoryView: View {
         case autoDrafts = "Auto Draft"
         case transcriptions = "Transcriptions"
         var id: String { rawValue }
+
+        var displayName: String {
+            switch self {
+            case .all: String(localized: "All", comment: "Activity history filter: show every kind of activity")
+            case .imports: String(localized: "Imports")
+            case .uploads: String(localized: "Uploads")
+            case .faceScans: String(localized: "Face Scans")
+            case .autoDrafts: String(localized: "Auto Draft")
+            case .transcriptions: String(localized: "Transcriptions")
+            }
+        }
     }
     @State private var filter: Filter = .all
     @State private var expanded: Set<UUID> = []
@@ -227,7 +238,7 @@ struct ActivityHistoryView: View {
                 .help("Remove all import, upload, face scan and transcription records")
             }
             Picker("", selection: $filter) {
-                ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(Filter.allCases) { Text($0.displayName).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -425,7 +436,7 @@ struct ActivityHistoryView: View {
         )) {
             Button("OK", role: .cancel) { receiptLibrary.error = nil }
         } message: {
-            Text(receiptLibrary.error?.localizedDescription ?? "Unknown error")
+            Text(receiptLibrary.error?.localizedDescription ?? String(localized: "Unknown error"))
         }
         .alert("Delivery Workflow Error", isPresented: Binding(
             get: { workflowActivity.error != nil },
@@ -433,7 +444,7 @@ struct ActivityHistoryView: View {
         )) {
             Button("OK", role: .cancel) { workflowActivity.error = nil }
         } message: {
-            Text(workflowActivity.error?.localizedDescription ?? "Saved delivery workflows are unavailable.")
+            Text(workflowActivity.error?.localizedDescription ?? String(localized: "Saved delivery workflows are unavailable."))
         }
     }
 
@@ -446,7 +457,7 @@ struct ActivityHistoryView: View {
         panel.allowedContentTypes = [.plainText]
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = "Delivery-\(receipt.id.uuidString.lowercased()).txt"
-        panel.message = "Export a privacy-preserving receipt summary. Existing files are not overwritten."
+        panel.message = String(localized: "Export a privacy-preserving receipt summary. Existing files are not overwritten.")
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         Task { await receiptLibrary.exportSummary(id: receipt.id, to: destination) }
     }
@@ -675,7 +686,7 @@ private struct DeliveryReceiptRow: View {
                             Text("·")
                             Text(receiptStatus.title)
                             if receipt.warningCount > 0 {
-                                Text("· \(receipt.warningCount) accepted warning\(receipt.warningCount == 1 ? "" : "s")")
+                                Text(receipt.warningCount == 1 ? String(localized: "· 1 accepted warning") : String(localized: "· \(receipt.warningCount) accepted warnings"))
                             }
                         }
                         .font(.caption2)
@@ -748,7 +759,7 @@ private struct DeliveryReceiptDetailView: View {
                 safeFact("Destination", detail.destinationPath)
                 safeFact(
                     "Transport",
-                    detail.transportSecurity?.evidenceDescription ?? "Legacy receipt — not recorded"
+                    detail.transportSecurity?.evidenceDescription ?? String(localized: "Legacy receipt — not recorded")
                 )
                 safeFact("Voice memos", detail.voiceMemoDeliveryPolicy.title)
                 safeFact("Started", Self.dateFormatter.string(from: detail.startedAt))
@@ -781,7 +792,7 @@ private struct DeliveryReceiptDetailView: View {
     }
 
     @ViewBuilder
-    private func safeFact(_ label: String, _ value: String) -> some View {
+    private func safeFact(_ label: LocalizedStringKey, _ value: String) -> some View {
         GridRow {
             Text(label)
                 .foregroundStyle(.secondary)
@@ -832,10 +843,10 @@ private struct DeliveryReceiptEvidenceRow: View {
 
     private var metadataTitle: String {
         switch item.metadataOutcome {
-        case .notPerformed: "not performed"
-        case .verified: "verified"
-        case .verifiedWithWarnings: "verified with warnings"
-        case .failed: "failed"
+        case .notPerformed: String(localized: "not performed")
+        case .verified: String(localized: "verified")
+        case .verifiedWithWarnings: String(localized: "verified with warnings")
+        case .failed: String(localized: "failed")
         }
     }
 
@@ -845,9 +856,9 @@ private struct DeliveryReceiptEvidenceRow: View {
 
     private func uploadTitle(_ acknowledgement: DeliveryUploadAcknowledgement) -> String {
         switch acknowledgement.status {
-        case .notAttempted: "not attempted"
-        case .protocolAcknowledged: "protocol acknowledged"
-        case .rejected: "rejected"
+        case .notAttempted: String(localized: "not attempted")
+        case .protocolAcknowledged: String(localized: "protocol acknowledged")
+        case .rejected: String(localized: "rejected")
         }
     }
 
@@ -857,11 +868,11 @@ private struct DeliveryReceiptEvidenceRow: View {
 
     private func remoteTitle(_ acknowledgement: DeliveryRemoteStatAcknowledgement) -> String {
         switch acknowledgement.status {
-        case .notRequested: "not requested"
-        case .unavailable: "unavailable"
-        case .matchesDeliveredByteSize: "matches delivered size"
-        case .doesNotMatchDeliveredByteSize: "does not match delivered size"
-        case .notVisibleAfterUpload: "sent, not visible on the server (drop box or hot folder)"
+        case .notRequested: String(localized: "not requested")
+        case .unavailable: String(localized: "unavailable")
+        case .matchesDeliveredByteSize: String(localized: "matches delivered size")
+        case .doesNotMatchDeliveredByteSize: String(localized: "does not match delivered size")
+        case .notVisibleAfterUpload: String(localized: "sent, not visible on the server (drop box or hot folder)")
         }
     }
 
@@ -1011,7 +1022,7 @@ private struct ActivityEntryRow: View {
                     .padding(.leading, 28)
                     .padding(.top, 2)
                 if let omitted = entry.omittedSuccessfulFileCount, omitted > 0 {
-                    Text("\(omitted) more successful file\(omitted == 1 ? "" : "s") not listed")
+                    Text(omitted == 1 ? String(localized: "1 more successful file not listed") : String(localized: "\(omitted) more successful files not listed"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .padding(.leading, 28)
@@ -1125,16 +1136,16 @@ private struct ActiveFaceScanRow: View {
 
     private var titleText: String {
         if viewModel.scanningOnlyJerseyNumbers {
-            return viewModel.isCancellingScan ? "Cancelling jersey scan…" : "Scanning jerseys"
+            return viewModel.isCancellingScan ? String(localized: "Cancelling jersey scan…") : String(localized: "Scanning jerseys")
         }
         if viewModel.isCancellingScan {
             return viewModel.scanningIncludesJerseyNumbers
-                ? "Cancelling face & jersey scan…"
-                : "Cancelling face scan…"
+                ? String(localized: "Cancelling face & jersey scan…")
+                : String(localized: "Cancelling face scan…")
         }
         return viewModel.scanningIncludesJerseyNumbers
-            ? "Scanning faces & jerseys"
-            : "Scanning faces"
+            ? String(localized: "Scanning faces & jerseys")
+            : String(localized: "Scanning faces")
     }
 
     var body: some View {
@@ -1191,7 +1202,7 @@ private struct ActivityFileTable: View {
                         .truncationMode(.middle)
                         .foregroundStyle(file.succeeded ? .primary : .secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(kind == .transcription ? file.statusDetail ?? (file.succeeded ? "Transcript saved" : "No transcript saved") : file.statusDetail ?? displayDestination(file.destination))
+                    Text(kind == .transcription ? file.statusDetail ?? (file.succeeded ? String(localized: "Transcript saved") : String(localized: "No transcript saved")) : file.statusDetail ?? displayDestination(file.destination))
                         .lineLimit(kind == .transcription || file.statusDetail != nil ? nil : 1)
                         .help(file.statusDetail ?? "")
                         .truncationMode(.head)

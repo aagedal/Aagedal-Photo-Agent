@@ -19,20 +19,20 @@ enum MetadataWritePreset: String, CaseIterable, Identifiable, Sendable {
 
     var displayName: String {
         switch self {
-        case .simple: return "Simple"
-        case .professional: return "Professional"
-        case .custom: return "Custom"
+        case .simple: return String(localized: "Simple")
+        case .professional: return String(localized: "Professional")
+        case .custom: return String(localized: "Custom")
         }
     }
 
     var summary: String {
         switch self {
         case .simple:
-            return "Write metadata into the image file, including C2PA-protected files. RAW still uses an XMP sidecar."
+            return String(localized: "Write metadata into the image file, including C2PA-protected files. RAW still uses an XMP sidecar.")
         case .professional:
-            return "Sidecar for RAW and C2PA files. Write into the image file for everything else, like Photo Mechanic."
+            return String(localized: "Sidecar for RAW and C2PA files. Write into the image file for everything else, like Photo Mechanic.")
         case .custom:
-            return "Choose where each kind of file is written, below."
+            return String(localized: "Choose where each kind of file is written, below.")
         }
     }
 

@@ -21,9 +21,9 @@ nonisolated enum AdobeDNGConverterError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notInstalled:
-            return "Adobe DNG Converter is not installed. Download and install the free converter from Adobe, then try again."
+            return String(localized: "Adobe DNG Converter is not installed. Download and install the free converter from Adobe, then try again.")
         case .noOutput(let filename):
-            return "Adobe DNG Converter completed without creating \(filename)."
+            return String(localized: "Adobe DNG Converter completed without creating \(filename).")
         }
     }
 }

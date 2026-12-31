@@ -253,7 +253,7 @@ nonisolated private enum KnownPeopleArchiveProcess {
         NSError(
             domain: "KnownPeopleService",
             code: Int(status),
-            userInfo: [NSLocalizedDescriptionKey: "The Known People archive command failed."]
+            userInfo: [NSLocalizedDescriptionKey: String(localized: "The Known People archive command failed.")]
         )
     }
 }
@@ -682,8 +682,8 @@ actor KnownPeopleArchiveService {
             guard candidates.count == 1, let candidate = candidates.first else {
                 throw NSError(domain: "KnownPeopleService", code: candidates.isEmpty ? 3 : 4, userInfo: [
                     NSLocalizedDescriptionKey: candidates.isEmpty
-                        ? "Invalid archive: missing people.json"
-                        : "Invalid archive: multiple folders contain people.json"
+                        ? String(localized: "Invalid archive: missing people.json")
+                        : String(localized: "Invalid archive: multiple folders contain people.json")
                 ])
             }
             extractedDirectory = candidate
@@ -907,7 +907,7 @@ private enum KnownPeopleEmbeddingMigrationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .backupDoesNotMatch(let relativePath):
-            return "The Known People backup could not be verified at \(relativePath)."
+            return String(localized: "The Known People backup could not be verified at \(relativePath).")
         }
     }
 }
@@ -1153,7 +1153,7 @@ final class KnownPeopleService {
 
     private func importBusyError() -> NSError {
         NSError(domain: "KnownPeopleService", code: 11, userInfo: [
-            NSLocalizedDescriptionKey: "A Known People update is in progress. Try again when it finishes."
+            NSLocalizedDescriptionKey: String(localized: "A Known People update is in progress. Try again when it finishes.")
         ])
     }
 
@@ -2260,7 +2260,7 @@ final class KnownPeopleService {
         _ = loadDatabase()
         guard peopleIndex[person.id] != nil else {
             throw NSError(domain: "KnownPeopleService", code: 10,
-                          userInfo: [NSLocalizedDescriptionKey: "Person not found: \(person.name)"])
+                          userInfo: [NSLocalizedDescriptionKey: String(localized: "Person not found: \(person.name)")])
         }
 
         try mutatePerson(id: person.id) { existing in
@@ -2302,7 +2302,7 @@ final class KnownPeopleService {
         try await persistPersonEditInBackground(id: personID) { current in
             guard current.embeddings.contains(where: { $0.id == embeddingID }) else {
                 throw NSError(domain: "KnownPeopleService", code: 10,
-                    userInfo: [NSLocalizedDescriptionKey: "The selected face sample no longer exists."])
+                    userInfo: [NSLocalizedDescriptionKey: String(localized: "The selected face sample no longer exists.")])
             }
             current.representativeThumbnailID = embeddingID
         }
@@ -2319,7 +2319,7 @@ final class KnownPeopleService {
         try await prepareLegacyDatabaseForBackgroundMutation(expectedStorageRevision: revision)
         guard var current = durablePerson(byID: id) else {
             throw NSError(domain: "KnownPeopleService", code: 10,
-                userInfo: [NSLocalizedDescriptionKey: "Person no longer exists."])
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "Person no longer exists.")])
         }
         let originalName = current.name
         try edit(&current)
@@ -2444,7 +2444,7 @@ final class KnownPeopleService {
         try requireLocalWriteAdmission(to: personFileURL(for: personID))
         guard person(byID: personID) != nil else {
             throw NSError(domain: "KnownPeopleService", code: 10,
-                          userInfo: [NSLocalizedDescriptionKey: "Person not found with ID: \(personID)"])
+                          userInfo: [NSLocalizedDescriptionKey: String(localized: "Person not found with ID: \(personID.uuidString)")])
         }
 
         if let thumbData = thumbnailData {
@@ -2558,7 +2558,7 @@ final class KnownPeopleService {
             // Admission may suspend behind another edit. Merge into the latest durable cache.
             guard let current = self.durablePerson(byID: existing.id) else {
                 throw NSError(domain: "KnownPeopleService", code: 10,
-                    userInfo: [NSLocalizedDescriptionKey: "Person no longer exists."])
+                    userInfo: [NSLocalizedDescriptionKey: String(localized: "Person no longer exists.")])
             }
             person = current
             addedToExisting = true
@@ -2624,7 +2624,7 @@ final class KnownPeopleService {
     func addEmbeddingsDeduped(_ embeddings: [PersonEmbedding], toPersonID personID: UUID, embeddingThumbnails: [UUID: Data] = [:]) throws {
         guard person(byID: personID) != nil else {
             throw NSError(domain: "KnownPeopleService", code: 10,
-                          userInfo: [NSLocalizedDescriptionKey: "Person not found with ID: \(personID)"])
+                          userInfo: [NSLocalizedDescriptionKey: String(localized: "Person not found with ID: \(personID.uuidString)")])
         }
 
         // Admission must precede the person write: a later busy thumbnail error
@@ -3947,7 +3947,7 @@ final class KnownPeopleService {
         if let localized = error as? any LocalizedError,
            let description = localized.errorDescription { return description }
         if let failure = error as? KnownPeopleLocalStoreSnapshotFailure {
-            return "Known People local snapshot preparation failed (\(failure))."
+            return String(localized: "Known People local snapshot preparation failed (\(String(describing: failure))).")
         }
         return error.localizedDescription
     }

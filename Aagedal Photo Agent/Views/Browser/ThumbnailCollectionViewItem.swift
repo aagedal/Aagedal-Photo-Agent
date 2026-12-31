@@ -78,7 +78,7 @@ final class ThumbnailCollectionViewItem: NSCollectionViewItem {
         thumbnailView.setAccessibilityRole(.button)
         thumbnailView.setAccessibilityLabel(imageFile.filename)
         thumbnailView.setAccessibilityHelp(
-            "Rating \(imageFile.starRating.rawValue) of 5, \(imageFile.colorLabel.displayName) label. Use arrow keys to navigate, Space to open Full Screen, and Return to open in the default app."
+            String(localized: "Rating \(imageFile.starRating.rawValue) of 5, \(imageFile.colorLabel.displayName) label. Use arrow keys to navigate, Space to open Full Screen, and Return to open in the default app.")
         )
 
         thumbnailLoadTask?.cancel()

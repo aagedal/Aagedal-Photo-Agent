@@ -23,9 +23,9 @@ final class MCPNativeFaceScanReviewModel {
         case sessionWithdrawn, modelChanged, operationInProgress
         var errorDescription: String? {
             switch self {
-            case .sessionWithdrawn: "The native review was dismissed. Prepare a new review."
-            case .modelChanged: "Face model readiness changed. Prepare a new review after the model is available."
-            case .operationInProgress: "Wait for the retained face scan to finish before preparing another review."
+            case .sessionWithdrawn: String(localized: "The native review was dismissed. Prepare a new review.")
+            case .modelChanged: String(localized: "Face model readiness changed. Prepare a new review after the model is available.")
+            case .operationInProgress: String(localized: "Wait for the retained face scan to finish before preparing another review.")
             }
         }
     }
@@ -159,7 +159,7 @@ final class MCPNativeFaceScanReviewModel {
         guard canStart, let review else { return }
         let current = generation
         guard !Task.isCancelled else { dismiss(); return }
-        isRunning = true; message = "Admitting the reviewed face scan…"
+        isRunning = true; message = String(localized: "Admitting the reviewed face scan…")
         defer { isRunning = false }
         do {
             let service = self.service, scan = acknowledgesScan, reset = acknowledgesReset
@@ -173,11 +173,11 @@ final class MCPNativeFaceScanReviewModel {
             // Preserve the exact ID even if dismissal occurred during admission, so
             // cancellation can target the retained task rather than another slot.
             operation = admitted
-            if current == generation { message = "Face scan running. Cancellation preserves already committed effects." }
+            if current == generation { message = String(localized: "Face scan running. Cancellation preserves already committed effects.") }
             let completed = try await operations.waitForCompletion(admitted.id)
             guard current == generation else { return }
             operation = completed
-            message = "Loading the completed face scan receipt…"
+            message = String(localized: "Loading the completed face scan receipt…")
             let readReceipt = self.readReceipt, operations = self.operations
             let retainedReceipt = try await worker.run {
                 guard let retainedReceipt = try readReceipt(completed.id) else {
@@ -194,9 +194,9 @@ final class MCPNativeFaceScanReviewModel {
             guard current == generation else { return }
             self.review = nil; session.withdraw(); service.revokeAll()
             if operation?.isTerminal == true {
-                message = "The face scan has finished, but its receipt could not be loaded: \(error.localizedDescription). Inspect retained operation history before retrying."
+                message = String(localized: "The face scan has finished, but its receipt could not be loaded: \(error.localizedDescription). Inspect retained operation history before retrying.")
             } else {
-                message = "Face scan stopped or could not be admitted: \(error.localizedDescription). Inspect retained receipts before retrying."
+                message = String(localized: "Face scan stopped or could not be admitted: \(error.localizedDescription). Inspect retained receipts before retrying.")
             }
         }
     }
@@ -207,10 +207,10 @@ final class MCPNativeFaceScanReviewModel {
         do {
             _ = try await operations.requestCancellation(operation.id)
             guard current == generation, self.operation?.isTerminal == false else { return }
-            message = "Cancellation requested. Waiting for the retained scanner to finish."
+            message = String(localized: "Cancellation requested. Waiting for the retained scanner to finish.")
         } catch {
             guard current == generation, self.operation?.isTerminal == false else { return }
-            message = "Cancellation could not be recorded: \(error.localizedDescription). The scan may still be running."
+            message = String(localized: "Cancellation could not be recorded: \(error.localizedDescription). The scan may still be running.")
         }
     }
 
@@ -222,10 +222,10 @@ final class MCPNativeFaceScanReviewModel {
 
     private static func completionMessage(_ outcome: AutomationOperationRegistry.Outcome?) -> String {
         switch outcome {
-        case .verified: "Face scan completed. The retained receipt records committed effects."
-        case .cancelled: "Face scan cancelled before committed effects."
-        case .recoveryRequired, .partialUncertain: "Face scan requires review. Preserve the receipt and inspect saved face data before another scan."
-        default: "Face scan did not complete successfully. Inspect the retained receipt before another scan."
+        case .verified: String(localized: "Face scan completed. The retained receipt records committed effects.")
+        case .cancelled: String(localized: "Face scan cancelled before committed effects.")
+        case .recoveryRequired, .partialUncertain: String(localized: "Face scan requires review. Preserve the receipt and inspect saved face data before another scan.")
+        default: String(localized: "Face scan did not complete successfully. Inspect the retained receipt before another scan.")
         }
     }
 }

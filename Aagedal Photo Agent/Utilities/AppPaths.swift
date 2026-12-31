@@ -14,7 +14,7 @@ nonisolated enum AppPathsICloudOverride {
 /// strand the change there once iCloud returns, so such writes are refused with this error.
 nonisolated struct ICloudStorageUnavailableError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
-        "iCloud Drive is unavailable — changes can't be saved until it's back."
+        String(localized: "iCloud Drive is unavailable — changes can't be saved until it's back.")
     }
 }
 

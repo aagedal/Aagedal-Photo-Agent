@@ -48,19 +48,19 @@ nonisolated enum RAWArchiveTransactionFailure: Error, Equatable, LocalizedError,
     var errorDescription: String? {
         switch self {
         case .invalidFileExtension:
-            return "The RAW archive format has an invalid filename extension."
+            return String(localized: "The RAW archive format has an invalid filename extension.")
         case .invalidSourceSidecar(let path):
-            return "The source XMP sidecar is not a safe regular file and was left untouched: \(path)"
+            return String(localized: "The source XMP sidecar is not a safe regular file and was left untouched: \(path)")
         case .invalidRenderedArtifact(let path):
-            return "The RAW archive renderer returned an unsafe or incomplete artifact: \(path)"
+            return String(localized: "The RAW archive renderer returned an unsafe or incomplete artifact: \(path)")
         case .invalidStagedCompanion(let path):
-            return "RAW archive preparation produced an unsafe voice-memo companion: \(path)"
+            return String(localized: "RAW archive preparation produced an unsafe voice-memo companion: \(path)")
         case .destinationChanged(let filename):
-            return "The archive destination changed while the file was being prepared: \(filename)"
+            return String(localized: "The archive destination changed while the file was being prepared: \(filename)")
         case .rollbackFailed(let paths):
             return "RAW archive installation failed and these partial files could not be removed: \(paths.joined(separator: ", "))"
         case .cleanupFailed(let path, let originalError):
-            return "RAW archive preparation failed and its private staging folder could not be removed: \(path). Original error: \(originalError)"
+            return String(localized: "RAW archive preparation failed and its private staging folder could not be removed: \(path). Original error: \(originalError)")
         }
     }
 }
@@ -271,7 +271,7 @@ actor RAWArchiveTransactionService {
             } catch let cleanupError {
                 throw RAWArchiveTransactionFailure.cleanupFailed(
                     path: staging.path,
-                    originalError: "\(originalError.localizedDescription) Cleanup error: \(cleanupError.localizedDescription)"
+                    originalError: String(localized: "\(originalError.localizedDescription) Cleanup error: \(cleanupError.localizedDescription)")
                 )
             }
             throw originalError

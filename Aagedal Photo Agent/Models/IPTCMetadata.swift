@@ -519,13 +519,13 @@ nonisolated enum AIMaskTarget: String, Codable, CaseIterable, Sendable, Equatabl
 
     var title: String {
         switch self {
-        case .automatic: return "Auto"
-        case .subject: return "Subject"
-        case .background: return "Background"
-        case .sky: return "Sky"
-        case .face: return "Face"
-        case .person: return "Person"
-        case .object: return "Object"
+        case .automatic: return String(localized: "Auto")
+        case .subject: return String(localized: "Subject")
+        case .background: return String(localized: "Background")
+        case .sky: return String(localized: "Sky")
+        case .face: return String(localized: "Face")
+        case .person: return String(localized: "Person")
+        case .object: return String(localized: "Object")
         }
     }
 
@@ -557,10 +557,10 @@ nonisolated enum AIMaskSelectionSize: String, Codable, CaseIterable, Sendable, E
 
     var title: String {
         switch self {
-        case .automatic: return "Auto"
-        case .small: return "Small"
-        case .medium: return "Medium"
-        case .large: return "Large"
+        case .automatic: return String(localized: "Auto")
+        case .small: return String(localized: "Small")
+        case .medium: return String(localized: "Medium")
+        case .large: return String(localized: "Large")
         }
     }
 
@@ -1029,10 +1029,10 @@ nonisolated enum ColorTransformSpace: String, Codable, CaseIterable, Sendable, E
 
     var title: String {
         switch self {
-        case .linearSRGB: return "Linear sRGB"
-        case .linearDisplayP3: return "Linear Display P3"
-        case .linearRec2020: return "Linear Rec. 2020"
-        case .linearAdobeRGB: return "Linear Adobe RGB"
+        case .linearSRGB: return String(localized: "Linear sRGB")
+        case .linearDisplayP3: return String(localized: "Linear Display P3")
+        case .linearRec2020: return String(localized: "Linear Rec. 2020")
+        case .linearAdobeRGB: return String(localized: "Linear Adobe RGB")
         }
     }
 
@@ -3166,23 +3166,23 @@ nonisolated enum DigitalSourceType: String, Codable, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .digitalCapture: return "Digital Capture"
-        case .computationalCapture: return "Computational Capture"
-        case .negativeFilm: return "Scanned Negative"
-        case .positiveFilm: return "Scanned Positive"
-        case .print: return "Scanned Print"
-        case .humanEdits: return "Human-Edited"
-        case .compositeWithTrainedAlgorithmicMedia: return "Edited Using Generative AI"
-        case .algorithmicallyEnhanced: return "Algorithmically Altered"
-        case .digitalCreation: return "Digital Creation"
-        case .dataDrivenMedia: return "Data-Driven Media"
-        case .trainedAlgorithmicMedia: return "Created Using Generative AI"
-        case .algorithmicMedia: return "Pure Algorithmic Media"
-        case .screenCapture: return "Screen Capture"
-        case .virtualRecording: return "Virtual Event Recording"
-        case .composite: return "Composite (Unspecified Elements)"
-        case .compositeCapture: return "Composite (Capture)"
-        case .compositeSynthetic: return "Composite (Includes Generative AI)"
+        case .digitalCapture: return String(localized: "Digital Capture")
+        case .computationalCapture: return String(localized: "Computational Capture")
+        case .negativeFilm: return String(localized: "Scanned Negative")
+        case .positiveFilm: return String(localized: "Scanned Positive")
+        case .print: return String(localized: "Scanned Print")
+        case .humanEdits: return String(localized: "Human-Edited")
+        case .compositeWithTrainedAlgorithmicMedia: return String(localized: "Edited Using Generative AI")
+        case .algorithmicallyEnhanced: return String(localized: "Algorithmically Altered")
+        case .digitalCreation: return String(localized: "Digital Creation")
+        case .dataDrivenMedia: return String(localized: "Data-Driven Media")
+        case .trainedAlgorithmicMedia: return String(localized: "Created Using Generative AI")
+        case .algorithmicMedia: return String(localized: "Pure Algorithmic Media")
+        case .screenCapture: return String(localized: "Screen Capture")
+        case .virtualRecording: return String(localized: "Virtual Event Recording")
+        case .composite: return String(localized: "Composite (Unspecified Elements)")
+        case .compositeCapture: return String(localized: "Composite (Capture)")
+        case .compositeSynthetic: return String(localized: "Composite (Includes Generative AI)")
         }
     }
 }
@@ -3200,30 +3200,30 @@ nonisolated struct IPTCSceneCode: Hashable, Sendable {
 
     /// IPTC Scene NewsCodes snapshot used by the 2025.1 editorial baseline (CC BY 4.0).
     static let all: [Self] = [
-        .init(code: "010100", name: "Headshot"),
-        .init(code: "010200", name: "Half-length"),
-        .init(code: "010300", name: "Full-length"),
-        .init(code: "010400", name: "Profile"),
-        .init(code: "010500", name: "Rear view"),
-        .init(code: "010600", name: "Single"),
-        .init(code: "010700", name: "Couple"),
-        .init(code: "010800", name: "Two"),
-        .init(code: "010900", name: "Group"),
-        .init(code: "011000", name: "General view"),
-        .init(code: "011100", name: "Panoramic view"),
-        .init(code: "011200", name: "Aerial view"),
-        .init(code: "011300", name: "Under-water"),
-        .init(code: "011400", name: "Night scene"),
-        .init(code: "011500", name: "Satellite"),
-        .init(code: "011600", name: "Exterior view"),
-        .init(code: "011700", name: "Interior view"),
-        .init(code: "011800", name: "Close-up"),
-        .init(code: "011900", name: "Action"),
-        .init(code: "012000", name: "Performing"),
-        .init(code: "012100", name: "Posing"),
-        .init(code: "012200", name: "Symbolic"),
-        .init(code: "012300", name: "Off-beat"),
-        .init(code: "012400", name: "Movie scene"),
+        .init(code: "010100", name: String(localized: "Headshot", comment: "IPTC Scene NewsCode name")),
+        .init(code: "010200", name: String(localized: "Half-length", comment: "IPTC Scene NewsCode name")),
+        .init(code: "010300", name: String(localized: "Full-length", comment: "IPTC Scene NewsCode name")),
+        .init(code: "010400", name: String(localized: "Profile", comment: "IPTC Scene NewsCode name")),
+        .init(code: "010500", name: String(localized: "Rear view", comment: "IPTC Scene NewsCode name")),
+        .init(code: "010600", name: String(localized: "Single", comment: "IPTC Scene NewsCode name")),
+        .init(code: "010700", name: String(localized: "Couple", comment: "IPTC Scene NewsCode name")),
+        .init(code: "010800", name: String(localized: "Two", comment: "IPTC Scene NewsCode name")),
+        .init(code: "010900", name: String(localized: "Group", comment: "IPTC Scene NewsCode name")),
+        .init(code: "011000", name: String(localized: "General view", comment: "IPTC Scene NewsCode name")),
+        .init(code: "011100", name: String(localized: "Panoramic view", comment: "IPTC Scene NewsCode name")),
+        .init(code: "011200", name: String(localized: "Aerial view", comment: "IPTC Scene NewsCode name")),
+        .init(code: "011300", name: String(localized: "Under-water", comment: "IPTC Scene NewsCode name")),
+        .init(code: "011400", name: String(localized: "Night scene", comment: "IPTC Scene NewsCode name")),
+        .init(code: "011500", name: String(localized: "Satellite", comment: "IPTC Scene NewsCode name")),
+        .init(code: "011600", name: String(localized: "Exterior view", comment: "IPTC Scene NewsCode name")),
+        .init(code: "011700", name: String(localized: "Interior view", comment: "IPTC Scene NewsCode name")),
+        .init(code: "011800", name: String(localized: "Close-up", comment: "IPTC Scene NewsCode name")),
+        .init(code: "011900", name: String(localized: "Action", comment: "IPTC Scene NewsCode name")),
+        .init(code: "012000", name: String(localized: "Performing", comment: "IPTC Scene NewsCode name")),
+        .init(code: "012100", name: String(localized: "Posing", comment: "IPTC Scene NewsCode name")),
+        .init(code: "012200", name: String(localized: "Symbolic", comment: "IPTC Scene NewsCode name")),
+        .init(code: "012300", name: String(localized: "Off-beat", comment: "IPTC Scene NewsCode name")),
+        .init(code: "012400", name: String(localized: "Movie scene", comment: "IPTC Scene NewsCode name")),
     ]
 
     static let currentCodes = Set(all.map(\.code))
@@ -3353,5 +3353,56 @@ extension IPTCMetadata {
         if dateCreated != original.dateCreated { names.append("Date Created") }
         if captureDate != original.captureDate { names.append("Capture Date") }
         return names
+    }
+
+    /// Display-time translation of a name returned by `changedFieldNames(from:)`. The names
+    /// themselves stay English because callers match on them (e.g. "Orientation"); call this
+    /// only when presenting them in the UI. Unknown names pass through unchanged.
+    nonisolated static func localizedFieldName(_ englishName: String) -> String {
+        switch englishName {
+        case "Headline": String(localized: "Headline")
+        case "Localized Titles": String(localized: "Localized Titles")
+        case "Description": String(localized: "Description")
+        case "Extended Description": String(localized: "Extended Description")
+        case "Keywords": String(localized: "Keywords")
+        case "Person Shown": String(localized: "Person Shown")
+        case "Organisation Shown Name": String(localized: "Organisation Shown Name")
+        case "Organisation Shown Code": String(localized: "Organisation Shown Code")
+        case "Scene Code": String(localized: "Scene Code")
+        case "Subject Code": String(localized: "Subject Code")
+        case "Media Topic": String(localized: "Media Topic")
+        case "Genre": String(localized: "Genre")
+        case "Copyright": String(localized: "Copyright")
+        case "Rights Usage Terms": String(localized: "Rights Usage Terms")
+        case "Web Statement of Rights": String(localized: "Web Statement of Rights")
+        case "Digital Image GUID": String(localized: "Digital Image GUID")
+        case "Image Supplier Image ID": String(localized: "Image Supplier Image ID")
+        case "Image Supplier": String(localized: "Image Supplier")
+        case "Job ID": String(localized: "Job ID")
+        case "Creator": String(localized: "Creator")
+        case "Creator Job Title": String(localized: "Creator Job Title")
+        case "Creator Contact Info": String(localized: "Creator Contact Info")
+        case "Description Writer": String(localized: "Description Writer")
+        case "Credit": String(localized: "Credit")
+        case "City": String(localized: "City")
+        case "Sublocation": String(localized: "Sublocation")
+        case "State / Province": String(localized: "State / Province")
+        case "Country": String(localized: "Country")
+        case "Country Code": String(localized: "Country Code")
+        case "Location Created": String(localized: "Location Created")
+        case "Location Shown": String(localized: "Location Shown")
+        case "Event": String(localized: "Event")
+        case "Instructions": String(localized: "Instructions")
+        case "Source": String(localized: "Source")
+        case "Digital Source Type": String(localized: "Digital Source Type")
+        case "Urgency": String(localized: "Urgency")
+        case "Rating": String(localized: "Rating")
+        case "Label": String(localized: "Label", comment: "Metadata field name: colour label")
+        case "Orientation": String(localized: "Orientation")
+        case "GPS Coordinates": String(localized: "GPS Coordinates")
+        case "Date Created": String(localized: "Date Created")
+        case "Capture Date": String(localized: "Capture Date")
+        default: englishName
+        }
     }
 }

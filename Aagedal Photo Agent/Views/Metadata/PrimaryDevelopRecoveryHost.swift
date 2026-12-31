@@ -7,14 +7,14 @@ struct PrimaryDevelopRecoveryHost: View {
     var body: some View {
         MetadataConflictRecoveryHost(
             configuration: MetadataConflictRecoveryConfiguration(
-                title: "Review Unsaved Develop Edits",
-                exportDetailsDescription: "You can export a recovery file first to keep a copy of the Develop settings, metadata, details of the original file, history and save details, or discard these edits without exporting. Discard removes only these edits from Photo Agent; your photos, saved metadata and unsaved edits for other photos are kept.",
-                emptyPhotosMessage: "No unsaved Develop edits are left to review.",
+                title: String(localized: "Review Unsaved Develop Edits"),
+                exportDetailsDescription: String(localized: "You can export a recovery file first to keep a copy of the Develop settings, metadata, details of the original file, history and save details, or discard these edits without exporting. Discard removes only these edits from Photo Agent; your photos, saved metadata and unsaved edits for other photos are kept."),
+                emptyPhotosMessage: String(localized: "No unsaved Develop edits are left to review."),
                 accessibilityPrefix: "develop.conflictReview",
-                discardWithoutBackupTitle: "Discard Unsaved Develop Edits Without Backup?",
-                discardWithoutBackupMessagePrefix: "These unsaved Develop edits",
+                discardWithoutBackupTitle: String(localized: "Discard Unsaved Develop Edits Without Backup?"),
+                discardWithoutBackupMessagePrefix: String(localized: "These unsaved Develop edits"),
                 savePanelFilenameSuffix: "Develop Recovery.json",
-                savePanelTitle: "Export Retained Develop Edits",
+                savePanelTitle: String(localized: "Export Retained Develop Edits"),
                 recoveryPhotos: { viewModel.primaryDevelopRecoveryPhotos },
                 beginRecovery: { try await viewModel.beginPrimaryDevelopRecovery(for: $0) },
                 exportRecovery: { try await viewModel.exportPrimaryDevelopRecovery($0, to: $1) },

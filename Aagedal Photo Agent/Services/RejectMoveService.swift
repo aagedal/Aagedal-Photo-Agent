@@ -61,7 +61,7 @@ nonisolated struct RejectMoveService: Sendable {
             return MoveResult(
                 rejectedFolder: rejectedFolder,
                 movedFiles: [],
-                failedFiles: urls.map { ($0, "Could not create .Rejected folder: \(error.localizedDescription)") },
+                failedFiles: urls.map { ($0, String(localized: "Could not create .Rejected folder: \(error.localizedDescription)")) },
                 cancellationStoppedRemainingItems: false
             )
         }
@@ -93,7 +93,7 @@ nonisolated struct RejectMoveService: Sendable {
                         transferredXMPSources[$0.standardizedFileURL] == xmpSource.standardizedFileURL
                     }
                 ) else {
-                    failed.append((url, "Could not find an available name in .Rejected"))
+                    failed.append((url, String(localized: "Could not find an available name in .Rejected")))
                     continue
                 }
                 dest = available
@@ -146,8 +146,7 @@ nonisolated struct RejectMoveService: Sendable {
                             }
                             catch {
                                 throw NSError(domain: "RejectMoveService", code: 1, userInfo: [
-                                    NSLocalizedDescriptionKey: originalError.localizedDescription
-                                        + " Its XMP sidecar couldn't be put back as it was; check \(xmpDestination.path). \(UserFacingErrorCause.sentence(for: error))"
+                                    NSLocalizedDescriptionKey: String(localized: "\(originalError.localizedDescription) Its XMP sidecar couldn't be put back as it was; check \(xmpDestination.path). \(UserFacingErrorCause.sentence(for: error))")
                                 ])
                             }
                         }
@@ -161,8 +160,8 @@ nonisolated struct RejectMoveService: Sendable {
                     splitPairSidecars += [xmpDestination, xmpSource]
                 }
                 if !receipt.cleanupResidualURLs.isEmpty {
-                    failed.append((url, "Photo moved successfully; private source backups need cleanup: "
-                        + receipt.cleanupResidualURLs.map(\.path).joined(separator: ", ")))
+                    let residualPaths = receipt.cleanupResidualURLs.map(\.path).joined(separator: ", ")
+                    failed.append((url, String(localized: "Photo moved successfully; private source backups need cleanup: \(residualPaths)")))
                 }
             } catch is CancellationError {
                 cancellationStoppedRemainingItems = true
@@ -181,8 +180,7 @@ nonisolated struct RejectMoveService: Sendable {
         }
 
         for (sidecar, error) in PhotoSidecarOwnership.detachRawDevelopAfterSplit(splitPairSidecars) {
-            failed.append((sidecar, "Photo moved, but the RAW's develop settings could not be removed from "
-                + "\(sidecar.lastPathComponent), so the JPEG beside it may show them: \(error.localizedDescription)"))
+            failed.append((sidecar, String(localized: "Photo moved, but the RAW's develop settings could not be removed from \(sidecar.lastPathComponent), so the JPEG beside it may show them: \(error.localizedDescription)")))
         }
 
         rejectLog.info("Rejected move complete: \(moved.count) moved, \(failed.count) failed")

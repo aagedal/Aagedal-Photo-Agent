@@ -85,7 +85,7 @@ final class ThumbnailItemView: NSView {
 
 
     // Text fields
-    private let downloadStatusField = NSTextField(labelWithString: "Downloading from iCloud")
+    private let downloadStatusField = NSTextField(labelWithString: String(localized: "Downloading from iCloud"))
     private let filenameField = NSTextField(labelWithString: "")
     private let starsField = NSTextField(labelWithString: "")
     private let compactStarView = NSImageView()
@@ -288,7 +288,7 @@ final class ThumbnailItemView: NSView {
         layer?.masksToBounds = true
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityHelp("Press to select this image")
+        setAccessibilityHelp(String(localized: "Press to select this image"))
 
         // Image layer
         imageLayer.contentsGravity = .resizeAspect
@@ -660,9 +660,12 @@ final class ThumbnailItemView: NSView {
         guard let data = currentData else { toolTip = nil; return }
         var details: [String] = []
         if !displayOptions.showFilenames { details.append(data.filename) }
-        if data.isICloudDownloadPending { details.append("Downloading from iCloud. The thumbnail will appear when the file is ready.") }
+        if data.isICloudDownloadPending { details.append(String(localized: "Downloading from iCloud. The thumbnail will appear when the file is ready.")) }
         if data.hasPendingMetadataChanges {
-            details.append(data.pendingFieldNames.isEmpty ? "Pending metadata changes" : "Pending: " + data.pendingFieldNames.joined(separator: ", "))
+            let pendingNames = data.pendingFieldNames.map(IPTCMetadata.localizedFieldName).formatted(.list(type: .and))
+            details.append(data.pendingFieldNames.isEmpty
+                ? String(localized: "Pending metadata changes")
+                : String(localized: "Pending: \(pendingNames)"))
         }
         if voiceMemoStatus != .none { details.append(voiceMemoStatus.accessibilityDescription) }
         toolTip = details.isEmpty ? nil : details.joined(separator: "\n")
@@ -672,7 +675,7 @@ final class ThumbnailItemView: NSView {
     /// and joining badge/metadata strings on every configure, selection, and status update.
     override func accessibilityValue() -> Any? {
         guard let data = currentData else { return nil }
-        let selection = accessibilitySelectedState ? "Selected" : "Not selected"
+        let selection = accessibilitySelectedState ? String(localized: "Selected") : String(localized: "Not selected")
         let summary = Self.accessibilitySummary(for: data)
         let memo = voiceMemoStatus == .none ? nil : voiceMemoStatus.accessibilityDescription
         return [selection, summary, memo].compactMap { $0 }.joined(separator: ", ")
@@ -758,20 +761,20 @@ final class ThumbnailItemView: NSView {
     private static func accessibilitySummary(for data: ThumbnailCellData) -> String {
         var parts: [String] = []
         if data.starRating == .none {
-            parts.append("Unrated")
+            parts.append(String(localized: "Unrated"))
         } else {
             let count = data.starRating.rawValue
-            parts.append("\(count) star\(count == 1 ? "" : "s")")
+            parts.append(count == 1 ? String(localized: "1 star") : String(localized: "\(count) stars"))
         }
         if data.colorLabel != .none {
-            parts.append("\(data.colorLabel.displayName) label")
+            parts.append(String(localized: "\(data.colorLabel.displayName) label", comment: "Accessibility: color label of a photo, e.g. 'Red label'"))
         }
-        if data.hasDevelopEdits { parts.append("Edited") }
-        if data.hasCropEdits { parts.append("Cropped") }
+        if data.hasDevelopEdits { parts.append(String(localized: "Edited")) }
+        if data.hasCropEdits { parts.append(String(localized: "Cropped")) }
         if data.isHDR { parts.append("HDR") }
-        if data.hasC2PA { parts.append("Content credentials") }
-        if data.hasPendingMetadataChanges { parts.append("Pending metadata changes") }
-        if data.isICloudDownloadPending { parts.append("Downloading from iCloud") }
+        if data.hasC2PA { parts.append(String(localized: "Content credentials")) }
+        if data.hasPendingMetadataChanges { parts.append(String(localized: "Pending metadata changes")) }
+        if data.isICloudDownloadPending { parts.append(String(localized: "Downloading from iCloud")) }
         return parts.joined(separator: ", ")
     }
 }

@@ -171,7 +171,7 @@ struct FTPServerForm: View {
                     .foregroundStyle(.secondary)
             }
         case .success(let note):
-            Label(note ?? "Connected", systemImage: "checkmark.circle.fill")
+            Label(note ?? String(localized: "Connected"), systemImage: "checkmark.circle.fill")
                 .font(.caption)
                 .foregroundStyle(.green)
                 .fixedSize(horizontal: false, vertical: true)
@@ -191,14 +191,13 @@ struct FTPServerForm: View {
 
     private var serverCompatibilityText: String {
         let connection = viewModel.editingConnection
-        let replace = "A file with the same name on the server is replaced."
         if connection.serverRefusesRename {
-            return replace + " This server doesn't allow renaming, so uploads go straight to the final name."
+            return String(localized: "A file with the same name on the server is replaced. This server doesn't allow renaming, so uploads go straight to the final name.")
         }
         if connection.serverRefusesTemporaryName {
-            return replace + " This server doesn't accept temporary file names, so uploads go straight to the final name."
+            return String(localized: "A file with the same name on the server is replaced. This server doesn't accept temporary file names, so uploads go straight to the final name.")
         }
-        return replace + " Files arrive under a hidden temporary name (“.name….part”) and are renamed when complete, so hot folders never see a partial file."
+        return String(localized: "A file with the same name on the server is replaced. Files arrive under a hidden temporary name (“.name….part”) and are renamed when complete, so hot folders never see a partial file.")
     }
 
     /// Explains how a pasted "ftp://host:2121/folder" will be split up on Save.
@@ -207,22 +206,25 @@ struct FTPServerForm: View {
         guard normalized.normalizeHostInput() == nil,
               normalized != viewModel.editingConnection,
               !normalized.host.isEmpty else { return nil }
-        var parts = ["host “\(normalized.host)”"]
-        if normalized.port != viewModel.editingConnection.port { parts.append("port \(normalized.port)") }
-        if normalized.remotePath != viewModel.editingConnection.remotePath {
-            parts.append("folder “\(normalized.remotePath)”")
+        var parts = [String(localized: "host “\(normalized.host)”")]
+        if normalized.port != viewModel.editingConnection.port {
+            parts.append(String(localized: "port \(normalized.port)"))
         }
-        return "Will be saved as " + parts.joined(separator: ", ") + "."
+        if normalized.remotePath != viewModel.editingConnection.remotePath {
+            parts.append(String(localized: "folder “\(normalized.remotePath)”"))
+        }
+        let list = parts.joined(separator: ", ")
+        return String(localized: "Will be saved as \(list).")
     }
 
     private var insecureSaveMessage: String {
         switch viewModel.editingConnection.transportSecurity.protocolKind {
         case .ftp:
-            "Plain FTP exposes the username, password, and files in transit. Verified FTPS is recommended."
+            String(localized: "Plain FTP exposes the username, password, and files in transit. Verified FTPS is recommended.")
         case .sftp:
-            "Host verification is disabled, so the server identity is not authenticated. SFTP isn't available with macOS's built-in curl; verified FTPS is recommended."
+            String(localized: "Host verification is disabled, so the server identity is not authenticated. SFTP isn't available with macOS's built-in curl; verified FTPS is recommended.")
         case .explicitFTPS:
-            "Certificate verification is disabled, so the server identity is not authenticated. Verified FTPS is recommended."
+            String(localized: "Certificate verification is disabled, so the server identity is not authenticated. Verified FTPS is recommended.")
         }
     }
 }

@@ -18,7 +18,7 @@ nonisolated struct RawEmbeddedWriteRefusedError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         let names = urls.prefix(3).map(\.lastPathComponent).joined(separator: ", ")
-        return "RAW files keep their metadata in an XMP sidecar and can't be written to directly (\(names))."
+        return String(localized: "RAW files keep their metadata in an XMP sidecar and can't be written to directly (\(names)).")
     }
 }
 
@@ -44,19 +44,16 @@ nonisolated struct EmbeddedMetadataLossRefusal: LocalizedError, Sendable {
     var errorDescription: String? {
         let name = imageURL.lastPathComponent
         if isRoundTripMismatch {
-            return "\(name) was not changed: its metadata did not read back exactly as written, so the save was refused and nothing was lost."
+            return String(localized: "\(name) was not changed: its metadata did not read back exactly as written, so the save was refused and nothing was lost.")
         }
+        let kind = segmentKind
         switch context {
         case .develop:
-            return "\(name) was not changed: its Develop settings would make the file's \(segmentKind) block larger than "
-                + "a JPEG metadata segment can hold (64 KB). Simplify large masks or brush strokes and try again."
+            return String(localized: "\(name) was not changed: its Develop settings would make the file's \(kind) block larger than a JPEG metadata segment can hold (64 KB). Simplify large masks or brush strokes and try again.")
         case .descriptive:
-            return "\(name) was not changed: the file's existing \(segmentKind) metadata is too large to fit in a JPEG "
-                + "metadata segment, so the save was refused and nothing was lost. Save its metadata to an XMP sidecar "
-                + "(Professional or Custom preset) or use another file format."
+            return String(localized: "\(name) was not changed: the file's existing \(kind) metadata is too large to fit in a JPEG metadata segment, so the save was refused and nothing was lost. Save its metadata to an XMP sidecar (Professional or Custom preset) or use another file format.")
         case .export:
-            return "The exported copy of \(name) has no copied metadata: the source's \(segmentKind) metadata is too large "
-                + "for a JPEG metadata segment. Export to another format (such as TIFF or JPEG XL) to keep it."
+            return String(localized: "The exported copy of \(name) has no copied metadata: the source's \(kind) metadata is too large for a JPEG metadata segment. Export to another format (such as TIFF or JPEG XL) to keep it.")
         }
     }
 
@@ -78,12 +75,16 @@ nonisolated struct EmbeddedMetadataBatchRefusal: LocalizedError, Sendable {
 
     var errorDescription: String? {
         guard refusals.count > 1, let first = refusals.first else { return refusals.first?.errorDescription }
-        let names = refusals.prefix(5).map(\.imageURL.lastPathComponent).joined(separator: ", ")
-            + (refusals.count > 5 ? " and \(refusals.count - 5) more" : "")
+        let shownNames = refusals.prefix(5).map(\.imageURL.lastPathComponent).joined(separator: ", ")
+        let extraCount = refusals.count - 5
+        let names = refusals.count > 5
+            ? String(localized: "\(shownNames) and \(extraCount) more")
+            : shownNames
         let advice = first.context == .develop
-            ? "Simplify large masks or brush strokes and try again."
-            : "Their existing metadata is too large for a JPEG metadata segment; save their metadata to an XMP sidecar (Professional or Custom preset) or use another file format."
-        return "\(refusals.count) files were not changed and nothing was lost (\(names)); the other files were saved. " + advice
+            ? String(localized: "Simplify large masks or brush strokes and try again.")
+            : String(localized: "Their existing metadata is too large for a JPEG metadata segment; save their metadata to an XMP sidecar (Professional or Custom preset) or use another file format.")
+        let count = refusals.count
+        return String(localized: "\(count) files were not changed and nothing was lost (\(names)); the other files were saved.") + " " + advice
     }
 }
 
@@ -92,8 +93,8 @@ nonisolated struct EmbeddedMetadataBatchRefusal: LocalizedError, Sendable {
 nonisolated struct PairedJPEGContentCredentialsRefusal: LocalizedError, Sendable {
     let imageURL: URL
     var errorDescription: String? {
-        "\(imageURL.lastPathComponent) has Content Credentials and shares its XMP sidecar with its RAW file. "
-            + "Develop edits can't be saved into it without breaking its credentials. Edit the RAW file instead."
+        let name = imageURL.lastPathComponent
+        return String(localized: "\(name) has Content Credentials and shares its XMP sidecar with its RAW file. Develop edits can't be saved into it without breaking its credentials. Edit the RAW file instead.")
     }
 }
 
@@ -103,7 +104,7 @@ nonisolated enum RenderedMetadataCopySafetyError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .sourceAndDestinationAreSameFile(let url):
-            return "Refusing to copy metadata onto its source file: \(url.lastPathComponent)"
+            return String(localized: "Refusing to copy metadata onto its source file: \(url.lastPathComponent)")
         }
     }
 }
@@ -190,7 +191,7 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
         validateCommitAuthority: @escaping @Sendable () throws -> Void = {}
     ) async throws -> PrimaryDevelopPhysicalReceipt {
         guard !SupportedImageFormats.isRaw(url: request.imageURL) else {
-            throw PrimaryDevelopPhysicalError(message: "RAW Develop metadata must use XMP.",
+            throw PrimaryDevelopPhysicalError(message: String(localized: "RAW Develop metadata must use XMP."),
                 mayHaveWritten: false, sourceRevision: nil, wasCancelled: false)
         }
         return try await MetadataIOCoordinator.shared.withLock(MetadataIOKey.key(for: request.imageURL)) {
@@ -265,7 +266,7 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
     ) async throws -> MetadataFieldMutationPhysicalReceipt {
         try Task.checkCancellation()
         guard !SupportedImageFormats.isRaw(url: url) else {
-            throw MetadataFieldMutationPhysicalError(message: "RAW metadata must be written to XMP.", mayHaveWritten: false)
+            throw MetadataFieldMutationPhysicalError(message: String(localized: "RAW metadata must be written to XMP."), mayHaveWritten: false)
         }
         return try await MetadataIOCoordinator.shared.withLock(MetadataIOKey.key(for: url)) {
             var attemptedWrite = false
@@ -349,7 +350,7 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
     ) async throws -> PendingMetadataPhysicalReceipt {
         try Task.checkCancellation()
         guard !SupportedImageFormats.isRaw(url: url) else {
-            throw MetadataFieldMutationPhysicalError(message: "RAW metadata must be written to XMP.", mayHaveWritten: false)
+            throw MetadataFieldMutationPhysicalError(message: String(localized: "RAW metadata must be written to XMP."), mayHaveWritten: false)
         }
         return try await MetadataIOCoordinator.shared.withLock(MetadataIOKey.key(for: url)) {
             var attempted = false
@@ -1117,7 +1118,7 @@ nonisolated final class SwiftExifWriteEngine: MetadataWriteEngine, MetadataField
         if verifyPrimaryTechnical {
             let actual = try readMetadata(from: url)
             guard Self.technicalXMP(actual.xmp) == Self.technicalXMP(metadata.xmp), actual.exif?.orientation == metadata.exif?.orientation else {
-                throw PrimaryDevelopWriteError(message: "The image's written Develop settings could not be verified. The captured edit remains retained.")
+                throw PrimaryDevelopWriteError(message: String(localized: "The image's written Develop settings could not be verified. The captured edit remains retained."))
             }
         }
     }

@@ -869,7 +869,7 @@ final class ICloudSyncCoordinator {
                 switch result {
                 case .committed(let commit):
                     guard KeywordListsStore.shared.applyICloudRoutingPreference(on, resolvedRoot: commit.destinationURL) else {
-                        lastError = "Could not update keyword-list routing while another operation owns its settings. Retry after it finishes."
+                        lastError = String(localized: "Could not update keyword-list routing while another operation owns its settings. Retry after it finishes.")
                         bump()
                         return
                     }
@@ -889,7 +889,7 @@ final class ICloudSyncCoordinator {
                 keywordListsRoutingTask = nil
                 keywordListsRoutingRequestID = nil
                 pendingKeywordListsEnabled = nil
-                lastError = "Could not reconcile keyword lists with iCloud Drive: \(error.localizedDescription)"
+                lastError = String(localized: "Could not reconcile keyword lists with iCloud Drive: \(error.localizedDescription)")
                 bump()
             }
         }
@@ -936,7 +936,7 @@ final class ICloudSyncCoordinator {
                 templatesRoutingTask = nil
                 templatesRoutingRequestID = nil
                 pendingTemplatesEnabled = nil
-                lastError = "Could not reconcile templates with iCloud Drive: \(error.localizedDescription)"
+                lastError = String(localized: "Could not reconcile templates with iCloud Drive: \(error.localizedDescription)")
                 bump()
             }
         }
@@ -981,12 +981,12 @@ final class ICloudSyncCoordinator {
         if on {
             do {
                 guard try knownPeopleLocalStateRequiresReconciliation() == false else {
-                    lastError = "This locally replaced Known People library must be reconciled explicitly before iCloud sync can be enabled."
+                    lastError = String(localized: "This locally replaced Known People library must be reconciled explicitly before iCloud sync can be enabled.")
                     bump()
                     return
                 }
             } catch {
-                lastError = "The local Known People identity record is unsafe or malformed. Repair or restore the library before enabling iCloud sync."
+                lastError = String(localized: "The local Known People identity record is unsafe or malformed. Repair or restore the library before enabling iCloud sync.")
                 bump()
                 return
             }
@@ -1011,7 +1011,7 @@ final class ICloudSyncCoordinator {
                             knownPeopleRoutingTask = nil
                             knownPeopleRoutingRequestID = nil
                             pendingKnownPeopleEnabled = nil
-                            lastError = "This locally replaced Known People library must be reconciled explicitly before iCloud sync can be enabled."
+                            lastError = String(localized: "This locally replaced Known People library must be reconciled explicitly before iCloud sync can be enabled.")
                             bump()
                             return
                         }
@@ -1020,7 +1020,7 @@ final class ICloudSyncCoordinator {
                         knownPeopleRoutingTask = nil
                         knownPeopleRoutingRequestID = nil
                         pendingKnownPeopleEnabled = nil
-                        lastError = "The local Known People identity record is unsafe or malformed. Repair or restore the library before enabling iCloud sync."
+                        lastError = String(localized: "The local Known People identity record is unsafe or malformed. Repair or restore the library before enabling iCloud sync.")
                         bump()
                         return
                     }
@@ -1060,7 +1060,7 @@ final class ICloudSyncCoordinator {
                 knownPeopleRoutingTask = nil
                 knownPeopleRoutingRequestID = nil
                 pendingKnownPeopleEnabled = nil
-                lastError = "Could not reconcile the Known People database with iCloud Drive: \(error.localizedDescription)"
+                lastError = String(localized: "Could not reconcile the Known People database with iCloud Drive: \(error.localizedDescription)")
                 KnownPeopleCloudCoordinator.shared.refresh()
                 bump()
             }
@@ -1083,7 +1083,7 @@ final class ICloudSyncCoordinator {
             if knownPeopleCloudEnableRequirement == .ready {
                 setKnownPeopleEnabled(true, confirmedFirstEnable: confirmedFirstEnable)
             } else {
-                lastError = "The local Known People identity record is unsafe or malformed. Repair or restore the library before enabling iCloud sync."
+                lastError = String(localized: "The local Known People identity record is unsafe or malformed. Repair or restore the library before enabling iCloud sync.")
                 bump()
             }
             return
@@ -1123,8 +1123,8 @@ final class ICloudSyncCoordinator {
                 guard result.cloudPublished, result.verified,
                       let destination = result.destinationURL else {
                     lastError = result.wasCancelled
-                        ? "Known People iCloud replacement was cancelled before publication."
-                        : "Could not replace the Known People iCloud library: \(result.failure ?? "The transaction did not verify.")"
+                        ? String(localized: "Known People iCloud replacement was cancelled before publication.")
+                        : String(localized: "Could not replace the Known People iCloud library: \(result.failure ?? String(localized: "The transaction did not verify."))")
                     bump()
                     return
                 }
@@ -1141,7 +1141,7 @@ final class ICloudSyncCoordinator {
                 knownPeopleRoutingTask = nil
                 knownPeopleRoutingRequestID = nil
                 pendingKnownPeopleEnabled = nil
-                lastError = "Could not prepare the Known People iCloud replacement: \(error.localizedDescription)"
+                lastError = String(localized: "Could not prepare the Known People iCloud replacement: \(error.localizedDescription)")
                 KnownPeopleCloudCoordinator.shared.refresh()
                 bump()
             }
@@ -1179,7 +1179,7 @@ final class ICloudSyncCoordinator {
 
     func setTeamsEnabled(_ on: Bool) {
         guard !RosterStore.shared.isImportingReviewedTeam else {
-            lastError = "Wait for the reviewed team import to finish before changing Teams storage."
+            lastError = String(localized: "Wait for the reviewed team import to finish before changing Teams storage.")
             return
         }
         teamsRoutingTask?.cancel()
@@ -1222,7 +1222,7 @@ final class ICloudSyncCoordinator {
                 teamsRoutingTask = nil
                 teamsRoutingRequestID = nil
                 pendingTeamsEnabled = nil
-                lastError = "Could not reconcile the Teams library with iCloud Drive: \(error.localizedDescription)"
+                lastError = String(localized: "Could not reconcile the Teams library with iCloud Drive: \(error.localizedDescription)")
                 RosterCloudCoordinator.shared.refresh()
                 bump()
             }
@@ -1278,7 +1278,7 @@ final class ICloudSyncCoordinator {
                 watermarksRoutingTask = nil
                 watermarksRoutingRequestID = nil
                 pendingWatermarksEnabled = nil
-                lastError = "Could not reconcile the Watermark library with iCloud Drive: \(error.localizedDescription)"
+                lastError = String(localized: "Could not reconcile the Watermark library with iCloud Drive: \(error.localizedDescription)")
                 WatermarkCloudCoordinator.shared.refresh()
                 bump()
             }
@@ -1360,9 +1360,9 @@ final class ICloudSyncCoordinator {
     }
 
     private static let unavailableMessage =
-        "iCloud Drive is not available. Sign in to iCloud in System Settings and enable iCloud Drive for this app."
+        String(localized: "iCloud Drive is not available. Sign in to iCloud in System Settings and enable iCloud Drive for this app.")
     private static let knownPeopleConfirmationRequiredMessage =
-        "Confirm the Known People iCloud transfer before turning on this sync category."
+        String(localized: "Confirm the Known People iCloud transfer before turning on this sync category.")
 
     static func cacheKnownPeopleCloudGeneration(from destination: URL) {
         let parent = destination.standardizedFileURL.deletingLastPathComponent()

@@ -9,7 +9,7 @@ nonisolated enum AnalysisCaseStorage: String, Equatable, Sendable {
         case .folderLocal:
             nil
         case .applicationSupport:
-            "Analysis work is stored in Application Support because Photo Agent cannot write to this photo folder. It will not automatically travel with the folder."
+            String(localized: "Analysis work is stored in Application Support because Photo Agent cannot write to this photo folder. It will not automatically travel with the folder.")
         }
     }
 }

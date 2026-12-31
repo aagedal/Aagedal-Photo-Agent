@@ -12,9 +12,9 @@ actor WebDownloadRuntimeService {
         case failed(String)
         var errorDescription: String? {
             switch self {
-            case .unavailable: "The bundled web downloader runtime is missing. Reinstall Photo Agent."
-            case .invalidResponse: "The web downloader returned an incompatible response."
-            case .busy: "A downloader update is already running."
+            case .unavailable: String(localized: "The bundled web downloader runtime is missing. Reinstall Photo Agent.")
+            case .invalidResponse: String(localized: "The web downloader returned an incompatible response.")
+            case .busy: String(localized: "A downloader update is already running.")
             case .failed(let message): message
             }
         }

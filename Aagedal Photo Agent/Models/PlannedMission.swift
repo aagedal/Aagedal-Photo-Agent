@@ -236,7 +236,7 @@ nonisolated struct MissionMatchConfiguration: Codable, Equatable, Sendable {
         switch mode {
         case .team:
             if let home = homeTeamSnapshot?.name, let away = awayTeamSnapshot?.name {
-                return "\(home) vs \(away)"
+                return String(localized: "\(home) vs \(away)")
             }
             return homeTeamSnapshot?.name ?? awayTeamSnapshot?.name
         case .event:
@@ -390,7 +390,7 @@ nonisolated enum FolderPrioritizedPeopleMerger {
             let rosterMatch = rosterByName[key]
             appendEntry(
                 person: person,
-                badge: "Mission",
+                badge: String(localized: "Mission", comment: "Badge: person comes from the planned mission"),
                 rosterTag: rosterMatch?.primaryTag,
                 extraCodes: rosterMatch?.allCodes ?? []
             )
@@ -412,7 +412,7 @@ nonisolated enum FolderPrioritizedPeopleMerger {
             )
             appendEntry(
                 person: person,
-                badge: "Roster",
+                badge: String(localized: "Roster", comment: "Badge: person comes from the match roster"),
                 rosterTag: entry.primaryTag,
                 extraCodes: entry.allCodes
             )
@@ -434,7 +434,7 @@ nonisolated enum FolderPrioritizedPeopleMerger {
 /// Stable 1-based entry in a folder's priority list (Mission + Match/Event Roster),
 /// carrying both its slot number and any roster `@` mention codes (e.g. `vg7`, `h7`).
 nonisolated struct FolderPrioritizedSlot: Identifiable, Hashable, Sendable {
-    static let staffBadge = "Staff"
+    static let staffBadge = String(localized: "Staff", comment: "Badge: team staff member")
 
     var id: UUID { person.id }
     var isStaff: Bool { badge == Self.staffBadge }
@@ -513,13 +513,13 @@ nonisolated enum MissionColorPreset: String, CaseIterable, Codable, Sendable, Id
 
     var displayName: String {
         switch self {
-        case .blue: return "Blue"
-        case .teal: return "Teal"
-        case .indigo: return "Indigo"
-        case .purple: return "Purple"
-        case .amber: return "Amber"
-        case .rose: return "Rose"
-        case .emerald: return "Emerald"
+        case .blue: return String(localized: "Blue")
+        case .teal: return String(localized: "Teal")
+        case .indigo: return String(localized: "Indigo")
+        case .purple: return String(localized: "Purple")
+        case .amber: return String(localized: "Amber")
+        case .rose: return String(localized: "Rose")
+        case .emerald: return String(localized: "Emerald")
         }
     }
 }
@@ -693,7 +693,11 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
         if !trimmedHeadline.isEmpty {
             return trimmedHeadline
         }
-        return trimmedTitle.isEmpty ? "Untitled Mission" : trimmedTitle
+        if trimmedTitle == "New Mission" {
+            // Stored placeholder title (stays English in data); show it in the UI language.
+            return String(localized: "New Mission")
+        }
+        return trimmedTitle.isEmpty ? String(localized: "Untitled Mission") : trimmedTitle
     }
 
     /// Updates `title` and keeps `metadata.title` (IPTC Headline) in sync when Headline was
@@ -778,16 +782,20 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
     /// Short human-readable summary of what applying this mission will attach.
     var ingestCapabilitySummary: String {
         var parts: [String] = []
-        if hasPreprogrammedMetadata { parts.append("Metadata") }
-        if !metadata.keywords.isEmpty { parts.append("\(metadata.keywords.count) kw") }
+        if hasPreprogrammedMetadata { parts.append(String(localized: "Metadata")) }
+        if !metadata.keywords.isEmpty {
+            parts.append(String(localized: "\(metadata.keywords.count) kw", comment: "Abbreviation: number of keywords"))
+        }
         if includeGPS, metadata.latitude != nil, metadata.longitude != nil { parts.append("GPS") }
         if let matchSummary = matchConfiguration?.summaryLabel {
-            parts.append("Match: \(matchSummary)")
+            parts.append(String(localized: "Match: \(matchSummary)"))
         }
         if !prioritizedPeople.isEmpty {
-            parts.append("\(prioritizedPeople.count) priority \(prioritizedPeople.count == 1 ? "person" : "people")")
+            parts.append(prioritizedPeople.count == 1
+                ? String(localized: "1 priority person")
+                : String(localized: "\(prioritizedPeople.count) priority people"))
         }
-        return parts.isEmpty ? "Folder title & shoot link" : parts.joined(separator: " · ")
+        return parts.isEmpty ? String(localized: "Folder title & shoot link") : parts.joined(separator: " · ")
     }
 }
 
@@ -877,13 +885,13 @@ nonisolated enum MissionSuggestionMatchReason: Equatable, Sendable {
     var badgeText: String {
         switch self {
         case .timeWindowOverlap:
-            return "Exact time match"
+            return String(localized: "Exact time match")
         case .sameCaptureDay:
-            return "Same day"
+            return String(localized: "Same day")
         case .nearbyDay(let delta):
-            if delta == -1 { return "Day before" }
-            if delta == 1 { return "Day after" }
-            return delta < 0 ? "\(-delta) days earlier" : "\(delta) days later"
+            if delta == -1 { return String(localized: "Day before") }
+            if delta == 1 { return String(localized: "Day after") }
+            return delta < 0 ? String(localized: "\(-delta) days earlier") : String(localized: "\(delta) days later")
         }
     }
 }
@@ -1033,7 +1041,7 @@ nonisolated struct QuickMissionPreset: Codable, Identifiable, Equatable, Hashabl
     ) {
         self.id = id
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.title = trimmed.isEmpty ? "Untitled Preset" : trimmed
+        self.title = trimmed.isEmpty ? String(localized: "Untitled Preset") : trimmed
         self.colorHex = colorHex
         self.durationMinutes = min(24 * 60, max(15, durationMinutes))
         self.keywords = keywords
@@ -1054,9 +1062,9 @@ nonisolated struct QuickMissionPreset: Codable, Identifiable, Equatable, Hashabl
         let mins = clampedDurationMinutes
         let hours = mins / 60
         let rem = mins % 60
-        if hours > 0 && rem > 0 { return "\(hours)h \(rem)m" }
-        if hours > 0 { return "\(hours)h" }
-        return "\(rem)m"
+        if hours > 0 && rem > 0 { return String(localized: "\(hours)h \(rem)m", comment: "Duration: hours and minutes") }
+        if hours > 0 { return String(localized: "\(hours)h", comment: "Duration: hours") }
+        return String(localized: "\(rem)m", comment: "Duration: minutes")
     }
 
     var dragPayload: String {
@@ -1090,7 +1098,7 @@ nonisolated struct QuickMissionPreset: Codable, Identifiable, Equatable, Hashabl
     static let defaults: [QuickMissionPreset] = [
         QuickMissionPreset(
             id: UUID(uuidString: "11111111-1111-1111-1111-111111111101")!,
-            title: "Sports Match",
+            title: String(localized: "Sports Match"),
             colorHex: MissionColorPreset.blue.rawValue,
             durationMinutes: PlannedMission.defaultDurationMinutes,
             keywords: ["sports"],
@@ -1098,14 +1106,14 @@ nonisolated struct QuickMissionPreset: Codable, Identifiable, Equatable, Hashabl
         ),
         QuickMissionPreset(
             id: UUID(uuidString: "11111111-1111-1111-1111-111111111102")!,
-            title: "Press Briefing",
+            title: String(localized: "Press Briefing"),
             colorHex: MissionColorPreset.teal.rawValue,
             durationMinutes: PlannedMission.defaultDurationMinutes,
             keywords: ["news", "press"]
         ),
         QuickMissionPreset(
             id: UUID(uuidString: "11111111-1111-1111-1111-111111111103")!,
-            title: "Editorial Portrait",
+            title: String(localized: "Editorial Portrait"),
             colorHex: MissionColorPreset.purple.rawValue,
             durationMinutes: PlannedMission.defaultDurationMinutes,
             keywords: ["portrait", "editorial"]

@@ -146,7 +146,7 @@ struct StructuredKeywordLibrarySettings: View {
                     HStack(spacing: 6) {
                         editableListChip(
                             id: StructuredKeywordLibraryDocument.legacyID,
-                            name: "My Keywords",
+                            name: String(localized: "My Keywords"),
                             customList: nil
                         )
 
@@ -195,7 +195,7 @@ struct StructuredKeywordLibrarySettings: View {
             }
 
             HStack(spacing: 10) {
-                activeToggle(StructuredKeywordLibraryDocument.iptcID, name: "IPTC Media Topics")
+                activeToggle(StructuredKeywordLibraryDocument.iptcID, name: String(localized: "IPTC Media Topics"))
                     .controlSize(.small)
 
                 Text("Release \(library.iptcRelease)")
@@ -407,7 +407,7 @@ struct StructuredKeywordLibrarySettings: View {
         } else {
             StructuredKeywordEditor(
                 service: .legacy,
-                title: "My Keywords",
+                title: String(localized: "My Keywords"),
                 isEmbedded: true,
                 reloadTrigger: editorReloadTrigger,
                 onUnsavedChangesChanged: { editorHasUnsavedChanges = $0 },
@@ -490,7 +490,7 @@ struct StructuredKeywordLibrarySettings: View {
         panel.allowedContentTypes = [.plainText, .text]
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.message = "Add a structured keyword list"
+        panel.message = String(localized: "Add a structured keyword list")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         importing = true
         importTask = Task {

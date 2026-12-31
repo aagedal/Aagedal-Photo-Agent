@@ -305,7 +305,7 @@ nonisolated struct RedactionMissingFromRenderError: LocalizedError, Sendable, Eq
     let filename: String
 
     var errorDescription: String? {
-        "\(filename) has a saved Anonymizer redaction that its current Develop settings don't include. It wasn't exported. Open it in Develop, check the redaction, and try again."
+        String(localized: "\(filename) has a saved Anonymizer redaction that its current Develop settings don't include. It wasn't exported. Open it in Develop, check the redaction, and try again.")
     }
 }
 
@@ -315,7 +315,7 @@ nonisolated struct SavedRedactionUnreadableError: LocalizedError, Sendable, Equa
     let filename: String
 
     var errorDescription: String? {
-        "\(filename): its saved develop settings couldn't be read to confirm the redactions, so it wasn't exported. Try again."
+        String(localized: "\(filename): its saved develop settings couldn't be read to confirm the redactions, so it wasn't exported. Try again.")
     }
 }
 
@@ -329,9 +329,9 @@ nonisolated enum DevelopSaveError: LocalizedError, Sendable, Equatable {
     var errorDescription: String? {
         switch self {
         case .developChangesNotSaved(let reason):
-            return "Your Develop changes haven't been saved: \(reason) The photo wasn't exported."
+            return String(localized: "Your Develop changes haven't been saved: \(reason) The photo wasn't exported.")
         case .redactionMissing(let filename):
-            return "\(filename) wasn't saved: a face blur saved with this photo isn't in the current Develop settings. Check the Anonymizer layers and save again."
+            return String(localized: "\(filename) wasn't saved: a face blur saved with this photo isn't in the current Develop settings. Check the Anonymizer layers and save again.")
         }
     }
 }
@@ -500,7 +500,7 @@ nonisolated struct ExportMetadataIncompleteError: LocalizedError, Sendable {
     let overlayFailed: Bool
 
     var errorDescription: String? {
-        "Metadata could not be completed for \(renderedURL.lastPathComponent). The rendered file was kept locally and was not signed or uploaded."
+        String(localized: "Metadata could not be completed for \(renderedURL.lastPathComponent). The rendered file was kept locally and was not signed or uploaded.")
     }
 }
 

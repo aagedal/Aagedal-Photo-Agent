@@ -24,6 +24,13 @@ struct ImportSplitEditorView: View {
         case byTime = "Split by time"
         case select = "Select & move"
         var id: String { rawValue }
+
+        var displayName: String {
+            switch self {
+            case .byTime: String(localized: "Split by time")
+            case .select: String(localized: "Select & move")
+            }
+        }
     }
 
     /// One cell per exposure, in capture order; `ordered[i]` is the exposure's first file.
@@ -103,13 +110,13 @@ struct ImportSplitEditorView: View {
             Text("Split “\(group.folderName)”")
                 .font(.headline)
             Picker("Mode", selection: $mode) {
-                ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(Mode.allCases) { Text($0.displayName).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             Text(mode == .byTime
-                 ? "Photos are in capture order. Click a photo to mark it as the start of a new shoot. Large time gaps are suggested for you."
-                 : "Click photos to select them (Shift-click to select a range), then move them into a new shoot.")
+                 ? String(localized: "Photos are in capture order. Click a photo to mark it as the start of a new shoot. Large time gaps are suggested for you.")
+                 : String(localized: "Click photos to select them (Shift-click to select a range), then move them into a new shoot."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -179,13 +186,13 @@ struct ImportSplitEditorView: View {
         .accessibilityLabel("Photo \(index + 1), \(timeLabel(for: url))")
         .accessibilityValue(
             mode == .byTime
-                ? (index == 0 ? "First shoot start" : (isBoundary ? "Starts a new shoot" : "Same shoot"))
-                : (isSelected ? "Selected" : "Not selected")
+                ? (index == 0 ? String(localized: "First shoot start") : (isBoundary ? String(localized: "Starts a new shoot") : String(localized: "Same shoot")))
+                : (isSelected ? String(localized: "Selected") : String(localized: "Not selected"))
         )
         .accessibilityHint(
             mode == .byTime
-                ? "Toggle whether this photo starts a new shoot"
-                : "Toggle this photo for moving to a new shoot"
+                ? String(localized: "Toggle whether this photo starts a new shoot")
+                : String(localized: "Toggle this photo for moving to a new shoot")
         )
     }
 
@@ -201,8 +208,10 @@ struct ImportSplitEditorView: View {
                     .lineLimit(2)
             } else {
                 Text(selection.isEmpty
-                     ? "No photos selected"
-                     : "\(selection.count) photo\(selection.count == 1 ? "" : "s") selected")
+                     ? String(localized: "No photos selected")
+                     : selection.count == 1
+                        ? String(localized: "1 photo selected")
+                        : String(localized: "\(selection.count) photos selected"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -265,8 +274,9 @@ struct ImportSplitEditorView: View {
 
     private var resultSummary: String {
         let count = boundaries.count + 1
-        if count == 1 { return "No split — click photos where a new shoot begins." }
-        return "Will create \(count) shoots: \(resultNames.joined(separator: ", "))"
+        if count == 1 { return String(localized: "No split — click photos where a new shoot begins.") }
+        let names = resultNames.joined(separator: ", ")
+        return String(localized: "Will create \(count) shoots: \(names)")
     }
 
     private var resultNames: [String] {
@@ -293,8 +303,8 @@ struct ImportSplitEditorView: View {
         let totalMinutes = Int(seconds / 60)
         let hours = totalMinutes / 60
         let minutes = totalMinutes % 60
-        if hours > 0 { return minutes > 0 ? "\(hours)h \(minutes)m gap" : "\(hours)h gap" }
-        return "\(minutes)m gap"
+        if hours > 0 { return minutes > 0 ? String(localized: "\(hours)h \(minutes)m gap") : String(localized: "\(hours)h gap") }
+        return String(localized: "\(minutes)m gap")
     }
 
     private static let timeFormatter: DateFormatter = {

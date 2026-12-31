@@ -111,10 +111,10 @@ nonisolated enum KnownPeopleCloudGenerationFailure: Error, Equatable, LocalizedE
 
     var errorDescription: String? {
         switch self {
-        case .invalidRoot: "The Known People iCloud location is not a valid file URL."
-        case .malformedPointer: "The Known People iCloud generation record is malformed."
-        case .invalidGeneration: "The published Known People iCloud generation failed validation."
-        case .publicationFailed: "The Known People iCloud generation could not be published safely."
+        case .invalidRoot: String(localized: "The Known People iCloud location is not a valid file URL.")
+        case .malformedPointer: String(localized: "The Known People iCloud generation record is malformed.")
+        case .invalidGeneration: String(localized: "The published Known People iCloud generation failed validation.")
+        case .publicationFailed: String(localized: "The Known People iCloud generation could not be published safely.")
         }
     }
 }

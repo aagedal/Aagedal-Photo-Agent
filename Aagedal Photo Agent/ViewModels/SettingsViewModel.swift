@@ -22,9 +22,9 @@ enum DefaultEditDestination: String, CaseIterable, Identifiable {
     var displayName: String {
         switch self {
         case .internalEditor:
-            return "Internal Editor"
+            return String(localized: "Internal Editor")
         case .externalEditor:
-            return "External App"
+            return String(localized: "External App")
         }
     }
 }
@@ -56,19 +56,19 @@ nonisolated enum QuickListType: String, CaseIterable, Identifiable, Sendable {
 
     var displayName: String {
         switch self {
-        case .keywords: return "Keywords"
-        case .personShown: return "Person Shown"
-        case .copyright: return "Copyright"
-        case .creator: return "Creator"
-        case .credit: return "Credit"
-        case .city: return "City"
-        case .country: return "Country"
-        case .event: return "Event"
+        case .keywords: return String(localized: "Keywords")
+        case .personShown: return String(localized: "Person Shown")
+        case .copyright: return String(localized: "Copyright")
+        case .creator: return String(localized: "Creator")
+        case .credit: return String(localized: "Credit")
+        case .city: return String(localized: "City")
+        case .country: return String(localized: "Country")
+        case .event: return String(localized: "Event")
         }
     }
 
     var defaultFilename: String {
-        "\(displayName) Quick List.txt"
+        String(localized: "\(displayName) Quick List.txt", comment: "Suggested file name when exporting a quick list")
     }
 }
 
@@ -83,11 +83,11 @@ nonisolated enum DevelopSliderGroup: String, CaseIterable, Identifiable, Sendabl
 
     var title: String {
         switch self {
-        case .color: return "Color"
-        case .tone: return "Tone"
-        case .detail: return "Detail"
-        case .film: return "Film Emulation"
-        case .privacy: return "Privacy"
+        case .color: return String(localized: "Color")
+        case .tone: return String(localized: "Tone")
+        case .detail: return String(localized: "Detail")
+        case .film: return String(localized: "Film Emulation")
+        case .privacy: return String(localized: "Privacy")
         }
     }
 
@@ -124,13 +124,13 @@ nonisolated enum DevelopPanelSection: String, CaseIterable, Identifiable, Sendab
 
     var title: String {
         switch self {
-        case .color: return "Color"
-        case .exposure: return "Exposure"
-        case .detail: return "Detail"
-        case .toneCurve: return "Tone Curve"
-        case .hsl: return "Hue / Saturation / Density"
-        case .anonymizer: return "Anonymizer"
-        case .filmEmulation: return "Film Emulation"
+        case .color: return String(localized: "Color")
+        case .exposure: return String(localized: "Exposure")
+        case .detail: return String(localized: "Detail")
+        case .toneCurve: return String(localized: "Tone Curve")
+        case .hsl: return String(localized: "Hue / Saturation / Density")
+        case .anonymizer: return String(localized: "Anonymizer")
+        case .filmEmulation: return String(localized: "Film Emulation")
         }
     }
 
@@ -172,9 +172,9 @@ nonisolated enum DevelopPanelSection: String, CaseIterable, Identifiable, Sendab
     var alwaysVisibleControlNames: [String] {
         switch self {
         case .color:
-            return ["White Balance", "Tint"]
+            return [String(localized: "White Balance"), String(localized: "Tint")]
         case .exposure:
-            return ["Exposure"]
+            return [String(localized: "Exposure")]
         case .detail, .toneCurve, .hsl, .anonymizer, .filmEmulation:
             return []
         }
@@ -225,26 +225,26 @@ nonisolated enum DevelopSlider: String, CaseIterable, Identifiable, Sendable {
 
     var displayName: String {
         switch self {
-        case .saturation: return "Saturation"
-        case .vibrance: return "Vibrance"
-        case .density: return "Density"
-        case .hsl: return "Hue / Saturation / Density"
-        case .contrast: return "Contrast"
-        case .highlights: return "Highlights"
-        case .shadows: return "Shadows"
-        case .whites: return "Whites"
-        case .blacks: return "Blacks"
-        case .toneCurve: return "Tone Curve"
-        case .sharpness: return "Sharpness"
-        case .clarity: return "Clarity"
-        case .dehaze: return "Dehaze"
-        case .filmGrain: return "Film Grain"
-        case .filmGrainCoarseness: return "Grain Size"
-        case .halation: return "Halation"
-        case .bloom: return "Bloom"
-        case .vignette: return "Vignette"
-        case .edgeBlur: return "Edge Blur"
-        case .anonymizer: return "Anonymizer"
+        case .saturation: return String(localized: "Saturation")
+        case .vibrance: return String(localized: "Vibrance")
+        case .density: return String(localized: "Density")
+        case .hsl: return String(localized: "Hue / Saturation / Density")
+        case .contrast: return String(localized: "Contrast")
+        case .highlights: return String(localized: "Highlights")
+        case .shadows: return String(localized: "Shadows")
+        case .whites: return String(localized: "Whites")
+        case .blacks: return String(localized: "Blacks")
+        case .toneCurve: return String(localized: "Tone Curve")
+        case .sharpness: return String(localized: "Sharpness")
+        case .clarity: return String(localized: "Clarity")
+        case .dehaze: return String(localized: "Dehaze")
+        case .filmGrain: return String(localized: "Film Grain")
+        case .filmGrainCoarseness: return String(localized: "Grain Size")
+        case .halation: return String(localized: "Halation")
+        case .bloom: return String(localized: "Bloom")
+        case .vignette: return String(localized: "Vignette")
+        case .edgeBlur: return String(localized: "Edge Blur")
+        case .anonymizer: return String(localized: "Anonymizer")
         }
     }
 
@@ -785,7 +785,7 @@ final class SettingsViewModel {
     }
 
     var defaultExternalEditorName: String {
-        guard !defaultExternalEditor.isEmpty else { return "Not set" }
+        guard !defaultExternalEditor.isEmpty else { return String(localized: "Not set") }
         return URL(fileURLWithPath: defaultExternalEditor).deletingPathExtension().lastPathComponent
     }
 

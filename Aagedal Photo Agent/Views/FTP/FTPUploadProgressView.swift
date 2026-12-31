@@ -120,11 +120,13 @@ struct FTPUploadProgressView: View {
         HStack(spacing: 4) {
             Image(systemName: viewModel.errorMessages.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(viewModel.errorMessages.isEmpty ? Color.green : Color.orange)
-            Text(viewModel.uploadStopped ? "Upload stopped" : "Upload complete")
+            Text(viewModel.uploadStopped ? String(localized: "Upload stopped") : String(localized: "Upload complete"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if !viewModel.errorMessages.isEmpty {
-                Text("(\(viewModel.errorMessages.count) error\(viewModel.errorMessages.count == 1 ? "" : "s"))")
+                Text(viewModel.errorMessages.count == 1
+                    ? String(localized: "(1 error)")
+                    : String(localized: "(\(viewModel.errorMessages.count) errors)"))
                     .font(.caption)
                     .foregroundStyle(.red)
             }
@@ -134,7 +136,9 @@ struct FTPUploadProgressView: View {
                     viewModel.retryFailedUploads()
                 }
                 .controlSize(.small)
-                .help("Send only the \(viewModel.failedSourceURLs.count) file\(viewModel.failedSourceURLs.count == 1 ? "" : "s") that didn't arrive, with the same settings")
+                .help(viewModel.failedSourceURLs.count == 1
+                    ? String(localized: "Send only the 1 file that didn't arrive, with the same settings")
+                    : String(localized: "Send only the \(viewModel.failedSourceURLs.count) files that didn't arrive, with the same settings"))
             }
             Button {
                 viewModel.dismissUploadCompletion()

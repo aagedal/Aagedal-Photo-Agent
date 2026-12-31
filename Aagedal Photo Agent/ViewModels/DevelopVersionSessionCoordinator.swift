@@ -17,17 +17,17 @@ nonisolated enum DevelopVersionNameAction: Identifiable, Equatable, Sendable {
 
     var title: String {
         switch self {
-        case .create: "New Version from Current"
-        case .rename: "Rename Version"
-        case .duplicate: "Duplicate Version"
+        case .create: String(localized: "New Version from Current")
+        case .rename: String(localized: "Rename Version")
+        case .duplicate: String(localized: "Duplicate Version")
         }
     }
 
     var actionLabel: String {
         switch self {
-        case .create: "Create"
-        case .rename: "Rename"
-        case .duplicate: "Duplicate"
+        case .create: String(localized: "Create")
+        case .rename: String(localized: "Rename")
+        case .duplicate: String(localized: "Duplicate")
         }
     }
 }
@@ -62,12 +62,12 @@ final class DevelopVersionDialogsCoordinator {
         nameAction = action
         switch action {
         case .create:
-            nameDraft = "Version \((catalog?.versions.count ?? 0) + 1)"
+            nameDraft = String(localized: "Version \((catalog?.versions.count ?? 0) + 1)", comment: "Default name for a new named Develop version")
         case let .rename(id):
             nameDraft = catalog?.versions.first(where: { $0.id == id })?.name ?? ""
         case let .duplicate(id):
-            let sourceName = catalog?.versions.first(where: { $0.id == id })?.name ?? "Version"
-            nameDraft = "\(sourceName) Copy"
+            let sourceName = catalog?.versions.first(where: { $0.id == id })?.name ?? String(localized: "Version", comment: "Fallback name of a named Develop version")
+            nameDraft = String(localized: "\(sourceName) Copy", comment: "Default name for a duplicated Develop version")
         }
     }
 
@@ -119,13 +119,13 @@ nonisolated enum DevelopVersionPersistenceState: Equatable {
 
     var label: String {
         switch self {
-        case .unavailable: "Unavailable"
-        case .loading: "Loading…"
-        case .clean: "Ready"
-        case .dirty: "Unsaved"
-        case .saving: "Saving…"
-        case .saved: "Saved"
-        case .failed: "Save Failed"
+        case .unavailable: String(localized: "Unavailable")
+        case .loading: String(localized: "Loading…")
+        case .clean: String(localized: "Ready")
+        case .dirty: String(localized: "Unsaved")
+        case .saving: String(localized: "Saving…")
+        case .saved: String(localized: "Saved")
+        case .failed: String(localized: "Save Failed")
         }
     }
 
@@ -271,11 +271,11 @@ final class DevelopVersionSessionCoordinator {
                 case .sourceChanged:
                     catalog = nil
                     persistenceState = .unavailable
-                    notice = "This photo has changed since its named versions were saved, so they can't be used with it. The versions are kept unchanged."
+                    notice = String(localized: "This photo has changed since its named versions were saved, so they can't be used with it. The versions are kept unchanged.")
                 case let .newerSchema(schemaVersion, _, _, _):
                     catalog = nil
                     persistenceState = .unavailable
-                    notice = "This photo's named versions were saved by a newer version of Photo Agent (format \(schemaVersion)). Update Photo Agent to use them. They're kept unchanged."
+                    notice = String(localized: "This photo's named versions were saved by a newer version of Photo Agent (format \(schemaVersion)). Update Photo Agent to use them. They're kept unchanged.")
                 }
             } catch is CancellationError {
                 return
@@ -354,7 +354,7 @@ final class DevelopVersionSessionCoordinator {
                 guard !Task.isCancelled, sessionID == expectedSessionID,
                       saveGeneration == expectedGeneration else { return }
                 guard let (saved, storage) = result else {
-                    let message = "The source changed before the named version could be saved."
+                    let message = String(localized: "The source changed before the named version could be saved.")
                     persistenceState = .failed(message)
                     notice = message
                     return
@@ -468,7 +468,7 @@ final class DevelopVersionSessionCoordinator {
                 return .succeeded
             }
             guard let (saved, storage) = result else {
-                let message = "The source changed before the named version could be saved."
+                let message = String(localized: "The source changed before the named version could be saved.")
                 persistenceState = .failed(message)
                 notice = message
                 return .failed(message)
@@ -552,7 +552,7 @@ final class DevelopVersionSessionCoordinator {
         do {
             catalog = try latest.reassociated(to: current)
         } catch {
-            notice = "Named versions could not follow this photo's saved Develop settings: \(error.localizedDescription)"
+            notice = String(localized: "Named versions could not follow this photo's saved Develop settings: \(error.localizedDescription)")
             return
         }
         guard storage != nil, let repository else { return }
@@ -576,7 +576,7 @@ final class DevelopVersionSessionCoordinator {
             } catch {
                 guard !Task.isCancelled, sessionID == session else { return }
                 log.error("Develop versions could not follow a metadata-only source rewrite: \(error.localizedDescription, privacy: .private)")
-                notice = "Named versions could not follow this photo's saved Develop settings: \(error.localizedDescription)"
+                notice = String(localized: "Named versions could not follow this photo's saved Develop settings: \(error.localizedDescription)")
             }
         }
     }

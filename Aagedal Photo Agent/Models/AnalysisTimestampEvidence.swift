@@ -9,11 +9,11 @@ nonisolated enum AnalysisTimestampSource: String, Codable, CaseIterable, Sendabl
 
     var displayName: String {
         switch self {
-        case .embeddedMetadata: "Embedded metadata"
-        case .gpsMetadata: "GPS metadata"
-        case .fileSystem: "File system"
-        case .sidecar: "XMP sidecar"
-        case .userEntered: "User observation"
+        case .embeddedMetadata: String(localized: "Embedded metadata")
+        case .gpsMetadata: String(localized: "GPS metadata")
+        case .fileSystem: String(localized: "File system")
+        case .sidecar: String(localized: "XMP sidecar")
+        case .userEntered: String(localized: "User observation")
         }
     }
 }
@@ -28,12 +28,12 @@ nonisolated enum AnalysisTimestampKind: String, Codable, CaseIterable, Sendable 
 
     var displayName: String {
         switch self {
-        case .capture: "Capture time"
-        case .gps: "GPS time"
-        case .fileCreation: "File created"
-        case .fileModification: "File modified"
-        case .sidecarModification: "Sidecar modified"
-        case .observation: "Observed time"
+        case .capture: String(localized: "Capture time")
+        case .gps: String(localized: "GPS time")
+        case .fileCreation: String(localized: "File created")
+        case .fileModification: String(localized: "File modified")
+        case .sidecarModification: String(localized: "Sidecar modified")
+        case .observation: String(localized: "Observed time")
         }
     }
 }
@@ -46,10 +46,10 @@ nonisolated enum AnalysisTimestampPrecision: String, Codable, CaseIterable, Send
 
     var displayName: String {
         switch self {
-        case .day: "Day"
-        case .minute: "Minute"
-        case .second: "Second"
-        case .subsecond: "Subsecond"
+        case .day: String(localized: "Day", comment: "Timestamp precision")
+        case .minute: String(localized: "Minute", comment: "Timestamp precision")
+        case .second: String(localized: "Second", comment: "Timestamp precision")
+        case .subsecond: String(localized: "Subsecond", comment: "Timestamp precision")
         }
     }
 
@@ -272,7 +272,7 @@ nonisolated struct AnalysisObservation: Identifiable, Codable, Equatable, Sendab
 
     init(
         id: UUID = UUID(),
-        title: String = "Observation",
+        title: String = String(localized: "Observation", comment: "Default title of an investigator note"),
         note: String,
         now: Date = Date()
     ) {
@@ -308,7 +308,7 @@ nonisolated enum AnalysisTimelineResolver {
                 kind: .capture,
                 value: value,
                 source: .embeddedMetadata,
-                sourceDetail: "EXIF/XMP capture timestamp",
+                sourceDetail: String(localized: "EXIF/XMP capture timestamp"),
                 now: now
             ))
         }
@@ -318,7 +318,7 @@ nonisolated enum AnalysisTimelineResolver {
                 kind: .gps,
                 value: value,
                 source: .gpsMetadata,
-                sourceDetail: "GPS date/time metadata",
+                sourceDetail: String(localized: "GPS date/time metadata"),
                 now: now
             ))
         }
@@ -327,7 +327,7 @@ nonisolated enum AnalysisTimelineResolver {
                 id: "file-creation",
                 kind: .fileCreation,
                 date: date,
-                detail: "Source file creation date",
+                detail: String(localized: "Source file creation date"),
                 now: now
             ))
         }
@@ -336,7 +336,7 @@ nonisolated enum AnalysisTimelineResolver {
                 id: "file-modification",
                 kind: .fileModification,
                 date: date,
-                detail: "Source file modification date",
+                detail: String(localized: "Source file modification date"),
                 now: now
             ))
         }
@@ -350,7 +350,7 @@ nonisolated enum AnalysisTimelineResolver {
                     timeZone: TimeZone(secondsFromGMT: 0)!
                 ),
                 source: .sidecar,
-                sourceDetail: "XMP sidecar modification date",
+                sourceDetail: String(localized: "XMP sidecar modification date"),
                 now: now
             ))
         }
@@ -383,7 +383,7 @@ nonisolated enum AnalysisTimelineResolver {
                 conflicts.append(AnalysisTimestampConflict(
                     id: "acquisition-\(left.id)-\(right.id)",
                     evidenceIDs: [left.id, right.id],
-                    explanation: "Capture and GPS timestamps identify different absolute times."
+                    explanation: String(localized: "Capture and GPS timestamps identify different absolute times.")
                 ))
             }
         }
@@ -398,7 +398,7 @@ nonisolated enum AnalysisTimelineResolver {
                 conflicts.append(AnalysisTimestampConflict(
                     id: "chronology-\(capture.id)-\(modification.id)",
                     evidenceIDs: [capture.id, modification.id],
-                    explanation: "A capture timestamp occurs after the source file modification time."
+                    explanation: String(localized: "A capture timestamp occurs after the source file modification time.")
                 ))
             }
         }

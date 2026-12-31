@@ -44,7 +44,7 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
             let enabled = await Self.locationServicesEnabled()
             guard let self, !Task.isCancelled, self.isLocating else { return }
             guard enabled else {
-                self.finish(with: "Location Services are turned off. Turn them on in System Settings → Privacy & Security → Location Services.")
+                self.finish(with: String(localized: "Location Services are turned off. Turn them on in System Settings → Privacy & Security → Location Services."))
                 return
             }
             self.requestAuthorizedLocation()
@@ -73,11 +73,11 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
         case .authorizedAlways, .authorizedWhenInUse:
             manager.requestLocation()
         case .denied:
-            finish(with: "Location access is denied. Allow it in System Settings → Privacy & Security → Location Services.")
+            finish(with: String(localized: "Location access is denied. Allow it in System Settings → Privacy & Security → Location Services."))
         case .restricted:
-            finish(with: "Location access is restricted on this Mac.")
+            finish(with: String(localized: "Location access is restricted on this Mac."))
         @unknown default:
-            finish(with: "The current location is unavailable.")
+            finish(with: String(localized: "The current location is unavailable."))
         }
     }
 
@@ -89,13 +89,13 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
             case .authorizedAlways, .authorizedWhenInUse:
                 self.ensureManager().requestLocation()
             case .denied:
-                self.finish(with: "Location access is denied. Allow it in System Settings → Privacy & Security → Location Services.")
+                self.finish(with: String(localized: "Location access is denied. Allow it in System Settings → Privacy & Security → Location Services."))
             case .restricted:
-                self.finish(with: "Location access is restricted on this Mac.")
+                self.finish(with: String(localized: "Location access is restricted on this Mac."))
             case .notDetermined:
                 break
             @unknown default:
-                self.finish(with: "The current location is unavailable.")
+                self.finish(with: String(localized: "The current location is unavailable."))
             }
         }
     }
@@ -105,7 +105,7 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
               location.horizontalAccuracy >= 0 else {
             Task { @MainActor [weak self] in
                 guard let self, self.isLocating else { return }
-                self.finish(with: "The current location could not be determined.")
+                self.finish(with: String(localized: "The current location could not be determined."))
             }
             return
         }
@@ -125,9 +125,9 @@ final class CurrentLocationProvider: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         let message: String
         if let locationError = error as? CLError, locationError.code == .denied {
-            message = "Location access is denied. Allow it in System Settings → Privacy & Security → Location Services."
+            message = String(localized: "Location access is denied. Allow it in System Settings → Privacy & Security → Location Services.")
         } else {
-            message = "Could not get the current location: \(error.localizedDescription)"
+            message = String(localized: "Could not get the current location: \(error.localizedDescription)")
         }
         Task { @MainActor [weak self] in
             guard let self, self.isLocating else { return }
@@ -149,7 +149,7 @@ struct GPSSectionView: View {
     var focusedField: FocusState<String?>.Binding? = nil
 
     // Header configuration
-    var title: String = "Location"
+    var title: String = String(localized: "Location")
 
     // Reverse geocoding parameters
     var isBatchMode: Bool = false
@@ -171,7 +171,7 @@ struct GPSSectionView: View {
         onChanged: @escaping () -> Void,
         focusKey: String? = nil,
         focusedField: FocusState<String?>.Binding? = nil,
-        title: String = "Location",
+        title: String = String(localized: "Location"),
         isBatchMode: Bool = false,
         isReverseGeocoding: Bool = false,
         geocodingError: String? = nil,
@@ -605,11 +605,11 @@ struct GPSSectionView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
                     .accessibilityLabel(isBatchMode
-                        ? "Auto-fill City and Country for selected images"
-                        : "Auto-fill City and Country from GPS")
+                        ? String(localized: "Auto-fill City and Country for selected images")
+                        : String(localized: "Auto-fill City and Country from GPS"))
                     .disabled((!hasGPS && !isBatchMode) || isReverseGeocoding)
                 }
-                .help(isBatchMode ? "Auto-fill City/Country for all selected images" : "Auto-fill City and Country from GPS")
+                .help(isBatchMode ? String(localized: "Auto-fill City/Country for all selected images") : String(localized: "Auto-fill City and Country from GPS"))
             }
 
             if hasGPS {
@@ -637,11 +637,11 @@ struct GPSSectionView: View {
     private func formatMenuTitle(for format: CoordinateFormat) -> String {
         switch format {
         case .decimalDegrees:
-            "DD (Decimal Degrees)"
+            String(localized: "DD (Decimal Degrees)")
         case .degreesMinutesSeconds:
-            "DMS (Degrees, Minutes, Seconds)"
+            String(localized: "DMS (Degrees, Minutes, Seconds)")
         case .degreesDecimalMinutes:
-            "DDM (Degrees, Decimal Minutes)"
+            String(localized: "DDM (Degrees, Decimal Minutes)")
         }
     }
 
@@ -665,7 +665,7 @@ struct GPSSectionView: View {
         }
 
         if Self.looksLikeCoordinateAttempt(trimmed) {
-            parseError = "Invalid coordinates. Use DD (59.9139, 10.7522), DMS (59°54'50.0\"N 10°45'7.9\"E), or DDM (59°54.833'N 10°45.132'E)."
+            parseError = String(localized: "Invalid coordinates. Use DD (59.9139, 10.7522), DMS (59°54'50.0\"N 10°45'7.9\"E), or DDM (59°54.833'N 10°45.132'E).")
             return
         }
 
@@ -721,14 +721,14 @@ struct GPSSectionView: View {
                 if let error {
                     let nsError = error as NSError
                     if nsError.domain == MKErrorDomain && nsError.code == MKError.placemarkNotFound.rawValue {
-                        searchErrorMessage = "Location not found."
+                        searchErrorMessage = String(localized: "Location not found.")
                     } else if nsError.code != NSUserCancelledError {
-                        searchErrorMessage = "Location search failed: \(error.localizedDescription)"
+                        searchErrorMessage = String(localized: "Location search failed: \(error.localizedDescription)")
                     }
                     return
                 }
                 guard let item = response?.mapItems.first else {
-                    searchErrorMessage = "Location not found."
+                    searchErrorMessage = String(localized: "Location not found.")
                     return
                 }
                 if #available(macOS 26, *) {
@@ -828,8 +828,8 @@ class LocationSearchCompleter: NSObject, MKLocalSearchCompleterDelegate {
             self.results = []
             self.resultsQuery = ""
             self.errorMessage = detail.isEmpty
-                ? "Place search is temporarily unavailable."
-                : "Place search failed: \(detail)"
+                ? String(localized: "Place search is temporarily unavailable.")
+                : String(localized: "Place search failed: \(detail)")
         }
     }
 }

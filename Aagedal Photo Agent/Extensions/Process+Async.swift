@@ -211,8 +211,8 @@ extension Process {
 
         if status != 0 && !allowNonZeroExit {
             let message = stderr.isEmpty
-                ? "Process exited with status \(status)"
-                : "Process exited with status \(status): \(stderr.prefix(500))"
+                ? String(localized: "Process exited with status \(status)")
+                : String(localized: "Process exited with status \(status): \(String(stderr.prefix(500)))")
             throw NSError(
                 domain: "Process+Async", code: Int(status),
                 userInfo: [NSLocalizedDescriptionKey: message]

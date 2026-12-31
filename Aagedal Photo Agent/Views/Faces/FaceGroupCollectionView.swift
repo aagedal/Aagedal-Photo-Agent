@@ -17,7 +17,7 @@ final class FaceGroupCollectionView: NSCollectionView {
         overlay.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.4).cgColor
         overlay.layer?.borderWidth = 2
 
-        let label = NSTextField(labelWithString: "+ New Group")
+        let label = NSTextField(labelWithString: String(localized: "+ New Group"))
         label.font = .systemFont(ofSize: 13, weight: .medium)
         label.textColor = .controlAccentColor
         label.translatesAutoresizingMaskIntoConstraints = false

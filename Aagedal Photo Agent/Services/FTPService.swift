@@ -57,14 +57,14 @@ nonisolated enum FTPFailureCategory: String, Codable, Equatable, Sendable {
     /// One-sentence, credential-free explanation for the user.
     var userMessage: String {
         switch self {
-        case .loginDenied: "Login denied — check the user name and password."
-        case .accessDenied: "The server denied access to the remote folder — check the folder and its permissions."
-        case .serverUnreachable: "The server couldn't be reached — check the host, port and network."
-        case .ftpsUnsupported: "The server doesn't support FTPS — edit the server to use plain FTP or a different port."
-        case .certificateUntrusted: "The server's certificate isn't trusted."
-        case .secureConnectionFailed: "The secure (TLS) connection to the server failed."
-        case .timedOut: "The transfer stalled and timed out."
-        case .fileRejected: "The server did not accept the file."
+        case .loginDenied: String(localized: "Login denied — check the user name and password.")
+        case .accessDenied: String(localized: "The server denied access to the remote folder — check the folder and its permissions.")
+        case .serverUnreachable: String(localized: "The server couldn't be reached — check the host, port and network.")
+        case .ftpsUnsupported: String(localized: "The server doesn't support FTPS — edit the server to use plain FTP or a different port.")
+        case .certificateUntrusted: String(localized: "The server's certificate isn't trusted.")
+        case .secureConnectionFailed: String(localized: "The secure (TLS) connection to the server failed.")
+        case .timedOut: String(localized: "The transfer stalled and timed out.")
+        case .fileRejected: String(localized: "The server did not accept the file.")
         }
     }
 }
@@ -444,7 +444,7 @@ struct FTPService: Sendable {
                 connection: connection
             ), nil)
             if rootProbe.terminationStatus == 0 {
-                return "Connected. The folder “\(connection.remotePath)” doesn't exist yet or can't be listed; uploads will try to create it."
+                return String(localized: "Connected. The folder “\(connection.remotePath)” doesn't exist yet or can't be listed; uploads will try to create it.")
             }
         }
         throw FTPError.connectionTestFailed(directoryProbe.terminationStatus, directoryProbe.standardError)
@@ -703,15 +703,15 @@ struct FTPService: Sendable {
         var errorDescription: String? {
             switch self {
             case .uploadFailed(let code, let stderr):
-                return Self.describe(code: code, stderr: stderr, prefix: "Upload failed")
+                return Self.describe(code: code, stderr: stderr, isUpload: true)
             case .connectionTestFailed(let code, let stderr):
-                return Self.describe(code: code, stderr: stderr, prefix: "Connection test failed")
+                return Self.describe(code: code, stderr: stderr, isUpload: false)
             case .encodingFailed:
-                return "Failed to encode FTP credentials as UTF-8"
+                return String(localized: "Failed to encode FTP credentials as UTF-8")
             case .invalidCredential(let field, let reason):
-                return "FTP \(field) \(reason). Edit the server to fix it."
+                return Self.invalidCredentialDescription(field: field, reason: reason)
             case .netrcCreationFailed(let errno):
-                return "Failed to create temporary credential file (errno \(errno))"
+                return String(localized: "Failed to create temporary credential file (errno \(errno))")
             case .sftpUnavailable:
                 return FTPConnection.sftpUnavailableMessage
             }
@@ -746,48 +746,69 @@ struct FTPService: Sendable {
         nonisolated static func plainReason(forUncategorizedExit code: Int32) -> String? {
             switch code {
             case 25: nil
-            case 21: "The server refused to rename the uploaded file."
-            case 23: "The file couldn't be written on this Mac — check disk space."
-            case 26: "The photo couldn't be read on this Mac — check that it's still there."
-            case 55, 56: "The connection dropped during the transfer. Try again."
-            case 78: "The remote folder wasn't found — check the folder in Settings → FTP."
-            default: "The upload stopped unexpectedly. Try again; if it keeps failing, use Test Connection in Settings → FTP."
+            case 21: String(localized: "The server refused to rename the uploaded file.")
+            case 23: String(localized: "The file couldn't be written on this Mac — check disk space.")
+            case 26: String(localized: "The photo couldn't be read on this Mac — check that it's still there.")
+            case 55, 56: String(localized: "The connection dropped during the transfer. Try again.")
+            case 78: String(localized: "The remote folder wasn't found — check the folder in Settings → FTP.")
+            default: String(localized: "The upload stopped unexpectedly. Try again; if it keeps failing, use Test Connection in Settings → FTP.")
             }
         }
 
-        private static func describe(code: Int32, stderr: String, prefix: String) -> String {
-            let description = curlExitCodeDescription(code, prefix: prefix)
+        /// Full-sentence description for `invalidCredential`. `field`/`reason` are the fixed
+        /// English tokens thrown by `netrcContent`; unknown combinations fall back to them verbatim.
+        private static func invalidCredentialDescription(field: String, reason: String) -> String {
+            switch (field, reason) {
+            case ("host", "is empty"):
+                return String(localized: "FTP host is empty. Edit the server to fix it.")
+            case ("host", _):
+                return String(localized: "FTP host contains spaces, control characters, '/', '@', '?', '#' or quotes. Edit the server to fix it.")
+            case ("username", "is empty"):
+                return String(localized: "FTP username is empty. Edit the server to fix it.")
+            case ("password", "is empty"):
+                return String(localized: "FTP password is empty. Edit the server to fix it.")
+            default:
+                return String(localized: "FTP \(field) \(reason). Edit the server to fix it.")
+            }
+        }
+
+        private static func describe(code: Int32, stderr: String, isUpload: Bool) -> String {
+            let description = curlExitCodeDescription(code, isUpload: isUpload)
             if let detail = extractCurlError(from: stderr) {
                 return "\(description) \u{2014} \(detail)"
             }
             return description
         }
 
-        private static func curlExitCodeDescription(_ code: Int32, prefix: String) -> String {
+        private static func curlExitCodeDescription(_ code: Int32, isUpload: Bool) -> String {
+            let reason: String
             switch code {
-            case 1:  return "\(prefix): protocol not supported by macOS's curl"
-            case 5:  return "\(prefix): proxy connection refused"
-            case 6:  return "\(prefix): could not resolve host"
-            case 7:  return "\(prefix): could not connect to server"
-            case 9:  return "\(prefix): the server denied access to the remote folder — check the folder and its permissions"
-            case 21: return "\(prefix): the server refused a command (rename)"
-            case 23: return "\(prefix): could not write data to disk"
-            case 25: return "\(prefix): the server refused to store the file"
-            case 26: return "\(prefix): could not read local file"
-            case 28: return "\(prefix): connection timed out or stalled"
-            case 35: return "\(prefix): SSL/TLS handshake error"
-            case 51, 60, 83: return "\(prefix): The server's certificate isn't trusted"
-            case 55: return "\(prefix): error sending data"
-            case 56: return "\(prefix): error receiving data"
-            case 58, 59, 66, 77, 80, 90, 91: return "\(prefix): the secure (TLS) connection failed"
-            case 64: return "\(prefix): The server doesn't support FTPS — edit the server to use plain FTP or a different port"
-            case 67: return "\(prefix): Login denied — check the user name and password"
-            case 78: return "\(prefix): remote folder not found"
+            case 1:  reason = String(localized: "protocol not supported by macOS's curl")
+            case 5:  reason = String(localized: "proxy connection refused")
+            case 6:  reason = String(localized: "could not resolve host")
+            case 7:  reason = String(localized: "could not connect to server")
+            case 9:  reason = String(localized: "the server denied access to the remote folder — check the folder and its permissions")
+            case 21: reason = String(localized: "the server refused a command (rename)")
+            case 23: reason = String(localized: "could not write data to disk")
+            case 25: reason = String(localized: "the server refused to store the file")
+            case 26: reason = String(localized: "could not read local file")
+            case 28: reason = String(localized: "connection timed out or stalled")
+            case 35: reason = String(localized: "SSL/TLS handshake error")
+            case 51, 60, 83: reason = String(localized: "The server's certificate isn't trusted")
+            case 55: reason = String(localized: "error sending data")
+            case 56: reason = String(localized: "error receiving data")
+            case 58, 59, 66, 77, 80, 90, 91: reason = String(localized: "the secure (TLS) connection failed")
+            case 64: reason = String(localized: "The server doesn't support FTPS — edit the server to use plain FTP or a different port")
+            case 67: reason = String(localized: "Login denied — check the user name and password")
+            case 78: reason = String(localized: "remote folder not found")
             default:
-                return prefix == "Upload failed"
-                    ? "The upload stopped unexpectedly. Try again; if it keeps failing, use Test Connection in Settings → FTP."
-                    : "The connection test failed unexpectedly. Check the server settings and try again."
+                return isUpload
+                    ? String(localized: "The upload stopped unexpectedly. Try again; if it keeps failing, use Test Connection in Settings → FTP.")
+                    : String(localized: "The connection test failed unexpectedly. Check the server settings and try again.")
             }
+            return isUpload
+                ? String(localized: "Upload failed: \(reason)", comment: "FTP upload failure; the argument is the reason")
+                : String(localized: "Connection test failed: \(reason)", comment: "FTP connection test failure; the argument is the reason")
         }
 
         /// Extracts the last "curl: (N) ..." diagnostic from stderr. `--progress-bar` redraws

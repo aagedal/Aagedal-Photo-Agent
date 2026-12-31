@@ -11,7 +11,7 @@ nonisolated enum AppleFoundationDescriptionBackend {
         var isAvailable: Bool { self == .available }
         var message: String {
             switch self {
-            case .available: "Apple’s on-device model is ready. No Photo Agent model download is needed."
+            case .available: String(localized: "Apple’s on-device model is ready. No Photo Agent model download is needed.")
             case .unavailable(let reason): reason
             }
         }
@@ -21,13 +21,13 @@ nonisolated enum AppleFoundationDescriptionBackend {
         switch SystemLanguageModel.default.availability {
         case .available: return .available
         case .unavailable(.deviceNotEligible):
-            return .unavailable("This Mac is not eligible for Apple Intelligence. Choose a local description model.")
+            return .unavailable(String(localized: "This Mac is not eligible for Apple Intelligence. Choose a local description model."))
         case .unavailable(.appleIntelligenceNotEnabled):
-            return .unavailable("Enable Apple Intelligence in System Settings, then check availability again.")
+            return .unavailable(String(localized: "Enable Apple Intelligence in System Settings, then check availability again."))
         case .unavailable(.modelNotReady):
-            return .unavailable("Apple’s on-device model is not ready. Check Apple Intelligence in System Settings and try again when its setup finishes.")
+            return .unavailable(String(localized: "Apple’s on-device model is not ready. Check Apple Intelligence in System Settings and try again when its setup finishes."))
         case .unavailable:
-            return .unavailable("Apple’s on-device model is unavailable. Check Apple Intelligence in System Settings or choose a local model.")
+            return .unavailable(String(localized: "Apple’s on-device model is unavailable. Check Apple Intelligence in System Settings or choose a local model."))
         }
     }
 
@@ -36,7 +36,7 @@ nonisolated enum AppleFoundationDescriptionBackend {
         if case .unavailable(let reason) = availability {
             throw DescriptionAssistantError.appleModelUnavailable(reason)
         }
-        guard languageSupported else { throw DescriptionAssistantError.appleUnsupportedLanguage(language.rawValue) }
+        guard languageSupported else { throw DescriptionAssistantError.appleUnsupportedLanguage(language.displayName) }
     }
 
     static func supports(_ language: DescriptionAssistantLanguage) -> Bool {
@@ -53,7 +53,7 @@ nonisolated enum AppleFoundationDescriptionBackend {
         #endif
     }
 
-    static let imageUnavailableMessage = "Apple’s on-device model does not support image input on this Mac. Choose a vision-capable MLX model."
+    static let imageUnavailableMessage = String(localized: "Apple’s on-device model does not support image input on this Mac. Choose a vision-capable MLX model.")
 
     static func validateImageSupport(imageSupplied: Bool, supported: Bool) throws {
         guard !imageSupplied || supported else {
@@ -87,7 +87,7 @@ nonisolated enum AppleFoundationDescriptionBackend {
                 try Task.checkCancellation()
                 switch error {
                 case .contextSizeExceeded: throw DescriptionAssistantError.inputTooLong
-                case .unsupportedLanguageOrLocale: throw DescriptionAssistantError.appleUnsupportedLanguage(language.rawValue)
+                case .unsupportedLanguageOrLocale: throw DescriptionAssistantError.appleUnsupportedLanguage(language.displayName)
                 case .guardrailViolation, .refusal: throw DescriptionAssistantError.appleRefusal
                 default: throw DescriptionAssistantError.appleGenerationFailed
                 }
@@ -105,7 +105,7 @@ nonisolated enum AppleFoundationDescriptionBackend {
             try Task.checkCancellation()
             switch error {
             case .exceededContextWindowSize: throw DescriptionAssistantError.inputTooLong
-            case .unsupportedLanguageOrLocale: throw DescriptionAssistantError.appleUnsupportedLanguage(language.rawValue)
+            case .unsupportedLanguageOrLocale: throw DescriptionAssistantError.appleUnsupportedLanguage(language.displayName)
             case .guardrailViolation, .refusal: throw DescriptionAssistantError.appleRefusal
             default: throw DescriptionAssistantError.appleGenerationFailed
             }

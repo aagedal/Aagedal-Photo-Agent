@@ -171,7 +171,7 @@ nonisolated struct MetadataFieldMutationPhysicalError: LocalizedError, Sendable 
 
 nonisolated struct MetadataFieldMutationConflict: LocalizedError, Sendable {
     var errorDescription: String? {
-        "The photo or its metadata changed while this field write was prepared. Newer saved data and pending edits were retained."
+        String(localized: "The photo or its metadata changed while this field write was prepared. Newer saved data and pending edits were retained.")
     }
 }
 
@@ -235,12 +235,12 @@ nonisolated struct MetadataFieldMutationWriteService: Sendable {
             let reservation = try MCPProcessReservation.acquirePhoto(request.imageURL)
             defer { reservation.release() }
             if case .rating(let value) = request.mutation, let value, !(0...5).contains(value) {
-                throw MetadataFieldMutationWriteResult.Failure(stage: .prepare, message: "Rating must be between zero and five.", kind: .io)
+                throw MetadataFieldMutationWriteResult.Failure(stage: .prepare, message: String(localized: "Rating must be between zero and five."), kind: .io)
             }
             if case .orientation(let expected, let new) = request.mutation,
                (!(1...8).contains(expected) || !(1...8).contains(new)) {
                 throw MetadataFieldMutationWriteResult.Failure(stage: .prepare,
-                    message: "Orientation must be between one and eight.", kind: .io)
+                    message: String(localized: "Orientation must be between one and eight."), kind: .io)
             }
             let beforeRead = try await SourceImageRevision.capture(at: request.imageURL)
             let embedded = try await readEmbedded(request.imageURL)
@@ -253,7 +253,7 @@ nonisolated struct MetadataFieldMutationWriteService: Sendable {
             if target.writesEmbedded {
                 stage = .embedded
                 guard let writer = writeEngine as? any MetadataFieldMutationWriting else {
-                    throw MetadataFieldMutationPhysicalError(message: "This metadata writer does not support verified atomic field mutations.", mayHaveWritten: false)
+                    throw MetadataFieldMutationPhysicalError(message: String(localized: "This metadata writer does not support verified atomic field mutations."), mayHaveWritten: false)
                 }
                 // The engine owns the photo lock while validating the captured intent and applying
                 // a live destination mutation. It must not call another lock-taking helper inside.

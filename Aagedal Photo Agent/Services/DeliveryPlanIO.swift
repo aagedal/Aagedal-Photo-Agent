@@ -7,9 +7,9 @@ nonisolated enum DeliveryPlanIOError: Error, Equatable, LocalizedError, Sendable
     var errorDescription: String? {
         switch self {
         case let .fileTooLarge(found, limit):
-            "The delivery plan is \(found) bytes; the maximum supported size is \(limit) bytes."
+            String(localized: "The delivery plan is \(found) bytes; the maximum supported size is \(limit) bytes.")
         case let .destinationAlreadyExists(url):
-            "A file already exists at \(url.path). Immutable delivery plans are never overwritten."
+            String(localized: "A file already exists at \(url.path). Immutable delivery plans are never overwritten.")
         }
     }
 }

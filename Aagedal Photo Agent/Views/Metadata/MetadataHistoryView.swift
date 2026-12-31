@@ -80,12 +80,12 @@ struct MetadataHistoryView: View {
                                             .foregroundStyle(.secondary)
                                     }
                                     HStack {
-                                        Text(entry.displayOldValue ?? "(empty)")
+                                        Text(entry.displayOldValue ?? String(localized: "(empty)", comment: "Metadata history: the field had no value"))
                                             .strikethrough()
                                             .foregroundStyle(.red)
                                         Image(systemName: "arrow.right")
                                             .font(.caption)
-                                        Text(entry.displayNewValue ?? "(empty)")
+                                        Text(entry.displayNewValue ?? String(localized: "(empty)", comment: "Metadata history: the field had no value"))
                                             .foregroundStyle(.green)
                                     }
                                     .font(.caption)
@@ -96,7 +96,7 @@ struct MetadataHistoryView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Restore \(entry.displayName) history point")
-                            .accessibilityValue("\(entry.displayOldValue ?? "empty") to \(entry.displayNewValue ?? "empty")")
+                            .accessibilityValue("\(entry.displayOldValue ?? String(localized: "empty")) to \(entry.displayNewValue ?? String(localized: "empty"))")
                             .accessibilityIdentifier("metadata.history.restore.\(index)")
                             .disabled(!canRestoreThroughEntry)
                             .help(canRestoreThroughEntry
@@ -126,10 +126,14 @@ struct MetadataHistoryView: View {
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
                                         }
-                                        Text(snapshot.reason)
+                                        Text(snapshot.localizedReason)
                                             .font(.caption2)
                                             .foregroundStyle(.orange)
-                                        Text(snapshot.previousText.isEmpty ? "(empty with \(snapshot.previousProvenance.spans.count) variable anchor(s))" : snapshot.previousText)
+                                        Text(snapshot.previousText.isEmpty
+                                            ? (snapshot.previousProvenance.spans.count == 1
+                                                ? String(localized: "(empty with 1 variable anchor)")
+                                                : String(localized: "(empty with \(snapshot.previousProvenance.spans.count) variable anchors)"))
+                                            : snapshot.previousText)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(2)

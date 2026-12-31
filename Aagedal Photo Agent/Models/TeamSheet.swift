@@ -29,7 +29,9 @@ nonisolated struct TeamSheet: Sendable {
         columns = sides.compactMap { side in
             guard let team = match.team(for: side) else { return nil }
             let name = team.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            let fallback = isEvent ? "Startlist" : (side == .home ? "Home" : "Away")
+            let fallback = isEvent
+                ? String(localized: "Startlist", comment: "Team sheet column title for an event without teams")
+                : (side == .home ? String(localized: "Home", comment: "Home team") : String(localized: "Away", comment: "Away team"))
             let playerEntries = players.filter { $0.side == side }.map {
                 Entry(id: "\(side.rawValue)-\($0.player.id)", name: displayName($0.player), player: $0.player, role: nil)
             }

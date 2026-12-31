@@ -17,18 +17,18 @@ nonisolated struct WhisperDownloadableModel: Identifiable, Hashable, Sendable {
 
     static let revision = "5359861c739e955e79d9a303bcbc70fb988958b1"
     static let catalog: [Self] = [
-        model("tiny", "Tiny", 77_691_713, "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"),
-        model("base", "Base", 147_951_465, "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"),
-        model("small", "Small", 487_601_967, "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"),
-        model("large-v3-turbo", "Turbo (Multilingual)", 1_624_555_275, "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"),
-        model("large-v3", "Large v3 (Multilingual)", 3_095_033_483, "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2"),
-        norwegian("tiny", "8b38492d0e4111d5d6ad825e979cb082a2da013a", 77_691_730,
+        model("tiny", String(localized: "Tiny", comment: "Whisper model size"), 77_691_713, "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"),
+        model("base", String(localized: "Base", comment: "Whisper model size"), 147_951_465, "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"),
+        model("small", String(localized: "Small", comment: "Whisper model size"), 487_601_967, "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"),
+        model("large-v3-turbo", String(localized: "Turbo (Multilingual)"), 1_624_555_275, "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"),
+        model("large-v3", String(localized: "Large v3 (Multilingual)"), 3_095_033_483, "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2"),
+        norwegian("tiny", String(localized: "Norwegian Tiny (NbAiLab)"), "8b38492d0e4111d5d6ad825e979cb082a2da013a", 77_691_730,
             "2f9dd799ee36b6a9c8d642e9b1df8ecf2135efdd5a91b1d9ca0b3c0decda535f"),
-        norwegian("small", "e9bb5cb83cb74c96239fd506163aa97cff2fce4c", 487_601_984,
+        norwegian("small", String(localized: "Norwegian Small (NbAiLab)"), "e9bb5cb83cb74c96239fd506163aa97cff2fce4c", 487_601_984,
             "a0fc1555f5bd51044b0ea88bb9b7891e1ee331a8087eddb0afc3a05839db48ab"),
-        norwegian("medium", "0ed074d5985bd56ca4140159a9dbffbc3fb5117e", 1_533_763_076,
+        norwegian("medium", String(localized: "Norwegian Medium (NbAiLab)"), "0ed074d5985bd56ca4140159a9dbffbc3fb5117e", 1_533_763_076,
             "f73141401d203ee77fc7ddf7bf97926a8a85fe85faa6066a6920e4815f48a73d"),
-        norwegian("large", "8c6249fdeeb4dcd05e5735a4c39640607eb6e4ac", 3_095_033_483,
+        norwegian("large", String(localized: "Norwegian Large (NbAiLab)"), "8c6249fdeeb4dcd05e5735a4c39640607eb6e4ac", 3_095_033_483,
             "0f2f66f22e11a7c7da3c582d8e5c89cb2c0011753ba9c7c9731e320a4ba33e76")
     ]
 
@@ -37,8 +37,8 @@ nonisolated struct WhisperDownloadableModel: Identifiable, Hashable, Sendable {
              url: URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/\(revision)/ggml-\(id).bin")!)
     }
 
-    private static func norwegian(_ size: String, _ revision: String, _ bytes: Int64, _ hash: String) -> Self {
-        Self(id: "nb-\(size)", title: "Norwegian \(size.capitalized) (NbAiLab)", byteCount: bytes, sha256: hash,
+    private static func norwegian(_ size: String, _ title: String, _ revision: String, _ bytes: Int64, _ hash: String) -> Self {
+        Self(id: "nb-\(size)", title: title, byteCount: bytes, sha256: hash,
              url: URL(string: "https://huggingface.co/NbAiLab/nb-whisper-\(size)/resolve/\(revision)/ggml-model.bin")!)
     }
 }
@@ -51,14 +51,14 @@ actor WhisperModelDownloadService {
         case invalidModel, unsafeStorage, storageChanged, invalidResponse, sizeMismatch, checksumMismatch, busy, cleanupLimitExceeded
         var errorDescription: String? {
             switch self {
-            case .invalidModel: "This model can't be downloaded. Choose another model."
-            case .unsafeStorage: "Photo Agent can't safely use the folder where it keeps downloaded models (wrong permissions, an alias, or a file it can't read). Check the folder, then try again."
-            case .storageChanged: "The model folder changed during the download. Try again."
-            case .invalidResponse: "The download server sent something unexpected. Try again later."
-            case .sizeMismatch: "The download was incomplete. Try again."
-            case .checksumMismatch: "The downloaded model was damaged. Try again."
-            case .busy: "A model download is already in progress."
-            case .cleanupLimitExceeded: "The models folder contains too many files, such as leftover unfinished downloads (hidden files whose names end in “.partial”). Remove them, then try again."
+            case .invalidModel: String(localized: "This model can't be downloaded. Choose another model.")
+            case .unsafeStorage: String(localized: "Photo Agent can't safely use the folder where it keeps downloaded models (wrong permissions, an alias, or a file it can't read). Check the folder, then try again.")
+            case .storageChanged: String(localized: "The model folder changed during the download. Try again.")
+            case .invalidResponse: String(localized: "The download server sent something unexpected. Try again later.")
+            case .sizeMismatch: String(localized: "The download was incomplete. Try again.")
+            case .checksumMismatch: String(localized: "The downloaded model was damaged. Try again.")
+            case .busy: String(localized: "A model download is already in progress.")
+            case .cleanupLimitExceeded: String(localized: "The models folder contains too many files, such as leftover unfinished downloads (hidden files whose names end in “.partial”). Remove them, then try again.")
             }
         }
     }

@@ -10,395 +10,399 @@ struct VariableDefinition: Identifiable {
 
 /// Single source of truth for variables shown by both metadata and template editors.
 enum VariableCatalog {
-    static let categoryOrder = ["Date", "Shortcuts", "Field Reference"]
+    static let categoryOrder = [
+        String(localized: "Date", comment: "Template variable category"),
+        String(localized: "Shortcuts", comment: "Template variable category"),
+        String(localized: "Field Reference", comment: "Template variable category"),
+    ]
     static let all: [VariableDefinition] = [
     // Date
     VariableDefinition(
         variable: "{date}",
-        category: "Date",
-        description: "Today's date in the system's medium format.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "Today's date in the system's medium format."),
         example: "Jan 27, 2026"
     ),
     VariableDefinition(
         variable: "{date:yyyy-MM-dd}",
-        category: "Date",
-        description: "Current date in ISO 8601 format.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "Current date in ISO 8601 format."),
         example: "2026-01-27"
     ),
     VariableDefinition(
         variable: "{date:dd MMM yyyy}",
-        category: "Date",
-        description: "Day, abbreviated month, and full year.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "Day, abbreviated month, and full year."),
         example: "27 Jan 2026"
     ),
     VariableDefinition(
         variable: "{date:dd.MM.yyyy}",
-        category: "Date",
-        description: "European dot-separated date.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "European dot-separated date."),
         example: "27.01.2026"
     ),
     VariableDefinition(
         variable: "{date:yyyy}",
-        category: "Date",
-        description: "Four-digit year only.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "Four-digit year only."),
         example: "2026"
     ),
     VariableDefinition(
         variable: "{date:MMMM yyyy}",
-        category: "Date",
-        description: "Full month name and year.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "Full month name and year."),
         example: "January 2026"
     ),
     VariableDefinition(
         variable: "{date:FORMAT}",
-        category: "Date",
-        description: "Custom date using any DateFormatter pattern. Replace FORMAT with your own pattern (e.g. HH:mm, EEE dd MMM).",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "Custom date using any DateFormatter pattern. Replace FORMAT with your own pattern (e.g. HH:mm, EEE dd MMM)."),
         example: "{date:EEE dd MMM} \u{2192} Mon 27 Jan"
     ),
     VariableDefinition(
         variable: "{dateCreated}",
-        category: "Date",
-        description: "Date Created from metadata, date only.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "Date Created from metadata, date only."),
         example: "Jan 27, 2026"
     ),
     VariableDefinition(
         variable: "{dateCreated:yyyy-MM-dd}",
-        category: "Date",
-        description: "Date Created with custom format. Supports any DateFormatter pattern.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "Date Created with custom format. Supports any DateFormatter pattern."),
         example: "2026-01-27"
     ),
     VariableDefinition(
         variable: "{dateCreated:YYYYMMDD}",
-        category: "Date",
-        description: "Date Created as year, month, and day with no separators.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "Date Created as year, month, and day with no separators."),
         example: "20260127"
     ),
     VariableDefinition(
         variable: "{dateCreated:DDMMYYYY}",
-        category: "Date",
-        description: "Date Created as day, month, and year with no separators.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "Date Created as day, month, and year with no separators."),
         example: "27012026"
     ),
     VariableDefinition(
         variable: "{dateCreated:YYYY-MM-DD}",
-        category: "Date",
-        description: "Date Created as year-month-day.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "Date Created as year-month-day."),
         example: "2026-01-27"
     ),
     VariableDefinition(
         variable: "{dateCreated:DD-MM-YYYY}",
-        category: "Date",
-        description: "Date Created as day-month-year.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "Date Created as day-month-year."),
         example: "27-01-2026"
     ),
     VariableDefinition(
         variable: "{dateCaptured}",
-        category: "Date",
-        description: "EXIF DateTimeOriginal, date only.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "EXIF DateTimeOriginal, date only."),
         example: "Jan 27, 2026"
     ),
     VariableDefinition(
         variable: "{dateCaptured:yyyy-MM-dd}",
-        category: "Date",
-        description: "EXIF DateTimeOriginal with custom format. Supports any DateFormatter pattern.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "EXIF DateTimeOriginal with custom format. Supports any DateFormatter pattern."),
         example: "2026-01-27"
     ),
     VariableDefinition(
         variable: "{dateCaptured:YYYYMMDD}",
-        category: "Date",
-        description: "EXIF DateTimeOriginal as year, month, and day with no separators.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "EXIF DateTimeOriginal as year, month, and day with no separators."),
         example: "20260127"
     ),
     VariableDefinition(
         variable: "{dateCaptured:DDMMYYYY}",
-        category: "Date",
-        description: "EXIF DateTimeOriginal as day, month, and year with no separators.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "EXIF DateTimeOriginal as day, month, and year with no separators."),
         example: "27012026"
     ),
     VariableDefinition(
         variable: "{dateCaptured:YYYY-MM-DD}",
-        category: "Date",
-        description: "EXIF DateTimeOriginal as year-month-day.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "EXIF DateTimeOriginal as year-month-day."),
         example: "2026-01-27"
     ),
     VariableDefinition(
         variable: "{dateCaptured:DD-MM-YYYY}",
-        category: "Date",
-        description: "EXIF DateTimeOriginal as day-month-year.",
+        category: String(localized: "Date", comment: "Template variable category"),
+        description: String(localized: "EXIF DateTimeOriginal as day-month-year."),
         example: "27-01-2026"
     ),
 
     // Shortcuts
     VariableDefinition(
         variable: "{persons}",
-        category: "Shortcuts",
-        description: "Formatted list of all Person Shown names using your list separator settings. Reads from the current editing state.",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "Formatted list of all Person Shown names using your list separator settings. Reads from the current editing state."),
         example: "Jonas Gahr Støre, Jørgen Oksvold"
     ),
     VariableDefinition(
         variable: "{persons:title}",
-        category: "Shortcuts",
-        description: "Titles only from Person Names (without person names). People without a title are skipped.",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "Titles only from Person Names (without person names). People without a title are skipped."),
         example: "statsminister, innsatsleder"
     ),
     VariableDefinition(
         variable: "{persons:titleFirst}",
-        category: "Shortcuts",
-        description: "Person Shown names with each person's optional title from Person Names placed before the name.",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "Person Shown names with each person's optional title from Person Names placed before the name."),
         example: "statsminister Jonas Gahr Støre, innsatsleder Jørgen Oksvold"
     ),
     VariableDefinition(
         variable: "{persons:titleAfter}",
-        category: "Shortcuts",
-        description: "Person Shown names with each person's optional title placed after the name (semicolon-separated by default; customizable in Settings → Metadata → Variables).",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "Person Shown names with each person's optional title placed after the name (semicolon-separated by default; customizable in Settings → Metadata → Variables)."),
         example: "Jonas Gahr Støre, statsminister; Jørgen Oksvold, innsatsleder"
     ),
     VariableDefinition(
         variable: "{keywords}",
-        category: "Shortcuts",
-        description: "Formatted list of all keywords from the current editing state using your list separator settings.",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "Formatted list of all keywords from the current editing state using your list separator settings."),
         example: "landscape, sunset, mountains"
     ),
     VariableDefinition(
         variable: "{voiceMemoTranscript}",
-        category: "Shortcuts",
-        description: "Saved text from the transcript for this photo's exact associated WAV. Use a compatible free-text destination such as Description, Extended Description, Headline, or Instructions. Missing transcripts or changed audio blocks the complete batch before writing.",
-        example: "The approved spoken caption"
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "Saved text from the transcript for this photo's exact associated WAV. Use a compatible free-text destination such as Description, Extended Description, Headline, or Instructions. Missing transcripts or changed audio blocks the complete batch before writing."),
+        example: String(localized: "The approved spoken caption")
     ),
     VariableDefinition(
         variable: "(number)",
-        category: "Shortcuts",
-        description: "Confirmed jersey or bib number for the current photo. Multiple trusted numbers are comma-separated. {number} is accepted as an alias.",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "Confirmed jersey or bib number for the current photo. Multiple trusted numbers are comma-separated. {number} is accepted as an alias."),
         example: "9"
     ),
     VariableDefinition(
         variable: "{gps}",
-        category: "Shortcuts",
-        description: "GPS latitude and longitude from the current metadata in decimal degrees.",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "GPS latitude and longitude from the current metadata in decimal degrees."),
         example: "59.913900, 10.752200"
     ),
     VariableDefinition(
         variable: "{latitude}",
-        category: "Shortcuts",
-        description: "GPS latitude from the current metadata in decimal degrees.",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "GPS latitude from the current metadata in decimal degrees."),
         example: "59.913900"
     ),
     VariableDefinition(
         variable: "{longitude}",
-        category: "Shortcuts",
-        description: "GPS longitude from the current metadata in decimal degrees.",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "GPS longitude from the current metadata in decimal degrees."),
         example: "10.752200"
     ),
     VariableDefinition(
         variable: "{gps:city}",
-        category: "Shortcuts",
-        description: "City reverse-geocoded from the current GPS coordinates using the configured online or offline lookup.",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "City reverse-geocoded from the current GPS coordinates using the configured online or offline lookup."),
         example: "Oslo"
     ),
     VariableDefinition(
         variable: "{gps:country}",
-        category: "Shortcuts",
-        description: "Country reverse-geocoded from the current GPS coordinates using the configured place-name language.",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "Country reverse-geocoded from the current GPS coordinates using the configured place-name language."),
         example: "Norway"
     ),
     VariableDefinition(
         variable: "{filename}",
-        category: "Shortcuts",
-        description: "Filename of the selected image without its file extension.",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "Filename of the selected image without its file extension."),
         example: "IMG_4023"
     ),
     VariableDefinition(
         variable: "{initials}",
-        category: "Shortcuts",
-        description: "Your initials, set in Settings → Metadata → Variable Processing. Empty if unset. Works in keywords too, e.g. {initials}{date:yyMMdd}.",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "Your initials, set in Settings → Metadata → Variable Processing. Empty if unset. Works in keywords too, e.g. {initials}{date:yyMMdd}."),
         example: "TA"
     ),
     VariableDefinition(
         variable: "{seq}",
-        category: "Shortcuts",
-        description: "Sequence number when processing multiple images. Starts at 1 for each batch.",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "Sequence number when processing multiple images. Starts at 1 for each batch."),
         example: "1, 2, 3, …"
     ),
     VariableDefinition(
         variable: "{seq:3}",
-        category: "Shortcuts",
-        description: "Zero-padded sequence number. The number after the colon sets the minimum width.",
+        category: String(localized: "Shortcuts", comment: "Template variable category"),
+        description: String(localized: "Zero-padded sequence number. The number after the colon sets the minimum width."),
         example: "001, 002, 003, …"
     ),
 
     // Field references
     VariableDefinition(
         variable: "{field:title}",
-        category: "Field Reference",
-        description: "Value of the Headline field from the current metadata.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Headline field from the current metadata."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:description}",
-        category: "Field Reference",
-        description: "Value of the Description field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Description field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:extendedDescription}",
-        category: "Field Reference",
-        description: "Value of the Extended Description field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Extended Description field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:keywords}",
-        category: "Field Reference",
-        description: "Comma-separated keywords.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Comma-separated keywords."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:personShown}",
-        category: "Field Reference",
-        description: "Comma-separated Person Shown names (same as {persons}).",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Comma-separated Person Shown names (same as {persons})."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:creator}",
-        category: "Field Reference",
-        description: "Value of the Creator field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Creator field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:creatorJobTitle}",
-        category: "Field Reference",
-        description: "Value of the Creator's Job Title field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Creator's Job Title field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:descriptionWriter}",
-        category: "Field Reference",
-        description: "Value of the Description Writer field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Description Writer field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:credit}",
-        category: "Field Reference",
-        description: "Value of the Credit field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Credit field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:copyright}",
-        category: "Field Reference",
-        description: "Value of the Copyright field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Copyright field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:rightsUsageTerms}",
-        category: "Field Reference",
-        description: "Value of the Rights Usage Terms field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Rights Usage Terms field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:webStatementOfRights}",
-        category: "Field Reference",
-        description: "URL from the Web Statement of Rights field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "URL from the Web Statement of Rights field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:digitalImageGUID}",
-        category: "Field Reference",
-        description: "Persistent value from the Digital Image GUID field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Persistent value from the Digital Image GUID field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:imageSupplierImageID}",
-        category: "Field Reference",
-        description: "Value from the Image Supplier Image ID field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value from the Image Supplier Image ID field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:jobId}",
-        category: "Field Reference",
-        description: "Value of the Job ID field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Job ID field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:dateCreated}",
-        category: "Field Reference",
-        description: "Value of the Date Created field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Date Created field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:city}",
-        category: "Field Reference",
-        description: "Value of the City field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the City field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:sublocation}",
-        category: "Field Reference",
-        description: "Value of the Sublocation field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Sublocation field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:provinceState}",
-        category: "Field Reference",
-        description: "Value of the State / Province field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the State / Province field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:country}",
-        category: "Field Reference",
-        description: "Value of the Country field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Country field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:countryCode}",
-        category: "Field Reference",
-        description: "3-letter ISO country code from the Country Code field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "3-letter ISO country code from the Country Code field."),
         example: "NOR"
     ),
     VariableDefinition(
         variable: "{field:gps}",
-        category: "Field Reference",
-        description: "GPS latitude and longitude in decimal degrees (same as {gps}).",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "GPS latitude and longitude in decimal degrees (same as {gps})."),
         example: "59.913900, 10.752200"
     ),
     VariableDefinition(
         variable: "{field:latitude}",
-        category: "Field Reference",
-        description: "GPS latitude in decimal degrees (same as {latitude}).",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "GPS latitude in decimal degrees (same as {latitude})."),
         example: "59.913900"
     ),
     VariableDefinition(
         variable: "{field:longitude}",
-        category: "Field Reference",
-        description: "GPS longitude in decimal degrees (same as {longitude}).",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "GPS longitude in decimal degrees (same as {longitude})."),
         example: "10.752200"
     ),
     VariableDefinition(
         variable: "{field:event}",
-        category: "Field Reference",
-        description: "Value of the Event field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Event field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:instructions}",
-        category: "Field Reference",
-        description: "Value of the Instructions field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Instructions field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:source}",
-        category: "Field Reference",
-        description: "Value of the Source field.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Value of the Source field."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:digitalSourceType}",
-        category: "Field Reference",
-        description: "Display name of the Digital Source Type.",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Display name of the Digital Source Type."),
         example: ""
     ),
     VariableDefinition(
         variable: "{field:urgency}",
-        category: "Field Reference",
-        description: "Numeric editorial urgency from 1 (most urgent) through 8 (least urgent).",
+        category: String(localized: "Field Reference", comment: "Template variable category"),
+        description: String(localized: "Numeric editorial urgency from 1 (most urgent) through 8 (least urgent)."),
         example: "2"
     ),
     ]

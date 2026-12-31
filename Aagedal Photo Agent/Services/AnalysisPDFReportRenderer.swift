@@ -9,7 +9,7 @@ nonisolated enum AnalysisReportPageFormat: String, CaseIterable, Sendable {
     var displayName: String {
         switch self {
         case .a4: "A4"
-        case .usLetter: "US Letter"
+        case .usLetter: String(localized: "US Letter")
         }
     }
 
@@ -39,18 +39,18 @@ private struct AnalysisReportScopeFigure {
 
     var title: String {
         switch mode {
-        case .waveform: "Waveform"
-        case .parade: "RGBY Parade"
-        case .vectorscope: "Vectorscope"
-        case .chromaticity: "Chromaticity"
+        case .waveform: String(localized: "Waveform")
+        case .parade: String(localized: "RGBY Parade")
+        case .vectorscope: String(localized: "Vectorscope")
+        case .chromaticity: String(localized: "Chromaticity")
         }
     }
 
     var caption: String {
         switch mode {
-        case .waveform, .parade: "Full original | percentage scale"
-        case .vectorscope: "Full original | YCbCr chroma distribution"
-        case .chromaticity: "Full original | CIE 1931 | sRGB display gamut"
+        case .waveform, .parade: String(localized: "Full original | percentage scale")
+        case .vectorscope: String(localized: "Full original | YCbCr chroma distribution")
+        case .chromaticity: String(localized: "Full original | CIE 1931 | sRGB display gamut")
         }
     }
 }
@@ -61,7 +61,7 @@ nonisolated enum AnalysisReportMapBasemap: String, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .schematic: "Coordinate schematic"
+        case .schematic: String(localized: "Coordinate schematic")
         case .openStreetMap: "OpenStreetMap"
         }
     }
@@ -74,9 +74,9 @@ nonisolated enum AnalysisPDFReportError: Error, LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .couldNotCreateDocument:
-            "The PDF document could not be created."
+            String(localized: "The PDF document could not be created.")
         case .cancelled:
-            "Report export was cancelled."
+            String(localized: "Report export was cancelled.")
         }
     }
 }
@@ -238,54 +238,54 @@ private final class Renderer {
         finishPage()
         try await checkpoint(progress: 0.12)
 
-        try await section("Source facts and provenance") {
+        try await section(String(localized: "Source facts and provenance")) {
             drawSourceFacts()
         }
         try await checkpoint(progress: 0.25)
 
-        try await section("Findings") {
+        try await section(String(localized: "Findings")) {
             drawFindings()
         }
         try await checkpoint(progress: 0.38)
 
-        try await section("Pixel evidence") {
+        try await section(String(localized: "Pixel evidence")) {
             drawPixelEvidence()
         }
         try await checkpoint(progress: 0.47)
 
         if options.includeAnalyticalScopes {
-            try await section("Full-image analytical scopes") {
+            try await section(String(localized: "Full-image analytical scopes")) {
                 drawAnalyticalScopes()
             }
         }
         try await checkpoint(progress: 0.56)
 
-        try await section("Photo annotations") {
+        try await section(String(localized: "Photo annotations")) {
             drawPhotoAnnotations()
         }
         try await checkpoint(progress: 0.64)
 
-        try await section("Timeline and observations") {
+        try await section(String(localized: "Timeline and observations")) {
             drawTimeline()
         }
         try await checkpoint(progress: 0.73)
 
-        try await section("Location evidence") {
+        try await section(String(localized: "Location evidence")) {
             drawLocationEvidence()
         }
         try await checkpoint(progress: 0.82)
 
-        try await section("Methodology") {
+        try await section(String(localized: "Methodology")) {
             drawMethodology()
         }
         try await checkpoint(progress: 0.90)
 
-        try await section("Limitations") {
+        try await section(String(localized: "Limitations")) {
             drawLimitations()
         }
         try await checkpoint(progress: 0.96)
 
-        try await section("Appendix") {
+        try await section(String(localized: "Appendix")) {
             drawAppendix()
         }
     }
@@ -329,7 +329,7 @@ private final class Renderer {
 
     private func finishPage() {
         guard pageOpen else { return }
-        let footer = "Aagedal Photo Agent analysis report  |  Page \(pageNumber)  |  Snapshot \(snapshot.id.uuidString.lowercased())"
+        let footer = String(localized: "Aagedal Photo Agent analysis report  |  Page \(pageNumber)  |  Snapshot \(snapshot.id.uuidString.lowercased())")
         drawText(
             footer,
             font: .systemFont(ofSize: 7.5),
@@ -353,7 +353,7 @@ private final class Renderer {
         cursorY -= 70
 
         drawFlowingText(
-            "IMAGE ANALYSIS REPORT",
+            String(localized: "IMAGE ANALYSIS REPORT"),
             font: .systemFont(ofSize: 12, weight: .semibold),
             color: accent,
             lineSpacing: 2
@@ -374,22 +374,22 @@ private final class Renderer {
         )
 
         cursorY -= 34
-        drawKeyValue("Report created", formatted(snapshot.createdAt))
-        drawKeyValue("Case last updated", formatted(snapshot.caseUpdatedAt))
-        drawKeyValue("Source SHA-256", snapshot.source.sha256, monospaced: true)
-        drawKeyValue("Representation", snapshot.representation.displayName)
-        drawKeyValue("Application", "Aagedal Photo Agent \(snapshot.appVersion) (\(snapshot.appBuild))")
-        drawKeyValue("Paper", options.pageFormat.displayName)
+        drawKeyValue(String(localized: "Report created"), formatted(snapshot.createdAt))
+        drawKeyValue(String(localized: "Case last updated"), formatted(snapshot.caseUpdatedAt))
+        drawKeyValue(String(localized: "Source SHA-256"), snapshot.source.sha256, monospaced: true)
+        drawKeyValue(String(localized: "Representation"), snapshot.representation.displayName)
+        drawKeyValue(String(localized: "Application"), "Aagedal Photo Agent \(snapshot.appVersion) (\(snapshot.appBuild))")
+        drawKeyValue(String(localized: "Paper"), options.pageFormat.displayName)
 
         cursorY -= 28
         drawCallout(
-            title: "Evidence, not a verdict",
-            body: "This report records source facts, analyzer observations, and investigator-authored case material. It does not establish that an image is authentic, manipulated, or AI-generated. Findings must be interpreted with their alternatives and limitations."
+            title: String(localized: "Evidence, not a verdict"),
+            body: String(localized: "This report records source facts, analyzer observations, and investigator-authored case material. It does not establish that an image is authentic, manipulated, or AI-generated. Findings must be interpreted with their alternatives and limitations.")
         )
 
         cursorY -= 18
         drawFlowingText(
-            "The source was re-hashed immediately before this immutable report snapshot was created. The SHA-256 above identifies the exact bytes used.",
+            String(localized: "The source was re-hashed immediately before this immutable report snapshot was created. The SHA-256 above identifies the exact bytes used."),
             font: .systemFont(ofSize: 10),
             color: secondary,
             lineSpacing: 2
@@ -417,64 +417,64 @@ private final class Renderer {
     }
 
     private func drawSourceFacts() {
-        drawSubheading("Source revision")
-        drawKeyValue("Filename", snapshot.source.filenameAtCreation)
+        drawSubheading(String(localized: "Source revision"))
+        drawKeyValue(String(localized: "Filename"), snapshot.source.filenameAtCreation)
         if options.includeCanonicalPath {
-            drawKeyValue("Canonical path", snapshot.source.canonicalURL.path)
+            drawKeyValue(String(localized: "Canonical path"), snapshot.source.canonicalURL.path)
         } else {
-            drawKeyValue("Canonical path", "Omitted by export settings")
+            drawKeyValue(String(localized: "Canonical path"), String(localized: "Omitted by export settings"))
         }
-        drawKeyValue("Byte count", ByteCountFormatter.string(fromByteCount: snapshot.source.byteCount, countStyle: .file))
+        drawKeyValue(String(localized: "Byte count"), ByteCountFormatter.string(fromByteCount: snapshot.source.byteCount, countStyle: .file))
         drawKeyValue("SHA-256", snapshot.source.sha256, monospaced: true)
-        drawKeyValue("Source modified", formatted(snapshot.source.contentModificationDate))
-        drawKeyValue("Hash completed", formatted(snapshot.source.hashCompletedAt))
+        drawKeyValue(String(localized: "Source modified"), formatted(snapshot.source.contentModificationDate))
+        drawKeyValue(String(localized: "Hash completed"), formatted(snapshot.source.hashCompletedAt))
 
         guard let facts = snapshot.sourceFacts else {
             cursorY -= 10
-            drawCallout(title: "Source facts unavailable", body: "The source-facts analyzer did not provide a completed result for this snapshot.")
+            drawCallout(title: String(localized: "Source facts unavailable"), body: String(localized: "The source-facts analyzer did not provide a completed result for this snapshot."))
             return
         }
 
         cursorY -= 18
-        drawSubheading("Decoded facts")
-        drawOptionalKeyValue("Detected type", facts.detectedMIMEType ?? facts.detectedTypeIdentifier)
+        drawSubheading(String(localized: "Decoded facts"))
+        drawOptionalKeyValue(String(localized: "Detected type"), facts.detectedMIMEType ?? facts.detectedTypeIdentifier)
         if let width = facts.pixelWidth, let height = facts.pixelHeight {
-            drawKeyValue("Pixel dimensions", "\(width) x \(height)")
+            drawKeyValue(String(localized: "Pixel dimensions"), "\(width) x \(height)")
         }
-        drawOptionalKeyValue("Bit depth", facts.bitDepth.map { "\($0) bits" })
-        drawOptionalKeyValue("Color profile", facts.colorProfile)
-        drawOptionalKeyValue("Camera", facts.camera)
-        drawOptionalKeyValue("Lens", facts.lens)
+        drawOptionalKeyValue(String(localized: "Bit depth"), facts.bitDepth.map { String(localized: "\($0) bits") })
+        drawOptionalKeyValue(String(localized: "Color profile"), facts.colorProfile)
+        drawOptionalKeyValue(String(localized: "Camera"), facts.camera)
+        drawOptionalKeyValue(String(localized: "Lens"), facts.lens)
         drawOptionalKeyValue(
-            "Capture time",
+            String(localized: "Capture time"),
             facts.captureDate.map {
-                facts.captureTimezoneKnown ? $0 : "\($0) (timezone not recorded)"
+                facts.captureTimezoneKnown ? $0 : String(localized: "\($0) (timezone not recorded)")
             }
         )
         if options.includeCameraSerialNumber {
-            drawOptionalKeyValue("Camera serial number", facts.serialNumber)
+            drawOptionalKeyValue(String(localized: "Camera serial number"), facts.serialNumber)
         } else if facts.serialNumber != nil {
-            drawKeyValue("Camera serial number", "Omitted by export settings")
+            drawKeyValue(String(localized: "Camera serial number"), String(localized: "Omitted by export settings"))
         }
         if options.includeLocationCoordinates,
            let latitude = facts.latitude,
            let longitude = facts.longitude {
-            drawKeyValue("Embedded GPS", coordinate(latitude: latitude, longitude: longitude))
+            drawKeyValue(String(localized: "Embedded GPS"), coordinate(latitude: latitude, longitude: longitude))
         } else if facts.latitude != nil || facts.longitude != nil {
-            drawKeyValue("Embedded GPS", "Omitted by export settings")
+            drawKeyValue(String(localized: "Embedded GPS"), String(localized: "Omitted by export settings"))
         }
 
         cursorY -= 18
-        drawSubheading("Content credentials")
-        drawKeyValue("Manifest", facts.c2pa.isPresent ? "Present" : "Not present")
-        drawKeyValue("Cryptographic validity", facts.c2pa.validity.rawValue)
-        drawKeyValue("Signer trust", facts.c2pa.trust.rawValue)
+        drawSubheading(String(localized: "Content credentials"))
+        drawKeyValue(String(localized: "Manifest"), facts.c2pa.isPresent ? String(localized: "Present") : String(localized: "Not present"))
+        drawKeyValue(String(localized: "Cryptographic validity"), facts.c2pa.validity.rawValue)
+        drawKeyValue(String(localized: "Signer trust"), facts.c2pa.trust.rawValue)
         drawFlowingText(facts.c2pa.message, font: .systemFont(ofSize: 9.5), color: secondary, lineSpacing: 2)
     }
 
     private func drawFindings() {
         guard !snapshot.includedFindings.isEmpty else {
-            drawEmptyState("No findings were selected for this report.")
+            drawEmptyState(String(localized: "No findings were selected for this report."))
             return
         }
 
@@ -496,10 +496,10 @@ private final class Renderer {
             cursorY -= 3
             drawFlowingText(finding.explanation, font: .systemFont(ofSize: 10), color: ink, lineSpacing: 2)
             if !finding.technicalDetail.isEmpty {
-                drawFlowingText("Technical detail: \(finding.technicalDetail)", font: .systemFont(ofSize: 8.5), color: secondary, lineSpacing: 2)
+                drawFlowingText(String(localized: "Technical detail: \(finding.technicalDetail)"), font: .systemFont(ofSize: 8.5), color: secondary, lineSpacing: 2)
             }
             if !finding.alternatives.isEmpty {
-                drawFlowingText("Alternative explanations: \(finding.alternatives.joined(separator: "; "))", font: .systemFont(ofSize: 8.5), color: secondary, lineSpacing: 2)
+                drawFlowingText(String(localized: "Alternative explanations: \(finding.alternatives.joined(separator: "; "))"), font: .systemFont(ofSize: 8.5), color: secondary, lineSpacing: 2)
             }
             cursorY -= 10
             drawRule()
@@ -508,7 +508,7 @@ private final class Renderer {
     }
 
     private func drawPixelEvidence() {
-        drawSubheading("Annotated source overview")
+        drawSubheading(String(localized: "Annotated source overview"))
         if let annotatedPhotoImage {
             let imageSize = annotatedPhotoImage.size
             let figureSize = aspectFitSize(
@@ -534,7 +534,7 @@ private final class Renderer {
             border.stroke()
             cursorY = figureRect.minY - 13
             drawFlowingText(
-                "Original representation · bounded overview · high-quality page-fit interpolation · visible annotation overlays from the frozen case.",
+                String(localized: "Original representation · bounded overview · high-quality page-fit interpolation · visible annotation overlays from the frozen case."),
                 font: .systemFont(ofSize: 8.5),
                 color: secondary,
                 lineSpacing: 1
@@ -542,8 +542,8 @@ private final class Renderer {
             cursorY -= 12
         } else {
             drawCallout(
-                title: "Image figure unavailable",
-                body: "The source could not be decoded for the report figure. Annotation geometry and notes are still listed below."
+                title: String(localized: "Image figure unavailable"),
+                body: String(localized: "The source could not be decoded for the report figure. Annotation geometry and notes are still listed below.")
             )
             cursorY -= 12
         }
@@ -561,7 +561,7 @@ private final class Renderer {
                 // overview can leave room for only the heading at the foot of the preceding page.
                 ensureSpace(30 + evidenceCropFigureSize.height + 80)
             }
-            drawSubheading("Selected true-pixel crop")
+            drawSubheading(String(localized: "Selected true-pixel crop"))
             if let crop = snapshot.evidenceCrop {
                 if let evidenceCropImage {
                     let figureSize = evidenceCropFigureSize ?? aspectFitSize(
@@ -592,13 +592,13 @@ private final class Renderer {
                     drawEvidenceCropCaption(crop)
                 } else {
                     drawCallout(
-                        title: "Evidence crop unavailable",
-                        body: "The exact crop bounds remain frozen below, but the source could not be decoded at full resolution for this figure."
+                        title: String(localized: "Evidence crop unavailable"),
+                        body: String(localized: "The exact crop bounds remain frozen below, but the source could not be decoded at full resolution for this figure.")
                     )
                     drawEvidenceCropCaption(crop)
                 }
             } else {
-                drawEmptyState("No source-pixel evidence crop was selected for this report.")
+                drawEmptyState(String(localized: "No source-pixel evidence crop was selected for this report."))
             }
         }
 
@@ -619,9 +619,9 @@ private final class Renderer {
         let cardCaptionHeight: CGFloat = 46
 
         ensureSpace(34 + cardHeaderHeight + min(maxImageHeight, 120) + cardCaptionHeight)
-        drawSubheading("Annotated region close-ups (\(crops.count))")
+        drawSubheading(String(localized: "Annotated region close-ups (\(crops.count))"))
         drawFlowingText(
-            "Original representation · 1:1 source-pixel extraction with no interpolation for each visible rectangle, ellipse, and polygon annotation.",
+            String(localized: "Original representation · 1:1 source-pixel extraction with no interpolation for each visible rectangle, ellipse, and polygon annotation."),
             font: .systemFont(ofSize: 8.5),
             color: secondary,
             lineSpacing: 1
@@ -723,7 +723,7 @@ private final class Renderer {
                 width: imageAreaRect.width,
                 height: 16
             )
-            ("Full-resolution source crop unavailable" as NSString).draw(
+            (String(localized: "Full-resolution source crop unavailable") as NSString).draw(
                 in: unavailableRect,
                 withAttributes: [
                     .font: NSFont.systemFont(ofSize: 8.5),
@@ -733,9 +733,9 @@ private final class Renderer {
         }
 
         let bounds = item.crop.sourcePixelRect
-        var caption = "x \(bounds.x), y \(bounds.y), \(bounds.width) × \(bounds.height) px · 1:1 source pixels · No interpolation"
+        var caption = String(localized: "x \(bounds.x), y \(bounds.y), \(bounds.width) × \(bounds.height) px · 1:1 source pixels · No interpolation")
         if let note = item.note {
-            caption += "\nNote: \(note)"
+            caption += "\n" + String(localized: "Note: \(note)")
         }
         let captionRect = CGRect(
             x: cardRect.minX + inset,
@@ -762,9 +762,9 @@ private final class Renderer {
             .filter(\.isVisible)
             .map { String($0.id.uuidString.lowercased().prefix(8)) }
             .joined(separator: ", ")
-        let annotationList = annotationIDs.isEmpty ? "none" : annotationIDs
+        let annotationList = annotationIDs.isEmpty ? String(localized: "none") : annotationIDs
         drawFlowingText(
-            "Original representation · true-pixel crop · source-storage bounds x \(bounds.x), y \(bounds.y), \(bounds.width) × \(bounds.height) px · \(crop.scaleLabel) · \(crop.interpolationLabel). The embedded crop raster is \(crop.displayPixelRect.width) × \(crop.displayPixelRect.height) px; the PDF viewer may scale it to fit the page. Annotation IDs in the frozen overlay set: \(annotationList).",
+            String(localized: "Original representation · true-pixel crop · source-storage bounds x \(bounds.x), y \(bounds.y), \(bounds.width) × \(bounds.height) px · \(crop.scaleLabel) · \(crop.interpolationLabel). The embedded crop raster is \(crop.displayPixelRect.width) × \(crop.displayPixelRect.height) px; the PDF viewer may scale it to fit the page. Annotation IDs in the frozen overlay set: \(annotationList)."),
             font: .systemFont(ofSize: 8.5),
             color: secondary,
             lineSpacing: 2
@@ -779,7 +779,7 @@ private final class Renderer {
 
     private func drawAnalyticalScopes() {
         drawFlowingText(
-            "Deterministic CPU-rendered views of the validated, display-oriented original source. The direct Image preview and selected-region scopes are intentionally excluded.",
+            String(localized: "Deterministic CPU-rendered views of the validated, display-oriented original source. The direct Image preview and selected-region scopes are intentionally excluded."),
             font: .systemFont(ofSize: 9.5),
             color: secondary,
             lineSpacing: 2
@@ -788,8 +788,8 @@ private final class Renderer {
 
         guard !analyticalScopeFigures.isEmpty else {
             drawCallout(
-                title: "Scope figures unavailable",
-                body: "The source could not be decoded for analytical scope rendering. Other frozen report evidence remains available."
+                title: String(localized: "Scope figures unavailable"),
+                body: String(localized: "The source could not be decoded for analytical scope rendering. Other frozen report evidence remains available.")
             )
             return
         }
@@ -873,7 +873,7 @@ private final class Renderer {
     private func drawPhotoAnnotations() {
 
         drawFlowingText(
-            "Annotation geometry is stored in normalized, display-oriented coordinates tied to the source revision. Visibility below reflects the frozen case state.",
+            String(localized: "Annotation geometry is stored in normalized, display-oriented coordinates tied to the source revision. Visibility below reflects the frozen case state."),
             font: .systemFont(ofSize: 9.5),
             color: secondary,
             lineSpacing: 2
@@ -881,19 +881,21 @@ private final class Renderer {
         cursorY -= 12
 
         guard !snapshot.photoAnnotations.isEmpty else {
-            drawEmptyState("No photo annotations were present in the snapshot.")
+            drawEmptyState(String(localized: "No photo annotations were present in the snapshot."))
             return
         }
 
         if !snapshot.counterEvidence.isEmpty {
-            drawSubheading("Counter evidence")
+            drawSubheading(String(localized: "Counter evidence"))
             drawFlowingText(
-                "Investigator-placed markers grouped by color. Counts include hidden markers; marker numbers follow the order within each color group.",
+                String(localized: "Investigator-placed markers grouped by color. Counts include hidden markers; marker numbers follow the order within each color group."),
                 font: .systemFont(ofSize: 9), color: secondary, lineSpacing: 2
             )
             for evidence in snapshot.counterEvidence {
                 drawFlowingText(
-                    "\(evidence.color.displayName): \(evidence.count) counted \(evidence.count == 1 ? "marker" : "markers")",
+                    evidence.count == 1
+                        ? String(localized: "\(evidence.color.displayName): 1 counted marker")
+                        : String(localized: "\(evidence.color.displayName): \(evidence.count) counted markers"),
                     font: .systemFont(ofSize: 10.5, weight: .semibold), color: ink, lineSpacing: 2
                 )
             }
@@ -917,33 +919,33 @@ private final class Renderer {
             )
             cursorY -= 21
             drawFlowingText(
-                "\(annotation.isVisible ? "Visible" : "Hidden")  |  Source-frame geometry: \(photoGeometryDescription(annotation.geometry))",
+                "\(annotation.isVisible ? String(localized: "Visible") : String(localized: "Hidden"))  |  " + String(localized: "Source-frame geometry: \(photoGeometryDescription(annotation.geometry))"),
                 font: .systemFont(ofSize: 8.5),
                 color: secondary,
                 lineSpacing: 2
             )
             if annotation.kind == .counter, let text = annotation.text {
-                drawFlowingText("Label: \(text)", font: .systemFont(ofSize: 9), color: ink, lineSpacing: 2)
+                drawFlowingText(String(localized: "Label: \(text)"), font: .systemFont(ofSize: 9), color: ink, lineSpacing: 2)
             }
             if let calibration = annotation.measurementCalibration {
                 drawFlowingText(
-                    "Calibration: this segment was assigned a known length of \(calibration.formattedKnownLength). Converted measurements depend on that investigator-entered calibration and are not inferred from DPI metadata.",
+                    String(localized: "Calibration: this segment was assigned a known length of \(calibration.formattedKnownLength). Converted measurements depend on that investigator-entered calibration and are not inferred from DPI metadata."),
                     font: .systemFont(ofSize: 8.5),
                     color: caution,
                     lineSpacing: 2
                 )
             }
             if let note = annotation.note {
-                drawFlowingText("Case note: \(note)", font: .systemFont(ofSize: 9), color: ink, lineSpacing: 2)
+                drawFlowingText(String(localized: "Case note: \(note)"), font: .systemFont(ofSize: 9), color: ink, lineSpacing: 2)
             }
             cursorY -= 8
         }
     }
 
     private func drawTimeline() {
-        drawSubheading("Timestamp evidence")
+        drawSubheading(String(localized: "Timestamp evidence"))
         if snapshot.timestampEvidence.isEmpty {
-            drawEmptyState("No timestamp evidence was present in the snapshot.")
+            drawEmptyState(String(localized: "No timestamp evidence was present in the snapshot."))
         } else {
             // Derived from the frozen rows, so the report shows the same conflicts the
             // workspace showed when it was created.
@@ -951,7 +953,9 @@ private final class Renderer {
             if !conflicts.isEmpty {
                 ensureSpace(30)
                 drawFlowingText(
-                    "\(conflicts.count) timestamp \(conflicts.count == 1 ? "conflict" : "conflicts")",
+                    conflicts.count == 1
+                        ? String(localized: "1 timestamp conflict")
+                        : String(localized: "\(conflicts.count) timestamp conflicts"),
                     font: .systemFont(ofSize: 10, weight: .semibold),
                     color: caution,
                     lineSpacing: 1
@@ -966,22 +970,23 @@ private final class Renderer {
                 ensureSpace(55)
                 drawFlowingText(evidence.title, font: .systemFont(ofSize: 11, weight: .semibold), color: ink, lineSpacing: 1)
                 drawFlowingText(evidence.value.formatted, font: .monospacedDigitSystemFont(ofSize: 9.5, weight: .medium), color: accent, lineSpacing: 1)
-                let zone = evidence.value.timezoneKnown ? "timezone known" : "timezone unresolved"
-                drawFlowingText("\(evidence.source.displayName)  |  \(evidence.value.precision.displayName) precision  |  \(zone)  |  \(evidence.sourceDetail)", font: .systemFont(ofSize: 8.5), color: secondary, lineSpacing: 2)
+                let zone = evidence.value.timezoneKnown ? String(localized: "timezone known") : String(localized: "timezone unresolved")
+                let precision = String(localized: "\(evidence.value.precision.displayName) precision")
+                drawFlowingText("\(evidence.source.displayName)  |  \(precision)  |  \(zone)  |  \(evidence.sourceDetail)", font: .systemFont(ofSize: 8.5), color: secondary, lineSpacing: 2)
                 cursorY -= 8
             }
         }
 
         cursorY -= 12
-        drawSubheading("Observations without time")
+        drawSubheading(String(localized: "Observations without time"))
         if snapshot.observations.isEmpty {
-            drawEmptyState("No untimed investigator observations were present.")
+            drawEmptyState(String(localized: "No untimed investigator observations were present."))
         } else {
             for observation in snapshot.observations {
                 ensureSpace(50)
                 drawFlowingText(observation.title, font: .systemFont(ofSize: 11, weight: .semibold), color: ink, lineSpacing: 1)
                 drawFlowingText(observation.note, font: .systemFont(ofSize: 9.5), color: ink, lineSpacing: 2)
-                drawFlowingText("Case-only observation; no timestamp asserted.", font: .systemFont(ofSize: 8), color: secondary, lineSpacing: 1)
+                drawFlowingText(String(localized: "Case-only observation; no timestamp asserted."), font: .systemFont(ofSize: 8), color: secondary, lineSpacing: 1)
                 cursorY -= 8
             }
         }
@@ -989,15 +994,15 @@ private final class Renderer {
 
     private func drawLocationEvidence() {
         guard let map = snapshot.mapEvidence else {
-            drawEmptyState("No valid map viewport was captured for this report.")
+            drawEmptyState(String(localized: "No valid map viewport was captured for this report."))
             return
         }
 
         let mapDisclosure = openStreetMapImage == nil
             ? map.disclosure
-            : "OpenStreetMap tiles captured for this report. © OpenStreetMap contributors (openstreetmap.org/copyright)."
+            : String(localized: "OpenStreetMap tiles captured for this report. © OpenStreetMap contributors (openstreetmap.org/copyright).")
         drawFlowingText(mapDisclosure, font: .systemFont(ofSize: 9.5, weight: .medium), color: caution, lineSpacing: 2)
-        drawFlowingText("Coordinate system: \(map.coordinateSystem)", font: .systemFont(ofSize: 8.5), color: secondary, lineSpacing: 1)
+        drawFlowingText(String(localized: "Coordinate system: \(map.coordinateSystem)"), font: .systemFont(ofSize: 8.5), color: secondary, lineSpacing: 1)
         cursorY -= 12
         ensureSpace(280)
         let mapRect = CGRect(x: margin, y: cursorY - mapFigureHeight, width: contentWidth, height: mapFigureHeight)
@@ -1006,51 +1011,51 @@ private final class Renderer {
 
         if let location = map.investigationLocation {
             if options.includeLocationCoordinates {
-                drawKeyValue("Investigation location", coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
-                drawOptionalKeyValue("Place name", location.placeName)
-                drawKeyValue("Location source", "\(location.source.displayName): \(location.sourceDetail)")
+                drawKeyValue(String(localized: "Investigation location"), coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
+                drawOptionalKeyValue(String(localized: "Place name"), location.placeName)
+                drawKeyValue(String(localized: "Location source"), "\(location.source.displayName): \(location.sourceDetail)")
             } else {
-                drawKeyValue("Investigation location", "Coordinates omitted by export settings")
+                drawKeyValue(String(localized: "Investigation location"), String(localized: "Coordinates omitted by export settings"))
                 if location.placeName != nil {
-                    drawKeyValue("Place name", "Omitted by export settings")
+                    drawKeyValue(String(localized: "Place name"), String(localized: "Omitted by export settings"))
                 }
-                drawKeyValue("Location source", location.source.displayName)
+                drawKeyValue(String(localized: "Location source"), location.source.displayName)
             }
         }
-        drawKeyValue("Visible map annotations", "\(map.visibleAnnotations.count)")
+        drawKeyValue(String(localized: "Visible map annotations"), "\(map.visibleAnnotations.count)")
         if let solar = map.solarEvidence {
             cursorY -= 16
             drawSolarEvidence(solar)
         }
         if options.includeLocationCoordinates {
-            drawFlowingText("Live Apple Maps reference: \(map.liveMapReference.absoluteString)", font: .systemFont(ofSize: 8), color: accent, lineSpacing: 2)
+            drawFlowingText(String(localized: "Live Apple Maps reference: \(map.liveMapReference.absoluteString)"), font: .systemFont(ofSize: 8), color: accent, lineSpacing: 2)
         } else {
-            drawKeyValue("Live map reference", "Omitted by export settings")
+            drawKeyValue(String(localized: "Live map reference"), String(localized: "Omitted by export settings"))
         }
     }
 
     private func drawMethodology() {
         var paragraphs = [
-            "Source binding. The report snapshot was created only after the current file bytes were streamed through SHA-256 and matched the revision stored by the analysis case.",
-            "Analyzer provenance. Each automated finding records its analyzer identifier, version, source representation, narrow evidence class, and computation time. Only findings explicitly included in the report appear here.",
-            "Annotations. Photo markup is stored in normalized coordinates relative to the display-oriented original. Geographic markup is stored in WGS 84 coordinates. Neither form of case evidence writes back to source metadata.",
+            String(localized: "Source binding. The report snapshot was created only after the current file bytes were streamed through SHA-256 and matched the revision stored by the analysis case."),
+            String(localized: "Analyzer provenance. Each automated finding records its analyzer identifier, version, source representation, narrow evidence class, and computation time. Only findings explicitly included in the report appear here."),
+            String(localized: "Annotations. Photo markup is stored in normalized coordinates relative to the display-oriented original. Geographic markup is stored in WGS 84 coordinates. Neither form of case evidence writes back to source metadata."),
             openStreetMapImage == nil
-                ? "Map rendering. The location figure is generated by this application from the frozen viewport and coordinates. Apple Maps tiles, labels, and imagery are not embedded."
-                : "Map rendering. The location figure uses OpenStreetMap tiles captured at export time with required attribution. Apple Maps tiles and imagery are not embedded.",
+                ? String(localized: "Map rendering. The location figure is generated by this application from the frozen viewport and coordinates. Apple Maps tiles, labels, and imagery are not embedded.")
+                : String(localized: "Map rendering. The location figure uses OpenStreetMap tiles captured at export time with required attribution. Apple Maps tiles and imagery are not embedded."),
         ]
         if options.includeAnalyticalScopes {
             paragraphs.insert(
-                "Analytical scopes. Waveform, RGBY parade, vectorscope, and CIE 1931 chromaticity figures are deterministic CPU renders of the display-oriented original source. Waveform views use a percentage scale; chromaticity uses the sRGB display gamut with gamut clipping disabled.",
+                String(localized: "Analytical scopes. Waveform, RGBY parade, vectorscope, and CIE 1931 chromaticity figures are deterministic CPU renders of the display-oriented original source. Waveform views use a percentage scale; chromaticity uses the sRGB display gamut with gamut clipping disabled."),
                 at: 3
             )
         }
         if let solar = snapshot.mapEvidence?.solarEvidence {
             paragraphs.append(
-                "Solar position. \(solar.day.method.displayName) applies the report's frozen WGS 84 coordinate, timezone-qualified instant, and fixed UTC offset using the documented Meeus/NOAA equations and standard atmospheric-refraction correction. The snapshot was accepted only after this calculation completed with the saved method version."
+                String(localized: "Solar position. \(solar.day.method.displayName) applies the report's frozen WGS 84 coordinate, timezone-qualified instant, and fixed UTC offset using the documented Meeus/NOAA equations and standard atmospheric-refraction correction. The snapshot was accepted only after this calculation completed with the saved method version.")
             )
         }
         paragraphs.append(
-            "Reproducibility. The appendix lists analyzer runs and cache keys. Reproduction requires the exact source bytes identified by the report SHA-256 and compatible analyzer versions."
+            String(localized: "Reproducibility. The appendix lists analyzer runs and cache keys. Reproduction requires the exact source bytes identified by the report SHA-256 and compatible analyzer versions.")
         )
         for paragraph in paragraphs {
             drawFlowingText(paragraph, font: .systemFont(ofSize: 10), color: ink, lineSpacing: 3)
@@ -1060,23 +1065,23 @@ private final class Renderer {
 
     private func drawLimitations() {
         var limitations = [
-            "This report does not provide a global authenticity, manipulation, or AI-origin verdict.",
-            "Metadata can be absent, edited, copied, or produced by normal camera and export workflows. A mismatch is an observation, not proof of intent.",
-            "Compression residuals and other derived views can be influenced by recompression, resizing, denoising, sharpening, and ordinary editing.",
-            "Analytical scopes summarize pixel distributions and color relationships; they do not identify editing intent or establish authenticity on their own.",
-            "Timezone-less timestamps are wall-clock evidence only and cannot be placed on an absolute chronology without an explicit offset.",
-            "Investigator-entered locations, labels, observations, and measurement calibrations are user assertions stored in the case; they are not source metadata.",
+            String(localized: "This report does not provide a global authenticity, manipulation, or AI-origin verdict."),
+            String(localized: "Metadata can be absent, edited, copied, or produced by normal camera and export workflows. A mismatch is an observation, not proof of intent."),
+            String(localized: "Compression residuals and other derived views can be influenced by recompression, resizing, denoising, sharpening, and ordinary editing."),
+            String(localized: "Analytical scopes summarize pixel distributions and color relationships; they do not identify editing intent or establish authenticity on their own."),
+            String(localized: "Timezone-less timestamps are wall-clock evidence only and cannot be placed on an absolute chronology without an explicit offset."),
+            String(localized: "Investigator-entered locations, labels, observations, and measurement calibrations are user assertions stored in the case; they are not source metadata."),
             openStreetMapImage == nil
-                ? "The schematic map is not survey-grade and contains no terrain, parcel, road, satellite, or provider imagery."
-                : "The OpenStreetMap basemap is not survey-grade and may be incomplete or out of date.",
+                ? String(localized: "The schematic map is not survey-grade and contains no terrain, parcel, road, satellite, or provider imagery.")
+                : String(localized: "The OpenStreetMap basemap is not survey-grade and may be incomplete or out of date."),
         ]
         if snapshot.mapEvidence?.solarEvidence != nil {
             limitations.append(contentsOf: [
-                "Solar directions assume a flat, unobstructed horizon and standard atmospheric refraction; actual atmosphere and weather are not reconstructed.",
-                "The solar calculation does not model terrain, buildings, vegetation, or other horizon obstructions.",
-                "The result is only as accurate as the asserted location, UTC offset, and source clock; it does not infer or validate capture time.",
-                "Solar direction rays are true-north indicators whose displayed length follows the map viewport. A listed shadow length is a level-ground estimate for the investigator-entered vertical object height, not a measured photographed shadow.",
-                "The calculation does not compare map directions with photographed shadows or account for camera orientation.",
+                String(localized: "Solar directions assume a flat, unobstructed horizon and standard atmospheric refraction; actual atmosphere and weather are not reconstructed."),
+                String(localized: "The solar calculation does not model terrain, buildings, vegetation, or other horizon obstructions."),
+                String(localized: "The result is only as accurate as the asserted location, UTC offset, and source clock; it does not infer or validate capture time."),
+                String(localized: "Solar direction rays are true-north indicators whose displayed length follows the map viewport. A listed shadow length is a level-ground estimate for the investigator-entered vertical object height, not a measured photographed shadow."),
+                String(localized: "The calculation does not compare map directions with photographed shadows or account for camera orientation."),
             ])
         }
         let font = NSFont.systemFont(ofSize: 10)
@@ -1097,37 +1102,39 @@ private final class Renderer {
     }
 
     private func drawAppendix() {
-        drawSubheading("Analyzer runs")
+        drawSubheading(String(localized: "Analyzer runs"))
         if snapshot.analyzerRuns.isEmpty {
-            drawEmptyState("No analyzer runs were frozen.")
+            drawEmptyState(String(localized: "No analyzer runs were frozen."))
         } else {
             for run in snapshot.analyzerRuns {
                 ensureSpace(58)
                 drawFlowingText("\(run.analyzerID) v\(run.analyzerVersion)", font: .systemFont(ofSize: 10.5, weight: .semibold), color: ink, lineSpacing: 1)
-                drawFlowingText("Status: \(run.status.rawValue)  |  Input: \(run.sourceRepresentation.rawValue)", font: .systemFont(ofSize: 8.5), color: secondary, lineSpacing: 1)
-                drawFlowingText("Cache key: \(run.cacheKey)", font: .monospacedSystemFont(ofSize: 7.5, weight: .regular), color: secondary, lineSpacing: 2)
+                drawFlowingText(String(localized: "Status: \(run.status.rawValue)  |  Input: \(run.sourceRepresentation.rawValue)"), font: .systemFont(ofSize: 8.5), color: secondary, lineSpacing: 1)
+                drawFlowingText(String(localized: "Cache key: \(run.cacheKey)"), font: .monospacedSystemFont(ofSize: 7.5, weight: .regular), color: secondary, lineSpacing: 2)
                 if let error = run.errorMessage {
-                    drawFlowingText("Run error: \(error)", font: .systemFont(ofSize: 8.5), color: caution, lineSpacing: 2)
+                    drawFlowingText(String(localized: "Run error: \(error)"), font: .systemFont(ofSize: 8.5), color: caution, lineSpacing: 2)
                 }
                 cursorY -= 7
             }
         }
 
         cursorY -= 12
-        drawSubheading("Raw metadata")
+        drawSubheading(String(localized: "Raw metadata"))
         guard options.includeRawMetadata else {
-            drawEmptyState("Raw metadata was omitted by export settings.")
+            drawEmptyState(String(localized: "Raw metadata was omitted by export settings."))
             return
         }
         let entries = filteredRawMetadata
         if snapshot.rawMetadata.isEmpty {
-            drawEmptyState("No raw metadata entries were frozen.")
+            drawEmptyState(String(localized: "No raw metadata entries were frozen."))
             return
         }
         let omittedCount = snapshot.rawMetadata.count - entries.count
         if omittedCount > 0 {
             drawFlowingText(
-                "\(omittedCount) sensitive raw metadata entr\(omittedCount == 1 ? "y was" : "ies were") omitted by export settings.",
+                omittedCount == 1
+                    ? String(localized: "1 sensitive raw metadata entry was omitted by export settings.")
+                    : String(localized: "\(omittedCount) sensitive raw metadata entries were omitted by export settings."),
                 font: .systemFont(ofSize: 8.5),
                 color: caution,
                 lineSpacing: 2
@@ -1135,7 +1142,7 @@ private final class Renderer {
             cursorY -= 6
         }
         if entries.isEmpty {
-            drawEmptyState("All raw metadata entries were omitted by export settings.")
+            drawEmptyState(String(localized: "All raw metadata entries were omitted by export settings."))
             return
         }
         for entry in entries {
@@ -1235,12 +1242,12 @@ private final class Renderer {
         let viewportDescription: String
         if options.includeLocationCoordinates {
             let center = coordinate(latitude: map.viewport.center.latitude, longitude: map.viewport.center.longitude)
-            viewportDescription = "Center \(center)"
+            viewportDescription = String(localized: "Center \(center)")
         } else {
-            viewportDescription = "Coordinates omitted by export settings"
+            viewportDescription = String(localized: "Coordinates omitted by export settings")
         }
         drawText(
-            "North up  |  \(openStreetMapImage == nil ? "Schematic WGS 84 viewport" : "OpenStreetMap  |  © OpenStreetMap contributors")  |  \(viewportDescription)",
+            "\(String(localized: "North up"))  |  \(openStreetMapImage == nil ? String(localized: "Schematic WGS 84 viewport") : String(localized: "OpenStreetMap  |  © OpenStreetMap contributors"))  |  \(viewportDescription)",
             font: .systemFont(ofSize: 7.5, weight: .medium),
             color: secondary,
             in: CGRect(x: rect.minX + 8, y: rect.minY + 6, width: rect.width - 16, height: 10)
@@ -1283,11 +1290,11 @@ private final class Renderer {
     }
 
     private func drawSolarEvidence(_ solar: AnalysisReportSolarEvidence) {
-        drawSubheading("Solar position calculation")
-        drawKeyValue("Input time", solar.overlay.timestamp.formatted)
+        drawSubheading(String(localized: "Solar position calculation"))
+        drawKeyValue(String(localized: "Input time"), solar.overlay.timestamp.formatted)
         if options.includeLocationCoordinates {
             drawKeyValue(
-                "Input coordinate",
+                String(localized: "Input coordinate"),
                 coordinate(
                     latitude: solar.coordinate.latitude,
                     longitude: solar.coordinate.longitude
@@ -1295,55 +1302,55 @@ private final class Renderer {
             )
             let place = solar.locationPlaceName.map { " · \($0)" } ?? ""
             drawKeyValue(
-                "Coordinate provenance",
+                String(localized: "Coordinate provenance"),
                 "\(solar.locationSource.displayName)\(place): \(solar.locationSourceDetail)"
             )
         } else {
-            drawKeyValue("Input coordinate", "Omitted by export settings")
-            drawKeyValue("Coordinate provenance", solar.locationSource.displayName)
+            drawKeyValue(String(localized: "Input coordinate"), String(localized: "Omitted by export settings"))
+            drawKeyValue(String(localized: "Coordinate provenance"), solar.locationSource.displayName)
         }
         if let linked = solar.linkedTimestampEvidence {
             drawKeyValue(
-                "Time provenance",
+                String(localized: "Time provenance"),
                 "\(linked.title) · \(linked.source.displayName): \(linked.sourceDetail)"
             )
         } else if solar.overlay.linkedTimestampEvidenceID != nil {
             drawKeyValue(
-                "Time provenance",
-                "Linked timeline evidence unavailable; frozen timestamp retained"
+                String(localized: "Time provenance"),
+                String(localized: "Linked timeline evidence unavailable; frozen timestamp retained")
             )
         } else {
-            drawKeyValue("Time provenance", "Manual case-only date and fixed UTC offset")
+            drawKeyValue(String(localized: "Time provenance"), String(localized: "Manual case-only date and fixed UTC offset"))
         }
-        drawKeyValue("Calculation method", solar.day.method.displayName)
-        drawKeyValue("Sun azimuth", solarDegrees(solar.day.position.azimuthDegrees))
+        drawKeyValue(String(localized: "Calculation method"), solar.day.method.displayName)
+        drawKeyValue(String(localized: "Sun azimuth"), solarDegrees(solar.day.position.azimuthDegrees))
         drawKeyValue(
-            "Expected shadow direction",
+            String(localized: "Expected shadow direction"),
             solarDegrees(solar.day.position.expectedShadowAzimuthDegrees)
         )
         if let height = solar.overlay.shadowObjectHeightMeters {
-            drawKeyValue("Shadow reference height", solarDistance(height))
+            drawKeyValue(String(localized: "Shadow reference height"), solarDistance(height))
             drawKeyValue(
-                "Expected shadow length",
+                String(localized: "Expected shadow length"),
                 solar.day.position.expectedShadowLengthMeters(objectHeightMeters: height)
-                    .map(solarDistance) ?? "Unavailable"
+                    .map(solarDistance) ?? String(localized: "Unavailable")
             )
         }
         drawKeyValue(
-            "Geometric elevation",
+            String(localized: "Geometric elevation"),
             solarSignedDegrees(solar.day.position.geometricElevationDegrees)
         )
         drawKeyValue(
-            "Apparent elevation",
+            String(localized: "Apparent elevation"),
             solarSignedDegrees(solar.day.position.apparentElevationDegrees)
         )
-        drawKeyValue("Sunrise", solarEvent(solar.day.sunrise, solar: solar))
-        drawKeyValue("Solar noon", solarEvent(solar.day.solarNoon, solar: solar))
-        drawKeyValue("Sunset", solarEvent(solar.day.sunset, solar: solar))
+        drawKeyValue(String(localized: "Sunrise"), solarEvent(solar.day.sunrise, solar: solar))
+        drawKeyValue(String(localized: "Solar noon"), solarEvent(solar.day.solarNoon, solar: solar))
+        drawKeyValue(String(localized: "Sunset"), solarEvent(solar.day.sunset, solar: solar))
         if let condition = solar.day.polarCondition {
-            drawKeyValue("Polar condition", condition == .polarDay ? "Polar day" : "Polar night")
+            drawKeyValue(String(localized: "Polar condition"), condition == .polarDay ? String(localized: "Polar day") : String(localized: "Polar night"))
         } else if solar.day.position.isBelowHorizon {
-            drawKeyValue("Sun state", "Below the apparent horizon")
+            drawKeyValue(String(localized: "Sun state"), String(localized: "Below the apparent horizon"))
         }
         let selectedRays = AnalysisSolarMapRayKind.allCases.compactMap { kind -> String? in
             switch kind {
@@ -1354,11 +1361,11 @@ private final class Renderer {
             default: nil
             }
         }
-        drawKeyValue("Overlay", solar.overlay.isVisible ? "Visible" : "Hidden")
-        drawKeyValue("Selected rays", selectedRays.isEmpty ? "None" : selectedRays.joined(separator: ", "))
+        drawKeyValue(String(localized: "Overlay"), solar.overlay.isVisible ? String(localized: "Visible") : String(localized: "Hidden"))
+        drawKeyValue(String(localized: "Selected rays"), selectedRays.isEmpty ? String(localized: "None") : selectedRays.joined(separator: ", "))
         let rayExplanation = solar.overlay.shadowObjectHeightMeters == nil
-            ? "Direction-ray length is derived from this frozen viewport for legibility and represents direction only."
-            : "Direction-ray length is derived from this frozen viewport for legibility. The numeric shadow-length estimate assumes a vertical object on level ground."
+            ? String(localized: "Direction-ray length is derived from this frozen viewport for legibility and represents direction only.")
+            : String(localized: "Direction-ray length is derived from this frozen viewport for legibility. The numeric shadow-length estimate assumes a vertical object on level ground.")
         drawFlowingText(
             rayExplanation,
             font: .systemFont(ofSize: 8.5),
@@ -1466,7 +1473,7 @@ private final class Renderer {
         _ event: AnalysisSolarEvent?,
         solar: AnalysisReportSolarEvidence
     ) -> String {
-        guard let event else { return "Does not occur" }
+        guard let event else { return String(localized: "Does not occur") }
         let offset = solar.overlay.timestamp.utcOffsetMinutes ?? 0
         let timeZone = TimeZone(secondsFromGMT: offset * 60) ?? .gmt
         let timestamp = AnalysisTimestampValue(
@@ -1698,14 +1705,14 @@ private final class Renderer {
     private func photoGeometryDescription(_ geometry: AnalysisAnnotationGeometry) -> String {
         switch geometry {
         case .segment(let start, let end):
-            return "segment (\(normalized(start))) to (\(normalized(end)))"
+            return String(localized: "segment (\(normalized(start))) to (\(normalized(end)))")
         case .bounds(let bounds):
-            return "bounds (\(normalized(bounds.minimum))) to (\(normalized(bounds.maximum)))"
+            return String(localized: "bounds (\(normalized(bounds.minimum))) to (\(normalized(bounds.maximum)))")
         case .polygon(let points):
-            return "polygon with \(points.count) vertices: "
+            return String(localized: "polygon with \(points.count) vertices: ")
                 + points.map { "(\(normalized($0)))" }.joined(separator: ", ")
         case .anchor(let point):
-            return "anchor (\(normalized(point)))"
+            return String(localized: "anchor (\(normalized(point)))")
         }
     }
 

@@ -41,29 +41,29 @@ nonisolated enum AIMaskGeneratorError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noForegroundInstances:
-            return "No selectable person or object was found in this image."
+            return String(localized: "No selectable person or object was found in this image.")
         case .noInstanceAtPoint:
-            return "No person or object was found where you clicked."
+            return String(localized: "No person or object was found where you clicked.")
         case .noFaces:
-            return "No face was found in this image."
+            return String(localized: "No face was found in this image.")
         case .noFaceAtPoint:
-            return "No face was found where you clicked."
+            return String(localized: "No face was found where you clicked.")
         case .selectionCoversEntireImage:
-            return "Photo Agent could not separate that person or object from the rest of the image. Try clicking a more distinct subject."
+            return String(localized: "Photo Agent could not separate that person or object from the rest of the image. Try clicking a more distinct subject.")
         case .selectionWouldBeEmpty:
-            return "Subtracting there would leave the mask empty."
+            return String(localized: "Subtracting there would leave the mask empty.")
         case .couldNotGenerateMask:
-            return "Photo Agent could not generate a mask for that selection."
+            return String(localized: "Photo Agent could not generate a mask for that selection.")
         case .couldNotEncodeMask:
-            return "Photo Agent could not store the generated mask."
+            return String(localized: "Photo Agent could not store the generated mask.")
         case .samModelUnavailable:
-            return "Object Selection uses SAM 2.1 Large (\(AIMaskModelKind.object.downloadSizeText)). Download it now or manage models later in Settings › Develop › Masking Models."
+            return String(localized: "Object Selection uses SAM 2.1 Large (\(AIMaskModelKind.object.downloadSizeText)). Download it now or manage models later in Settings › Develop › Masking Models.")
         case .subjectModelUnavailable:
-            return "High-resolution Subject & Background masking uses BiRefNet Lite (\(AIMaskModelKind.subject.downloadSizeText)). Download it now or manage models later in Settings › Develop › Masking Models."
+            return String(localized: "High-resolution Subject & Background masking uses BiRefNet Lite (\(AIMaskModelKind.subject.downloadSizeText)). Download it now or manage models later in Settings › Develop › Masking Models.")
         case .skyModelUnavailable:
-            return "One-click Sky masking requires the SkySeg model (\(AIMaskModelKind.sky.downloadSizeText)). Download it now or manage models later in Settings › Develop › Masking Models."
+            return String(localized: "One-click Sky masking requires the SkySeg model (\(AIMaskModelKind.sky.downloadSizeText)). Download it now or manage models later in Settings › Develop › Masking Models.")
         case .noSkyFound:
-            return "No sky was detected in this image."
+            return String(localized: "No sky was detected in this image.")
         }
     }
 }

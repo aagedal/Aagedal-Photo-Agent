@@ -4,6 +4,15 @@ enum ImportFileTypeFilter: String, CaseIterable, Sendable {
     case rawOnly = "RAW Only"
     case jpegOnly = "JPEG Only"
     case both = "Both"
+
+    /// Localized label for UI. `rawValue` is persisted — never show it directly.
+    var displayName: String {
+        switch self {
+        case .rawOnly: return String(localized: "RAW Only")
+        case .jpegOnly: return String(localized: "JPEG Only")
+        case .both: return String(localized: "Both", comment: "Import file-type filter: RAW and JPEG")
+        }
+    }
 }
 
 enum ImportConflictPolicy: String, CaseIterable, Sendable {
@@ -14,22 +23,22 @@ enum ImportConflictPolicy: String, CaseIterable, Sendable {
     var displayName: String {
         switch self {
         case .skipExisting:
-            return "Skip Existing"
+            return String(localized: "Skip Existing")
         case .renameWithSuffix:
-            return "Rename"
+            return String(localized: "Rename")
         case .overwrite:
-            return "Overwrite"
+            return String(localized: "Overwrite")
         }
     }
 
     var description: String {
         switch self {
         case .skipExisting:
-            return "Skip files that already exist at the destination."
+            return String(localized: "Skip files that already exist at the destination.")
         case .renameWithSuffix:
-            return "Keep both files by appending a numeric suffix."
+            return String(localized: "Keep both files by appending a numeric suffix.")
         case .overwrite:
-            return "Replace files that already exist at the destination."
+            return String(localized: "Replace files that already exist at the destination.")
         }
     }
 }
@@ -40,17 +49,17 @@ enum CopyVerificationMode: String, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .off: return "Off"
-        case .on: return "On"
+        case .off: return String(localized: "Off")
+        case .on: return String(localized: "On")
         }
     }
 
     var description: String {
         switch self {
         case .off:
-            return "Skip verification. Faster, but silent corruption can go undetected."
+            return String(localized: "Skip verification. Faster, but silent corruption can go undetected.")
         case .on:
-            return "Hash each file with SHA-256 during copy and re-read the destination to confirm. Recommended for memory-card ingest."
+            return String(localized: "Hash each file with SHA-256 during copy and re-read the destination to confirm. Recommended for memory-card ingest.")
         }
     }
 }
@@ -62,20 +71,20 @@ enum ImportDateFolderGrouping: String, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .none: return "None"
-        case .year: return "Year"
-        case .month: return "Month"
+        case .none: return String(localized: "None")
+        case .year: return String(localized: "Year")
+        case .month: return String(localized: "Month")
         }
     }
 
     var description: String {
         switch self {
         case .none:
-            return "Each date group will be imported under the destination base."
+            return String(localized: "Each date group will be imported under the destination base.")
         case .year:
-            return "Each date group will be imported under <year>/<date>."
+            return String(localized: "Each date group will be imported under <year>/<date>.")
         case .month:
-            return "Each date group will be imported under <year>/<month>/<date>."
+            return String(localized: "Each date group will be imported under <year>/<month>/<date>.")
         }
     }
 }
@@ -94,20 +103,20 @@ nonisolated enum ImportAutoDraftMode: String, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .off: return "Off"
-        case .fast: return "Fast"
-        case .advanced: return "Advanced"
+        case .off: return String(localized: "Off")
+        case .fast: return String(localized: "Fast")
+        case .advanced: return String(localized: "Advanced")
         }
     }
 
     var description: String {
         switch self {
         case .off:
-            return "Import photos without applying Develop adjustments."
+            return String(localized: "Import photos without applying Develop adjustments.")
         case .fast:
-            return "Runs face-aware Fast Auto Draft in the background on imported photos."
+            return String(localized: "Runs face-aware Fast Auto Draft in the background on imported photos.")
         case .advanced:
-            return "Runs Advanced Auto Draft (Vision subject/scene analysis + optional local vision model) on imported photos."
+            return String(localized: "Runs Advanced Auto Draft (Vision subject/scene analysis + optional local vision model) on imported photos.")
         }
     }
 

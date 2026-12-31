@@ -10,12 +10,15 @@ nonisolated enum FolderOutsideDragPolicy {
         case tooLarge
     }
 
-    static let redactsMessage =
-        "Folders with face-blurred photos can't be dragged out as originals. Use Export to share blurred copies."
-    static let checkingMessage =
-        "Still checking this folder for face blurs. Try the drag again in a moment."
-    static let tooLargeMessage =
-        "This folder is too large to check for face blurs, so it can't be dragged out of the app. Use Export to share blurred copies."
+    static var redactsMessage: String {
+        String(localized: "Folders with face-blurred photos can't be dragged out as originals. Use Export to share blurred copies.")
+    }
+    static var checkingMessage: String {
+        String(localized: "Still checking this folder for face blurs. Try the drag again in a moment.")
+    }
+    static var tooLargeMessage: String {
+        String(localized: "This folder is too large to check for face blurs, so it can't be dragged out of the app. Use Export to share blurred copies.")
+    }
 
     static func state(for result: FolderRedactionScanner.Result) -> State {
         switch result {

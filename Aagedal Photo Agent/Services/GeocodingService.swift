@@ -17,13 +17,13 @@ enum GeocodingError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .noCoordinates:
-            return "No GPS coordinates available"
+            return String(localized: "No GPS coordinates available")
         case .noResults:
-            return "No location found for these coordinates"
+            return String(localized: "No location found for these coordinates")
         case .invalidCoordinates:
-            return "Invalid GPS coordinates"
+            return String(localized: "Invalid GPS coordinates")
         case .networkError(let message):
-            return "Network error: \(message)"
+            return String(localized: "Network error: \(message)")
         }
     }
 }
@@ -76,7 +76,7 @@ nonisolated enum ReverseGeocodeLanguage: Hashable, Sendable, Identifiable {
         case .system:
             let code = Locale.current.language.languageCode?.identifier ?? "en"
             let name = Locale.current.localizedString(forLanguageCode: code)?.localizedCapitalized ?? code
-            return "System (\(name))"
+            return String(localized: "System (\(name))", comment: "Geocoding language option: follow the system language")
         case .language(let code):
             return Locale.current.localizedString(forLanguageCode: code)?.localizedCapitalized ?? code
         }

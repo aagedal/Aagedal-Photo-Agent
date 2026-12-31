@@ -40,9 +40,9 @@ nonisolated struct DevelopTemplateBatchCaptureService: Sendable {
         }
     }
 
-    static let sharedRawSidecarMessage = "The JPEG of a RAW+JPEG pair keeps its Develop settings in the file itself, "
-        + "while template reviews write the shared XMP sidecar, whose develop settings belong to the RAW. "
-        + "Apply the template to the RAW, or edit the JPEG in Develop."
+    static var sharedRawSidecarMessage: String {
+        String(localized: "The JPEG of a RAW+JPEG pair keeps its Develop settings in the file itself, while template reviews write the shared XMP sidecar, whose develop settings belong to the RAW. Apply the template to the RAW, or edit the JPEG in Develop.")
+    }
 
     /// The paired JPEGs among `photos`; the native review skips and reports them.
     static func pairedNonRawPhotos(in photos: [URL]) -> [URL] {

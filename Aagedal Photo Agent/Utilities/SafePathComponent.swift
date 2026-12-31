@@ -9,14 +9,14 @@ nonisolated enum SafePathComponent {
         var errorDescription: String? {
             switch self {
             case .empty(let label):
-                return "\(label) can't be empty."
+                return String(localized: "\(label) can't be empty.")
             case .invalid(let label):
-                return "\(label) must be a single folder name and can't contain '/', ':', or be '.' or '..'."
+                return String(localized: "\(label) must be a single folder name and can't contain '/', ':', or be '.' or '..'.")
             }
         }
     }
 
-    static func validate(_ value: String, label: String = "Folder name") throws -> String {
+    static func validate(_ value: String, label: String = String(localized: "Folder name")) throws -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw ValidationError.empty(label) }
         guard trimmed != ".",
@@ -27,7 +27,7 @@ nonisolated enum SafePathComponent {
         return trimmed
     }
 
-    static func appending(_ value: String, label: String = "Folder name", to parent: URL) throws -> URL {
+    static func appending(_ value: String, label: String = String(localized: "Folder name"), to parent: URL) throws -> URL {
         parent.appendingPathComponent(try validate(value, label: label), isDirectory: true)
     }
 

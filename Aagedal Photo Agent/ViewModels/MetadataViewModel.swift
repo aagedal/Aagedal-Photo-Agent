@@ -102,7 +102,7 @@ nonisolated enum EditorBoundaryCommitOutcome: Sendable, Equatable {
     }
 
     static func failureMessage(files: String, reason: String) -> String {
-        "Couldn't save your metadata edits to \(files): \(reason)"
+        String(localized: "Couldn't save your metadata edits to \(files): \(reason)")
     }
 }
 
@@ -124,7 +124,7 @@ nonisolated enum EditorBoundaryDecision: Equatable {
         case .failed(let message):
             return canStay
                 ? .askToDiscard(message: message)
-                : .proceed(attention: message + " The edits were discarded.")
+                : .proceed(attention: String(localized: "\(message) The edits were discarded."))
         }
     }
 }
@@ -152,23 +152,38 @@ nonisolated struct PendingMetadataWriteBatchOutcome: Sendable {
 
     var attention: PendingMetadataWriteBatchAttention? {
         guard let message = attentionMessage else { return nil }
-        return .init(id: requestID, title: "Write All Needs Attention: \(folderURL.lastPathComponent)", message: message)
+        return .init(id: requestID, title: String(localized: "Write All Needs Attention: \(folderURL.lastPathComponent)"), message: message)
     }
 
     var attentionMessage: String? {
         guard wasCancelled || skippedCount > 0 || failedCount > 0 || !discoveryFailures.isEmpty else { return nil }
-        var lines = ["Write All wrote \(completedCount), skipped \(skippedCount) and failed \(failedCount)."]
-        if wasCancelled { lines.append("Cancelled after \(results.count) \(results.count == 1 ? "photo" : "photos"). \(unattemptedURLs.count) more \(unattemptedURLs.count == 1 ? "photo with unsaved changes wasn't" : "photos with unsaved changes weren't") started.") }
-        if discoveryWasCancelled { lines.append("The search for photos with unsaved changes didn't finish, so some may not have been written.") }
+        var lines = [String(localized: "Write All wrote \(completedCount), skipped \(skippedCount) and failed \(failedCount).")]
+        if wasCancelled {
+            let attempted = results.count == 1
+                ? String(localized: "Cancelled after 1 photo.")
+                : String(localized: "Cancelled after \(results.count) photos.")
+            let unattempted = unattemptedURLs.count == 1
+                ? String(localized: "1 more photo with unsaved changes wasn't started.")
+                : String(localized: "\(unattemptedURLs.count) more photos with unsaved changes weren't started.")
+            lines.append(attempted + " " + unattempted)
+        }
+        if discoveryWasCancelled { lines.append(String(localized: "The search for photos with unsaved changes didn't finish, so some may not have been written.")) }
         for failure in discoveryFailures { lines.append(Self.discoveryFailureSubject(failure.url) + ": " + failure.message) }
         for result in results where !result.completed {
-            var message = result.imageURL.lastPathComponent + ": " + (result.failure ?? (result.wasSkipped ? "Skipped because the photo is protected." : "The changes weren't written."))
-            var written: [String] = []
-            if result.didWriteEmbedded { written.append("image metadata") }
-            if result.didWriteXMP { written.append("XMP sidecar") }
-            if !written.isEmpty { message += " Already written: " + written.joined(separator: " and ") + "." }
-            if result.embeddedWriteMayHaveOccurred { message += " Image metadata may already have changed; check it before trying again." }
-            if let path = result.committedButUnverifiedSidecarURL { message += " The app's saved edits for \(path.lastPathComponent.replacingOccurrences(of: ".meta.json", with: "")) couldn't be checked after saving. Reload the folder before editing it again." }
+            var message = result.imageURL.lastPathComponent + ": " + (result.failure ?? (result.wasSkipped
+                ? String(localized: "Skipped because the photo is protected.")
+                : String(localized: "The changes weren't written.")))
+            switch (result.didWriteEmbedded, result.didWriteXMP) {
+            case (true, true): message += " " + String(localized: "Already written: image metadata and XMP sidecar.")
+            case (true, false): message += " " + String(localized: "Already written: image metadata.")
+            case (false, true): message += " " + String(localized: "Already written: XMP sidecar.")
+            case (false, false): break
+            }
+            if result.embeddedWriteMayHaveOccurred { message += " " + String(localized: "Image metadata may already have changed; check it before trying again.") }
+            if let path = result.committedButUnverifiedSidecarURL {
+                let photoName = path.lastPathComponent.replacingOccurrences(of: ".meta.json", with: "")
+                message += " " + String(localized: "The app's saved edits for \(photoName) couldn't be checked after saving. Reload the folder before editing it again.")
+            }
             lines.append(message)
         }
         return lines.joined(separator: "\n\n")
@@ -177,8 +192,9 @@ nonisolated struct PendingMetadataWriteBatchOutcome: Sendable {
     /// Discovery reads the app's per-photo `.meta.json` records; name the photo, not the record.
     private static func discoveryFailureSubject(_ url: URL) -> String {
         let name = url.lastPathComponent
-        guard name.hasSuffix(".meta.json") else { return "This folder's saved edits" }
-        return "Saved edits for " + name.replacingOccurrences(of: ".meta.json", with: "")
+        guard name.hasSuffix(".meta.json") else { return String(localized: "This folder's saved edits") }
+        let photoName = name.replacingOccurrences(of: ".meta.json", with: "")
+        return String(localized: "Saved edits for \(photoName)")
     }
 }
 
@@ -200,7 +216,7 @@ final class MetadataViewModel {
     /// Photo Mechanic–style save confirmation animation in `MetadataPanel`.
     private(set) var metadataSaveConfirmationCount: Int = 0
     /// Human-readable destination summary for the latest completed metadata save.
-    private(set) var lastSavedDestinationDescription: String = "Saved"
+    private(set) var lastSavedDestinationDescription: String = String(localized: "Saved", comment: "Metadata save confirmation")
     var isProcessingFolder = false
     var folderProcessProgress = ""
     private(set) var pendingWriteBatchOutcome: PendingMetadataWriteBatchOutcome?
@@ -431,13 +447,13 @@ final class MetadataViewModel {
         let allRaw = !urls.isEmpty && urls.allSatisfy { SupportedImageFormats.isRaw(url: $0) }
         switch mode {
         case .historyOnly:
-            return "Saved pending draft"
+            return String(localized: "Saved pending draft")
         case .writeToXMPSidecar:
-            return "Saved to XMP sidecar"
+            return String(localized: "Saved to XMP sidecar")
         case .writeToFile:
-            return allRaw ? "Saved to XMP sidecar" : "Saved to image"
+            return allRaw ? String(localized: "Saved to XMP sidecar") : String(localized: "Saved to image")
         case .writeToFileAndXMPSidecar:
-            return allRaw ? "Saved to XMP sidecar" : "Saved to image & XMP sidecar"
+            return allRaw ? String(localized: "Saved to XMP sidecar") : String(localized: "Saved to image & XMP sidecar")
         }
     }
 
@@ -984,7 +1000,7 @@ final class MetadataViewModel {
                         self.isLoading = false
                         self.deferredLoadActions = nil
                         if self.metadata == nil, self.saveError == nil {
-                            self.saveError = "The photo's metadata could not be loaded. Select it again to retry."
+                            self.saveError = String(localized: "The photo's metadata could not be loaded. Select it again to retry.")
                         }
                     }
                 }
@@ -1177,7 +1193,7 @@ final class MetadataViewModel {
                         self.previousEditingMetadata = nil
                         self.hasChanges = false
                         self.selectedHavePendingSidecars = false
-                        self.saveError = "Failed to load metadata: \(error.localizedDescription)"
+                        self.saveError = String(localized: "Failed to load metadata: \(error.localizedDescription)")
                         self.logger.error("[\(imageURL.lastPathComponent, privacy: .private(mask: .hash))] loadMetadata FAILED: \(error.localizedDescription, privacy: .private)")
                     }
                 }
@@ -1314,7 +1330,7 @@ final class MetadataViewModel {
         } catch {
             logger.error("Failed to load batch metadata: \(error.localizedDescription)")
             if !Task.isCancelled, metadataLoadRequestID == requestID {
-                saveError = "Failed to load metadata: \(error.localizedDescription)"
+                saveError = String(localized: "Failed to load metadata: \(error.localizedDescription)")
             }
             return false
         }
@@ -1719,7 +1735,7 @@ final class MetadataViewModel {
         switch ApprovedListService.shared.validate(keyword, in: .keywords) {
         case .reject(let reason):
             notice = MetadataPanelNotice(
-                title: "Keyword not added — \(reason)",
+                title: String(localized: "Keyword not added — \(reason)"),
                 detail: [keyword],
                 severity: .warning
             )
@@ -1749,25 +1765,27 @@ final class MetadataViewModel {
     func batchPlaceholder(for field: String) -> String {
         switch batchTextIntent(for: field) {
         case .appendText(let text)?:
-            return "Will append “\(text)” to each of \(selectedCount) photos"
+            return String(localized: "Will append “\(text)” to each of \(selectedCount) photos")
         case .clear?:
-            return "Will be cleared on all \(selectedCount) photos"
+            return String(localized: "Will be cleared on all \(selectedCount) photos")
         case .fillIfEmpty(.scalar(let text))?:
             let count = batchEmptyPhotoCount(for: field)
-            return "Will fill “\(text)” where empty on \(count) \(count == 1 ? "photo" : "photos")"
+            return count == 1
+                ? String(localized: "Will fill “\(text)” where empty on 1 photo")
+                : String(localized: "Will fill “\(text)” where empty on \(count) photos")
         default:
             break
         }
         if batchDifferingFields.contains(field) {
-            return "Multiple values"
+            return String(localized: "Multiple values")
         }
         // Emptying a value every selected photo shared clears it on save (Photo Mechanic).
         if let path = MetadataEditorFieldPaths.scalarText(for: field),
            let common = previousEditingMetadata?[keyPath: path], !common.isEmpty,
            (editingMetadata[keyPath: path] ?? "").isEmpty {
-            return "Will be cleared on all \(selectedCount) photos"
+            return String(localized: "Will be cleared on all \(selectedCount) photos")
         }
-        return "Leave empty to skip"
+        return String(localized: "Leave empty to skip")
     }
 
     /// How many selected photos have no value for an editor field key (for batch placeholders).
@@ -2086,7 +2104,7 @@ final class MetadataViewModel {
     func adoptPrimaryDevelopBackup(_ url: URL, for image: URL) throws -> CameraRawSettings? {
         guard let data = try? Data(contentsOf: url),
               let backup = XMPSidecarService().loadSidecar(fromData: data, imageAspect: { ImagePixelAspect.aspect(at: image) })
-        else { throw PrimaryDevelopWriteError(message: "The backup couldn't be read. It is kept at \(url.path).") }
+        else { throw PrimaryDevelopWriteError(message: String(localized: "The backup couldn't be read. It is kept at \(url.path).")) }
         primaryDevelopBackups[Self.variablePhotoKey(image)] = url
         return backup.cameraRaw
     }
@@ -2104,7 +2122,7 @@ final class MetadataViewModel {
     }
     func requirePrimaryDevelopWritesPersisted() throws {
         guard !hasRetainedPrimaryDevelopWrites else {
-            throw PrimaryDevelopWriteError(message: "A Develop edit hasn't been saved yet. Use Try Again or Review in Develop (or Review Develop Conflicts in the toolbar) first.")
+            throw PrimaryDevelopWriteError(message: String(localized: "A Develop edit hasn't been saved yet. Use Try Again or Review in Develop (or Review Develop Conflicts in the toolbar) first."))
         }
     }
     private func synchronizePrimaryDevelopRetention() {
@@ -2149,9 +2167,7 @@ final class MetadataViewModel {
     func primaryDevelopRefusal(for image: URL) -> String? {
         // Simple deliberately ignores Content Credentials for every embedded write.
         guard selectedHasC2PA, MetadataWritePreset.current != .simple, let raw = PhotoSidecarOwnership.developOwningRawSibling(of: image) else { return nil }
-        return "\(image.lastPathComponent) has Content Credentials and shares its XMP sidecar with \(raw.lastPathComponent). "
-            + "Develop edits can't be saved into the JPEG without breaking its credentials, and the shared sidecar's "
-            + "develop settings belong to the RAW. Edit \(raw.lastPathComponent) instead."
+        return String(localized: "\(image.lastPathComponent) has Content Credentials and shares its XMP sidecar with \(raw.lastPathComponent). Develop edits can't be saved into the JPEG without breaking its credentials, and the shared sidecar's develop settings belong to the RAW. Edit \(raw.lastPathComponent) instead.")
     }
 
     /// The last persisted Primary Develop settings of the selected photo (what a refused edit
@@ -2161,12 +2177,12 @@ final class MetadataViewModel {
     /// Develop uses its own retained queue: generic metadata writes cannot cancel its only copy.
     func commitPrimaryDevelopEdits(mode requestedMode: MetadataWriteMode, onComplete: @escaping (MetadataCommitResult) -> Void) {
         guard primaryDevelopReviewOwner == nil else {
-            let message = "Finish the Primary Develop recovery review before accepting another edit."
+            let message = String(localized: "Finish the Primary Develop recovery review before accepting another edit.")
             saveError = message; onComplete(.failed(message: message)); return
         }
         guard selectedURLs.count == 1, let image = selectedURLs.first, let folder = currentFolderURL,
               let loadID = metadataLoadRequestID, !isLoading else {
-            let message = "Wait for one photo to finish loading before saving its Primary Develop edit."
+            let message = String(localized: "Wait for one photo to finish loading before saving its Primary Develop edit.")
             saveError = message; onComplete(.failed(message: message)); return
         }
         // Refuse before anything is retained, so a refusal never blocks later edits.
@@ -2190,7 +2206,7 @@ final class MetadataViewModel {
             let message = primaryDevelopResults[existing.id].map {
                 PrimaryDevelopFailureText.userMessage(failure: $0.failure, fileName: image.lastPathComponent,
                     requiresRecovery: $0.requiresRecovery)
-            } ?? "Your edits to \(image.lastPathComponent) are still being saved."
+            } ?? String(localized: "Your edits to \(image.lastPathComponent) are still being saved.")
             onComplete(.failed(message: message)); return
         }
         var predecessor = retainedPrimaryDevelopWrites.last {
@@ -2300,7 +2316,7 @@ final class MetadataViewModel {
                 // Nothing was written (Content Credentials, or develop metadata too large for the
                 // file): drop this photo's queued edits instead of retaining work that can never
                 // be saved, and revert only the Develop part of the editor.
-                let message = result.failure ?? "This photo's Develop edit could not be saved safely and was not written."
+                let message = result.failure ?? String(localized: "This photo's Develop edit could not be saved safely and was not written.")
                 retainedPrimaryDevelopWrites.removeAll {
                     $0.imageURL == request.imageURL && $0.folderURL == request.folderURL && $0.loadID == request.loadID
                 }
@@ -2319,7 +2335,7 @@ final class MetadataViewModel {
                 var message = PrimaryDevelopFailureText.userMessage(failure: result.failure,
                     fileName: request.imageURL.lastPathComponent, requiresRecovery: result.requiresRecovery)
                 if backUpPrimaryDevelop(request) {
-                    message += " A backup copy of the edit was saved, so you can leave Develop."
+                    message += " " + String(localized: "A backup copy of the edit was saved, so you can leave Develop.")
                 }
                 if matches { saveError = message }
                 synchronizePrimaryDevelopRetention()
@@ -2375,21 +2391,21 @@ final class MetadataViewModel {
     /// settings and orientation are saved on top of what's on disk now, as a new edit.
     func tryAgainPrimaryDevelop() async throws {
         guard primaryDevelopReviewOwner == nil else {
-            throw PrimaryDevelopWriteError(message: "Finish the recovery review before retrying.")
+            throw PrimaryDevelopWriteError(message: String(localized: "Finish the recovery review before retrying."))
         }
         await waitForPrimaryDevelopWrites()
         guard selectedURLs.count == 1, let image = selectedURLs.first, let folder = currentFolderURL, !isLoading else {
-            throw PrimaryDevelopWriteError(message: "Open the photo in Develop and wait for it to load, then try again.")
+            throw PrimaryDevelopWriteError(message: String(localized: "Open the photo in Develop and wait for it to load, then try again."))
         }
         let pending = retainedPrimaryDevelopWrites.filter { Self.variablePhotoKey($0.imageURL) == Self.variablePhotoKey(image) }
         guard let latest = pending.last else { return }
         guard pending.allSatisfy({ primaryDevelopResults[$0.id].map { !$0.completed && !$0.requiresRecovery } == true }) else {
-            throw PrimaryDevelopWriteError(message: "This edit may be only partly saved, so it can't simply be saved again. Use Review to export it, then discard it and redo the changes you still want.")
+            throw PrimaryDevelopWriteError(message: String(localized: "This edit may be only partly saved, so it can't simply be saved again. Use Review to export it, then discard it and redo the changes you still want."))
         }
         // Edits made after leaving and reopening the photo started from what's on disk, without
         // the earlier visit's unsaved edit; saving them would silently drop that edit.
         guard Set(pending.map(\.loadID)).count == 1 else {
-            throw PrimaryDevelopWriteError(message: "An earlier unsaved edit of \(image.lastPathComponent) isn't included in the current settings. Use Review to export or discard it, then redo the changes you still want.")
+            throw PrimaryDevelopWriteError(message: String(localized: "An earlier unsaved edit of \(image.lastPathComponent) isn't included in the current settings. Use Review to export or discard it, then redo the changes you still want."))
         }
         let ownsEditor = metadataLoadRequestID == latest.loadID && currentFolderURL == latest.folderURL
         let intended = ownsEditor ? editingMetadata : latest.edited
@@ -2413,7 +2429,7 @@ final class MetadataViewModel {
               retainedPrimaryDevelopWrites.allSatisfy({
                   Self.variablePhotoKey($0.imageURL) != Self.variablePhotoKey(image) || ids.contains($0.id)
               }) else {
-            throw PrimaryDevelopWriteError(message: "The photo couldn't be read again. Your edit is kept; try again.")
+            throw PrimaryDevelopWriteError(message: String(localized: "The photo couldn't be read again. Your edit is kept; try again."))
         }
         // Nothing of these was written; the new edit carries their latest intent.
         retainedPrimaryDevelopWrites.removeAll { ids.contains($0.id) }
@@ -2445,14 +2461,14 @@ final class MetadataViewModel {
 
     private func primaryDevelopFailureMessage(_ result: PrimaryDevelopWriteResult) -> String {
         let prefix = result.requiresRecovery
-            ? "The Develop edit may be only partly saved. The full edit is still kept in Photo Agent; export it and check the result before discarding it."
-            : "The Develop edit wasn't saved, but it is still kept in Photo Agent. Retrying saves the same edit to the same photo."
-        return prefix + " " + (result.failure ?? "The save did not complete.")
+            ? String(localized: "The Develop edit may be only partly saved. The full edit is still kept in Photo Agent; export it and check the result before discarding it.")
+            : String(localized: "The Develop edit wasn't saved, but it is still kept in Photo Agent. Retrying saves the same edit to the same photo.")
+        return prefix + " " + (result.failure ?? String(localized: "The save did not complete."))
     }
     func retryPrimaryDevelopWrites() async throws {
-        guard primaryDevelopReviewOwner == nil else { throw PrimaryDevelopWriteError(message: "Finish the recovery review before retrying.") }
+        guard primaryDevelopReviewOwner == nil else { throw PrimaryDevelopWriteError(message: String(localized: "Finish the recovery review before retrying.")) }
         await waitForPrimaryDevelopWrites()
-        guard primaryDevelopReviewOwner == nil else { throw PrimaryDevelopWriteError(message: "Finish the recovery review before retrying.") }
+        guard primaryDevelopReviewOwner == nil else { throw PrimaryDevelopWriteError(message: String(localized: "Finish the recovery review before retrying.")) }
         for request in retainedPrimaryDevelopWrites {
             if primaryDevelopResults[request.id]?.requiresRecovery == true { continue }
             schedulePrimaryDevelop(request, onComplete: { _ in })
@@ -2462,7 +2478,7 @@ final class MetadataViewModel {
     }
 
     func beginPrimaryDevelopRecovery(for image: URL) async throws -> VariableConflictSnapshot {
-        guard primaryDevelopReviewOwner == nil else { throw PrimaryDevelopWriteError(message: "A Primary Develop recovery review is already open.") }
+        guard primaryDevelopReviewOwner == nil else { throw PrimaryDevelopWriteError(message: String(localized: "A Primary Develop recovery review is already open.")) }
         try primaryDevelopEditorBarrier?.handler()
         let owner = UUID(); primaryDevelopReviewOwner = owner; primaryDevelopRecoveryPhotoURL = image
         synchronizePrimaryDevelopRetention()
@@ -2471,9 +2487,9 @@ final class MetadataViewModel {
             try Task.checkCancellation()
             let snapshot = try await VariableConflictRecovery.makeSnapshot(photoURL: image,
                 reason: retainedPrimaryDevelopWrites.first(where: { Self.variablePhotoKey($0.imageURL) == Self.variablePhotoKey(image) })
-                    .flatMap { primaryDevelopResults[$0.id] }.map(primaryDevelopFailureMessage) ?? "An unsaved Develop edit is still kept in Photo Agent.",
+                    .flatMap { primaryDevelopResults[$0.id] }.map(primaryDevelopFailureMessage) ?? String(localized: "An unsaved Develop edit is still kept in Photo Agent."),
                 generation: primaryDevelopGeneration, entries: primaryDevelopEntries(for: image))
-            guard primaryDevelopReviewOwner == owner else { throw PrimaryDevelopWriteError(message: "The recovery review changed.") }
+            guard primaryDevelopReviewOwner == owner else { throw PrimaryDevelopWriteError(message: String(localized: "The recovery review changed.")) }
             primaryDevelopReview = snapshot
             return snapshot
         } catch { releasePrimaryDevelopReview(); throw error }
@@ -2485,7 +2501,7 @@ final class MetadataViewModel {
     }
     private func validatePrimaryDevelopReview(_ snapshot: VariableConflictSnapshot) throws {
         guard primaryDevelopReview?.id == snapshot.id, primaryDevelopGeneration == snapshot.generation else {
-            throw PrimaryDevelopWriteError(message: "The unsaved Develop edits changed since you reviewed them. Review and export them again.")
+            throw PrimaryDevelopWriteError(message: String(localized: "The unsaved Develop edits changed since you reviewed them. Review and export them again."))
         }
     }
     private var primaryDevelopProtectedPhotos: [URL] {
@@ -2494,7 +2510,7 @@ final class MetadataViewModel {
     }
     func exportPrimaryDevelopRecovery(_ snapshot: VariableConflictSnapshot, to url: URL) async throws -> VariableConflictExportReceipt {
         try validatePrimaryDevelopReview(snapshot)
-        guard !primaryDevelopRecoveryOperation else { throw PrimaryDevelopWriteError(message: "Recovery is still running.") }
+        guard !primaryDevelopRecoveryOperation else { throw PrimaryDevelopWriteError(message: String(localized: "Recovery is still running.")) }
         primaryDevelopRecoveryOperation = true
         defer { primaryDevelopRecoveryOperation = false; if primaryDevelopRecoveryEndRequested { releasePrimaryDevelopReview() } }
         let receipt = try await VariableConflictRecovery.export(snapshot, to: url,
@@ -2505,7 +2521,7 @@ final class MetadataViewModel {
     }
     func discardPrimaryDevelopRecovery(_ snapshot: VariableConflictSnapshot, receipt: VariableConflictExportReceipt? = nil) async throws {
         try validatePrimaryDevelopReview(snapshot)
-        guard !primaryDevelopRecoveryOperation else { throw PrimaryDevelopWriteError(message: "Recovery is still running.") }
+        guard !primaryDevelopRecoveryOperation else { throw PrimaryDevelopWriteError(message: String(localized: "Recovery is still running.")) }
         primaryDevelopRecoveryOperation = true
         defer { primaryDevelopRecoveryOperation = false; if primaryDevelopRecoveryEndRequested { releasePrimaryDevelopReview() } }
         let ids = try await VariableConflictRecovery.verifyDiscard(snapshot, receipt: receipt,
@@ -2518,7 +2534,7 @@ final class MetadataViewModel {
             $0.loadID == metadataLoadRequestID && selectedURLs == [$0.imageURL] && currentFolderURL == $0.folderURL && editingMetadata == $0.edited
         } == true
         guard !ownsUnchangedEditor || (primaryDevelopEditorBarrier != nil && !isSaving) else {
-            throw PrimaryDevelopWriteError(message: "Open this photo in Develop and finish the adjustment you're making before discarding the unsaved edits.")
+            throw PrimaryDevelopWriteError(message: String(localized: "Open this photo in Develop and finish the adjustment you're making before discarding the unsaved edits."))
         }
         let mayReload = ownsUnchangedEditor
         if mayReload, let last {
@@ -2533,8 +2549,9 @@ final class MetadataViewModel {
             try validatePrimaryDevelopReview(snapshot)
             guard metadataLoadRequestID == reloadID, selectedURLs == [last.imageURL],
                   metadataLoadGeneration > beforeGeneration, !isLoading else {
-                let prefix = receipt != nil ? "The export is saved, but the editor" : "The editor"
-                throw PrimaryDevelopWriteError(message: "\(prefix) couldn't reload the photo. Your unsaved edits are kept. Wait for the photo to reload before discarding them.")
+                throw PrimaryDevelopWriteError(message: receipt != nil
+                    ? String(localized: "The export is saved, but the editor couldn't reload the photo. Your unsaved edits are kept. Wait for the photo to reload before discarding them.")
+                    : String(localized: "The editor couldn't reload the photo. Your unsaved edits are kept. Wait for the photo to reload before discarding them."))
             }
         }
         retainedPrimaryDevelopWrites.removeAll { ids.contains($0.id) }
@@ -2647,11 +2664,11 @@ final class MetadataViewModel {
                     self.enqueueBoundaryDraftFallback(fallback) { failure in
                         if let failure {
                             onComplete(.failed(message: EditorBoundaryCommitOutcome.failureMessage(
-                                files: names, reason: "\(message) A pending draft could not be kept either: \(failure)")))
+                                files: names, reason: String(localized: "\(message) A pending draft could not be kept either: \(failure)"))))
                             return
                         }
                         self.adoptBoundaryDraft(fallback, edited: edited, loadID: loadID, folderURL: folder)
-                        onComplete(.keptAsDraft(message: "Metadata for \(names) could not be written and was kept as a pending draft. Use Write to retry. \(message)"))
+                        onComplete(.keptAsDraft(message: String(localized: "Metadata for \(names) could not be written and was kept as a pending draft. Use Write to retry. \(message)")))
                     }
                 }
             }
@@ -3355,7 +3372,10 @@ final class MetadataViewModel {
             guard !unmirrored.isEmpty else { return nil }
             let names = unmirrored.map(\.lastPathComponent).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             let reason = cause.map { " " + UserFacingErrorCause.sentence(for: $0) } ?? ""
-            return "Saved into \(names.joined(separator: ", ")), but couldn't update \(names.count == 1 ? "its XMP file" : "their XMP files"), which still \(names.count == 1 ? "shows" : "show") the old values.\(reason) Save again."
+            let nameList = names.joined(separator: ", ")
+            return names.count == 1
+                ? String(localized: "Saved into \(nameList), but couldn't update its XMP file, which still shows the old values.\(reason) Save again.")
+                : String(localized: "Saved into \(nameList), but couldn't update their XMP files, which still show the old values.\(reason) Save again.")
         }
     }
 
@@ -3457,7 +3477,7 @@ final class MetadataViewModel {
                     xmpMetadata = edited
                 }
             } catch {
-                saveError = "Couldn't save the XMP file for \(imageURL.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again."
+                saveError = String(localized: "Couldn't save the XMP file for \(imageURL.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again.")
                 return saveError
             }
             return nil
@@ -3480,7 +3500,7 @@ final class MetadataViewModel {
                     batchMetadataByURL[imageURL] = installed
                 }
             } catch {
-                saveError = "Couldn't save the XMP file for \(imageURL.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again."
+                saveError = String(localized: "Couldn't save the XMP file for \(imageURL.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again.")
                 failure = failure ?? saveError
             }
         }
@@ -3492,7 +3512,7 @@ final class MetadataViewModel {
     ) {
         guard let folderURL = currentFolderURL else {
             guard let capture = captureXMPSidecarWrite() else {
-                onComplete(.failed(message: saveError ?? "The XMP sidecar could not be written."))
+                onComplete(.failed(message: saveError ?? String(localized: "The XMP sidecar could not be written.")))
                 return
             }
             // Wait for an earlier write instead of cancelling it partway through its selection,
@@ -3518,7 +3538,7 @@ final class MetadataViewModel {
 
         if selectedCount > 1 {
             guard let capture = captureXMPSidecarWrite() else {
-                onComplete(.failed(message: saveError ?? "The XMP sidecar could not be written."))
+                onComplete(.failed(message: saveError ?? String(localized: "The XMP sidecar could not be written.")))
                 return
             }
             let historyCapture = captureBatchSidecars()
@@ -3627,7 +3647,7 @@ final class MetadataViewModel {
                     onComplete(result.wasCancelled ? .cancelled(message: message) : .failed(message: message))
                 }
             } catch {
-                let message = "Metadata was not saved. \(error.localizedDescription)"
+                let message = String(localized: "Metadata was not saved. \(error.localizedDescription)")
                 if matchesSelection() { saveError = message }
                 onComplete(error is CancellationError ? .cancelled(message: message) : .failed(message: message))
             }
@@ -3639,16 +3659,16 @@ final class MetadataViewModel {
         _ result: MetadataSidecarPersistenceResult, imageWasWritten: Bool
     ) -> String {
         let prefix = imageWasWritten
-            ? "Your changes were saved in the photo, but the app's saved edits couldn't be updated. Newer unsaved edits were kept."
+            ? String(localized: "Your changes were saved in the photo, but the app's saved edits couldn't be updated. Newer unsaved edits were kept.")
             : result.wroteXMPSidecar
-                ? "Your changes were saved in the XMP file, but the app's saved edits couldn't be updated."
-                : "Your changes weren't saved."
-        let detail = result.failure?.message ?? "The save was cancelled."
+                ? String(localized: "Your changes were saved in the XMP file, but the app's saved edits couldn't be updated.")
+                : String(localized: "Your changes weren't saved.")
+        let detail = result.failure?.message ?? String(localized: "The save was cancelled.")
         let recovery = result.committedButUnverifiedSidecarURL.map { url in
             let name = url.lastPathComponent.replacingOccurrences(of: ".meta.json", with: "")
-            return " The app's saved edits for \(name) may be incomplete."
+            return " " + String(localized: "The app's saved edits for \(name) may be incomplete.")
         } ?? ""
-        return "\(prefix) \(detail)\(recovery) Reload the folder, then try again."
+        return String(localized: "\(prefix) \(detail)\(recovery) Reload the folder, then try again.")
     }
 
     /// True when the develop (Camera Raw) state differs between two snapshots,
@@ -3705,14 +3725,14 @@ final class MetadataViewModel {
             // finish, so callers (pending badges, Develop lifecycle) never see an early success.
             let xmpCapture = alsoWriteXMPSidecar ? captureXMPSidecarWrite() : nil
             if alsoWriteXMPSidecar, xmpCapture == nil {
-                onComplete(.failed(message: saveError ?? "The XMP sidecar could not be written."))
+                onComplete(.failed(message: saveError ?? String(localized: "The XMP sidecar could not be written.")))
                 return
             }
             let generationBeforeEmbed = writeTaskGeneration
             writeMetadata()
             guard writeTaskGeneration != generationBeforeEmbed else {
                 // The embedded write refused to start (for example unsaved Develop work).
-                onComplete(.failed(message: saveError ?? "Metadata could not be written."))
+                onComplete(.failed(message: saveError ?? String(localized: "Metadata could not be written.")))
                 return
             }
             let embedGeneration = writeTaskGeneration
@@ -3831,7 +3851,7 @@ final class MetadataViewModel {
             } catch {
                 // Once the image writer returns, completion reports its partial outcome as a
                 // result above. Only admission and the image writer can throw into this catch.
-                let message = "Metadata was not written. \(error.localizedDescription)"
+                let message = String(localized: "Metadata was not written. \(error.localizedDescription)")
                 if matchesSelection() { saveError = message }
                 onComplete(error is CancellationError ? .cancelled(message: message) : .failed(message: message))
             }
@@ -3869,8 +3889,8 @@ final class MetadataViewModel {
             }.sorted()
             if !pendingFills.isEmpty {
                 notice = MetadataPanelNotice(
-                    title: "Template not appended",
-                    detail: ["Fill Empty Fields is still waiting to be saved for \(pendingFills.joined(separator: ", ")). Save first, then append the template."],
+                    title: String(localized: "Template not appended"),
+                    detail: [String(localized: "Fill Empty Fields is still waiting to be saved for \(pendingFills.joined(separator: ", ")). Save first, then append the template.")],
                     severity: .warning)
                 return false
             }
@@ -3906,9 +3926,10 @@ final class MetadataViewModel {
                 if !validated.rejected.isEmpty {
                     let acceptedCount = validated.accepted.count
                     let rejCount = validated.rejected.count
-                    let acceptedWord = acceptedCount == 1 ? "keyword" : "keywords"
                     notice = MetadataPanelNotice(
-                        title: "Template: \(acceptedCount) \(acceptedWord) added, \(rejCount) rejected",
+                        title: acceptedCount == 1
+                            ? String(localized: "Template: 1 keyword added, \(rejCount) rejected")
+                            : String(localized: "Template: \(acceptedCount) keywords added, \(rejCount) rejected"),
                         detail: validated.rejected,
                         severity: .warning
                     )
@@ -4110,8 +4131,8 @@ final class MetadataViewModel {
         }
         if !unsupported.isEmpty {
             notice = MetadataPanelNotice(
-                title: "Some fields were not filled",
-                detail: ["\(unsupported.map(\.displayName).sorted().joined(separator: ", ")) can only be filled when every selected photo has it empty. Select the photos without a value and apply the template again."],
+                title: String(localized: "Some fields were not filled"),
+                detail: [String(localized: "\(unsupported.map(\.displayName).sorted().joined(separator: ", ")) can only be filled when every selected photo has it empty. Select the photos without a value and apply the template again.")],
                 severity: .warning)
         }
         guard !applied.isEmpty else { return false }
@@ -4329,7 +4350,7 @@ final class MetadataViewModel {
         do { try requireVariableDiscardedEditorReconciled() }
         catch { saveError = error.localizedDescription; return }
         guard variableRecoveryOwnerID == nil else {
-            saveError = "Finish or cancel the variable conflict review before applying a variable template."
+            saveError = String(localized: "Finish or cancel the variable conflict review before applying a variable template.")
             return
         }
         guard applyTemplateFields(template, mode: mode), !images.isEmpty else { return }
@@ -4393,11 +4414,11 @@ final class MetadataViewModel {
         do { try requireVariableDiscardedEditorReconciled() }
         catch { saveError = error.localizedDescription; return }
         guard variableRecoveryOwnerID == nil else {
-            saveError = "Finish or cancel the variable conflict review before resolving variables."
+            saveError = String(localized: "Finish or cancel the variable conflict review before resolving variables.")
             return
         }
         guard !isProcessingFolder else {
-            saveError = "Wait for the current folder operation before resolving this editor's variables."
+            saveError = String(localized: "Wait for the current folder operation before resolving this editor's variables.")
             return
         }
         guard let imageURL = selectedURLs.first, selectedCount == 1 else { return }
@@ -4483,7 +4504,7 @@ final class MetadataViewModel {
         let requests = retainedVariableWrites.filter { ids.contains($0.id) }
         guard requests.count == ids.count else {
             cancelVoiceMemoVariablePreview(previewID)
-            saveError = "The reviewed transcript preview is no longer current. Prepare it again."
+            saveError = String(localized: "The reviewed transcript preview is no longer current. Prepare it again.")
             return
         }
         let action = voiceMemoVariablePreview?.action ?? .processExisting
@@ -4503,7 +4524,7 @@ final class MetadataViewModel {
         }
         pendingVoiceMemoVariablePreviewState = nil
         voiceMemoVariablePreview = nil
-        variableProcessingStatus = "Voice-memo transcript application was cancelled; no metadata was written."
+        variableProcessingStatus = String(localized: "Voice-memo transcript application was cancelled; no metadata was written.")
         variableProcessingHadFailures = false
         AccessibilityAnnouncementCenter.post(.cancellation(.voiceMemoTranscriptApplication))
         synchronizeVariableLifecycleRetention()
@@ -4511,11 +4532,11 @@ final class MetadataViewModel {
 
     func retryVariableWrites() {
         guard voiceMemoVariablePreview == nil else {
-            saveError = "Confirm or cancel the voice-memo transcript preview before retrying variable writes."
+            saveError = String(localized: "Confirm or cancel the voice-memo transcript preview before retrying variable writes.")
             return
         }
         guard !isProcessingFolder else {
-            saveError = "Variable processing is still running. Wait for it to finish before retrying."
+            saveError = String(localized: "Variable processing is still running. Wait for it to finish before retrying.")
             return
         }
         if retainedVariableWrites.isEmpty && retainedVariableAdmissions.isEmpty && !variableDiscardedEditorCheckpoints.isEmpty {
@@ -4569,7 +4590,7 @@ final class MetadataViewModel {
         }
         saveError = nil
         variableProcessingHadFailures = false
-        variableProcessingStatus = "Discarded retained variable edits."
+        variableProcessingStatus = String(localized: "Discarded retained variable edits.")
         synchronizeVariableLifecycleRetention()
 
         if !variableDiscardedEditorCheckpoints.isEmpty {
@@ -4584,22 +4605,22 @@ final class MetadataViewModel {
 
     func requireVariableDraftsPersisted() throws {
         if variableRecoveryOwnerID != nil {
-            throw CaptionWorkspaceFlushError.persistenceFailed("Finish or cancel the variable conflict review before closing or changing this workspace.")
+            throw CaptionWorkspaceFlushError.persistenceFailed(String(localized: "Finish or cancel the variable conflict review before closing or changing this workspace."))
         }
         if variableDiscardedEditorCheckpoints.contains(where: variableDiscardOwnsCurrentEditor) {
             throw CaptionWorkspaceFlushError.persistenceFailed(
-                "The discarded variable editor must be refreshed before saving or leaving. Open the metadata editor and finish recovery for any other selected photos.")
+                String(localized: "The discarded variable editor must be refreshed before saving or leaving. Open the metadata editor and finish recovery for any other selected photos."))
         }
         if !activeVariableBatchIDs.isEmpty {
             throw CaptionWorkspaceFlushError.persistenceFailed(
-                "Variable processing is still running. Wait for its result before closing or changing this workspace.")
+                String(localized: "Variable processing is still running. Wait for its result before closing or changing this workspace."))
         }
         let unverified = retainedVariableWrites.filter { !$0.hasVerifiedPreparedRecord }
         let riskyAdmissions = retainedVariableAdmissions.filter(\.requiresPersistence)
         guard unverified.isEmpty && riskyAdmissions.isEmpty else {
+            let photoNames = (unverified.map { $0.imageURL.lastPathComponent } + riskyAdmissions.map { $0.imageURL.lastPathComponent }).joined(separator: ", ")
             throw CaptionWorkspaceFlushError.persistenceFailed(
-                "Some variable edits haven't been confirmed as saved. Use Retry Variable Writes before closing. Photos: "
-                + (unverified.map { $0.imageURL.lastPathComponent } + riskyAdmissions.map { $0.imageURL.lastPathComponent }).joined(separator: ", "))
+                String(localized: "Some variable edits haven't been confirmed as saved. Use Retry Variable Writes before closing. Photos: \(photoNames)"))
         }
     }
 
@@ -4631,7 +4652,7 @@ final class MetadataViewModel {
               let path = dictionary[MetadataDictKey.sourceFile] as? String,
               Self.variablePhotoKey(URL(fileURLWithPath: path)) == Self.variablePhotoKey(imageURL) else {
             throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
-                "Could not verify this photo's metadata and content-credential status."])
+                String(localized: "Could not verify this photo's metadata and content-credential status.")])
         }
         let embedded = iptcMetadataFromDict(dictionary)
         let credentials = TechnicalMetadata.dictHasC2PA(dictionary)
@@ -4671,7 +4692,7 @@ final class MetadataViewModel {
         let names = selectedURLs.map(\.lastPathComponent)
         withEditorFolder { saveToSidecar(onComplete: onComplete) }
         notice = MetadataPanelNotice(
-            title: "Unresolved variables were kept as a pending draft. Use Process Variables, then Write, to update the file.",
+            title: String(localized: "Unresolved variables were kept as a pending draft. Use Process Variables, then Write, to update the file."),
             detail: names,
             severity: .warning
         )
@@ -4738,8 +4759,8 @@ final class MetadataViewModel {
 
         var displayName: String {
             switch self {
-            case .writeAllPending: "Write All"
-            case .processVariables: "Process Variables"
+            case .writeAllPending: String(localized: "Write All")
+            case .processVariables: String(localized: "Process Variables")
             }
         }
     }
@@ -4752,7 +4773,7 @@ final class MetadataViewModel {
         guard isProcessingFolder, let scope = batchProcessScope else { return nil }
         let parts = folderProcessProgress.split(separator: "/")
         guard parts.count == 2 else { return scope.kind.displayName }
-        return "\(scope.kind.displayName): \(parts[0]) of \(parts[1])"
+        return String(localized: "\(scope.kind.displayName): \(String(parts[0])) of \(String(parts[1]))")
     }
 
     /// The kind of running folder batch that may write any of `urls`, or nil.
@@ -4842,7 +4863,7 @@ final class MetadataViewModel {
             guard !entries.isEmpty else { throw VariableConflictRecoveryError.obsoleteReview }
             let generation = variableRecoveryGeneration
             let snapshot = try await VariableConflictRecovery.makeSnapshot(photoURL: photoURL,
-                reason: variableFailures[Self.variablePhotoKey(photoURL)] ?? "Unsaved variable edits need review.",
+                reason: variableFailures[Self.variablePhotoKey(photoURL)] ?? String(localized: "Unsaved variable edits need review."),
                 generation: generation, entries: entries)
             try Task.checkCancellation()
             guard variableRecoveryOwnerID == owner, variableRecoveryGeneration == generation else {
@@ -4904,10 +4925,12 @@ final class MetadataViewModel {
             ?? retainedVariableWrites.first(where: { idSet.contains($0.id) && Self.variablePhotoKey($0.imageURL) == key })
                 .flatMap { retainedVariableOrigins[$0.id] }
         if (!mayReloadEditor || isSaving), let origin, variableDiscardOwnsCurrentEditor(origin) {
-            let retentionNote = receipt != nil ? "The exported requests are still retained." : "The unsaved variable requests are still retained."
+            let retentionNote = receipt != nil
+                ? String(localized: "The exported requests are still retained.")
+                : String(localized: "The unsaved variable requests are still retained.")
             throw CaptionWorkspaceFlushError.persistenceFailed(isSaving
-                ? "Wait for the current metadata save to finish before discarding variable requests. \(retentionNote)"
-                : "Open the metadata editor before discarding this photo's variable requests so its current text can be checked. \(retentionNote)")
+                ? String(localized: "Wait for the current metadata save to finish before discarding variable requests. \(retentionNote)")
+                : String(localized: "Open the metadata editor before discarding this photo's variable requests so its current text can be checked. \(retentionNote)"))
         }
         retainedVariableAdmissions.removeAll { idSet.contains($0.id) && Self.variablePhotoKey($0.imageURL) == key }
         retainedVariableWrites.removeAll { idSet.contains($0.id) && Self.variablePhotoKey($0.imageURL) == key }
@@ -5051,7 +5074,7 @@ final class MetadataViewModel {
     private func requireVariableDiscardedEditorReconciled() throws {
         guard !variableDiscardedEditorCheckpoints.contains(where: variableDiscardOwnsCurrentEditor) else {
             throw CaptionWorkspaceFlushError.persistenceFailed(
-                "This shared editor still contains exported variable edits. Finish recovery for the other selected photos, then use Retry Variable Writes to refresh it before saving.")
+                String(localized: "This shared editor still contains exported variable edits. Finish recovery for the other selected photos, then use Retry Variable Writes to refresh it before saving."))
         }
     }
 
@@ -5120,7 +5143,7 @@ final class MetadataViewModel {
         } catch {
             guard metadataLoadRequestID == loadID, selectedURLs == selection, editingMetadata == empty else { return }
             metadata = nil; originalImageMetadata = nil; embeddedMetadata = nil; xmpMetadata = nil
-            saveError = "The exported variable requests were discarded, but saved metadata could not be reloaded: \(error.localizedDescription)"
+            saveError = String(localized: "The exported variable requests were discarded, but saved metadata could not be reloaded: \(error.localizedDescription)")
         }
     }
 
@@ -5156,13 +5179,13 @@ final class MetadataViewModel {
         if isCapturedSelection {
             guard try Self.sameVariableRecord(selectedExpectedRecord, input.baselineSidecar) else {
                 throw CocoaError(.fileWriteFileExists, userInfo: [NSLocalizedDescriptionKey:
-                    "The saved metadata changed after this editor was loaded. Your editor values were retained; reload or reconcile before processing variables."])
+                    String(localized: "The saved metadata changed after this editor was loaded. Your editor values were retained; reload or reconcile before processing variables.")])
             }
             if input.baselineSidecar?.pendingChanges != true {
                 let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
                 guard let previous, try encoder.encode(previous) == encoder.encode(original) else {
                     throw CocoaError(.fileWriteFileExists, userInfo: [NSLocalizedDescriptionKey:
-                        "The file's metadata changed after you opened it here. Your edits are kept — reload the photo, then try again."])
+                        String(localized: "The file's metadata changed after you opened it here. Your edits are kept — reload the photo, then try again.")])
                 }
             }
             // The loaded editor already proved its technical values unchanged.
@@ -5176,7 +5199,7 @@ final class MetadataViewModel {
                 let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
                 guard try encoder.encode(captured) == encoder.encode(original) else {
                     throw CocoaError(.fileWriteFileExists, userInfo: [NSLocalizedDescriptionKey:
-                        "The saved metadata changed after this batch editor was loaded. The template remains in the editor; reconcile before processing variables."])
+                        String(localized: "The saved metadata changed after this batch editor was loaded. The template remains in the editor; reconcile before processing variables.")])
                 }
             }
             Self.applyBatchEdits(batchInput.metadata, to: &local,
@@ -5309,11 +5332,11 @@ final class MetadataViewModel {
                                     fieldAffixOverrides: [String: [VariableAffixRule]] = [:],
                                     templateName: String? = nil) {
         guard variableRecoveryOwnerID == nil else {
-            saveError = "Finish or cancel the variable conflict review before starting or retrying variable processing."
+            saveError = String(localized: "Finish or cancel the variable conflict review before starting or retrying variable processing.")
             return
         }
         guard voiceMemoVariablePreview == nil else {
-            saveError = "Confirm or cancel the voice-memo transcript preview before starting another variable operation."
+            saveError = String(localized: "Confirm or cancel the voice-memo transcript preview before starting another variable operation.")
             return
         }
         guard let folder = retryFolder ?? currentFolderURL,
@@ -5332,7 +5355,7 @@ final class MetadataViewModel {
         let batchID = UUID()
         let folderKey = Self.variablePhotoKey(folder)
         guard urls.allSatisfy({ Self.variablePhotoKey($0.deletingLastPathComponent()) == folderKey }) else {
-            let message = "The selected photos no longer belong to the captured folder. Select them again before processing variables."
+            let message = String(localized: "The selected photos no longer belong to the captured folder. Select them again before processing variables.")
             variableBatchOutcome = .init(requestID: batchID, folderURL: folder,
                 results: urls.map { .init(imageURL: $0, failure: message) }, unattemptedURLs: [], wasCancelled: false)
             variableProcessingStatus = message; variableProcessingHadFailures = true
@@ -5361,8 +5384,8 @@ final class MetadataViewModel {
             + retainedVariableAdmissions.map { Self.variablePhotoKey($0.imageURL) })
         if !isRetry && (technicalDirty || urls.contains(where: { existingKeys.contains(Self.variablePhotoKey($0)) })) {
             let message = technicalDirty
-                ? "Save the editor's Develop or rotation changes before processing variables. They remain in the editor."
-                : "An earlier variable request is retained for these photos. Use Retry Variable Writes before starting another transformation."
+                ? String(localized: "Save the editor's Develop or rotation changes before processing variables. They remain in the editor.")
+                : String(localized: "An earlier variable request is retained for these photos. Use Retry Variable Writes before starting another transformation.")
             variableBatchOutcome = .init(requestID: batchID, folderURL: folder,
                 results: urls.map { .init(imageURL: $0, failure: message) }, unattemptedURLs: [], wasCancelled: false)
             variableProcessingStatus = message; variableProcessingHadFailures = true
@@ -5396,7 +5419,7 @@ final class MetadataViewModel {
         synchronizeVariableLifecycleRetention()
         isProcessingFolder = true
         batchProcessScope = (.processVariables, folder)
-        folderProcessProgress = "Preparing 0/\(urls.count)"
+        folderProcessProgress = String(localized: "Preparing 0/\(urls.count)", comment: "Batch progress (done/total); keep the slash")
         variableBatchOutcome = nil
         variableProcessingStatus = nil
         variableProcessingHadFailures = false
@@ -5418,7 +5441,7 @@ final class MetadataViewModel {
                       let path = dictionary[MetadataDictKey.sourceFile] as? String,
                       Self.variablePhotoKey(URL(fileURLWithPath: path)) == Self.variablePhotoKey(url) else {
                     throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
-                        "Could not verify this photo's metadata and content-credential status."])
+                        String(localized: "Could not verify this photo's metadata and content-credential status.")])
                 }
                 return .init(metadata: iptcMetadataFromDict(dictionary), hasC2PA: TechnicalMetadata.dictHasC2PA(dictionary))
             })
@@ -5459,7 +5482,7 @@ final class MetadataViewModel {
                         wasCancelled: error is CancellationError)
                 }
                 if batchProcessGeneration == generation {
-                    folderProcessProgress = "Preparing \(planningResults.count + plannedRequests.count)/\(urls.count)"
+                    folderProcessProgress = String(localized: "Preparing \(planningResults.count + plannedRequests.count)/\(urls.count)", comment: "Batch progress (done/total); keep the slash")
                 }
             }
 
@@ -5480,7 +5503,7 @@ final class MetadataViewModel {
                            !request.hasVerifiedPreparedRecord,
                            !request.replay.receipt.hasCommitted,
                            let origin = retainedVariableOrigins.removeValue(forKey: request.id) {
-                            failureMessage += " Use Retry Variable Writes to prepare the original template with the current transcript."
+                            failureMessage += " " + String(localized: "Use Retry Variable Writes to prepare the original template with the current transcript.")
                             retainedVariableWrites.removeAll { $0.id == request.id }
                             retainedVariableEditorCheckpoints.removeValue(forKey: request.id)
                             if !retainedVariableAdmissions.contains(where: { $0.id == origin.id }) {
@@ -5499,7 +5522,7 @@ final class MetadataViewModel {
             let planningWasCancelled = Task.isCancelled || planningResults.values.contains(where: \.wasCancelled)
             let planningFailures = planningResults.values.filter { !$0.completed }
             if transcriptBatch && (!planningFailures.isEmpty || planningWasCancelled) {
-                let refusal = "No metadata was written because every photo in a voice-memo transcript batch must pass validation together."
+                let refusal = String(localized: "No metadata was written because every photo in a voice-memo transcript batch must pass validation together.")
                 var refusedResults: [VariableMetadataPhotoOutcome] = []
                 for url in urls {
                     let key = Self.variablePhotoKey(url)
@@ -5517,7 +5540,7 @@ final class MetadataViewModel {
                     results: refusedResults, unattemptedURLs: [], wasCancelled: planningWasCancelled)
                 variableBatchOutcome = outcome
                 variableProcessingHadFailures = true
-                variableProcessingStatus = "Voice-memo transcript processing refused; 0 photos were written."
+                variableProcessingStatus = String(localized: "Voice-memo transcript processing refused; 0 photos were written.")
                 AccessibilityAnnouncementCenter.post(.failure(.voiceMemoTranscriptRefused))
                 if metadataLoadRequestID == loadID, selectedURLs == selected, currentFolderURL == folder,
                    editingMetadata == edited { saveError = outcome.attention?.message }
@@ -5534,7 +5557,7 @@ final class MetadataViewModel {
                 if let plannedResult = planningResults[key] {
                     let failureKey = Self.variablePhotoKey(url)
                     if plannedResult.completed { variableFailures.removeValue(forKey: failureKey) }
-                    else { variableFailures[failureKey] = plannedResult.failure ?? "Variable persistence did not complete." }
+                    else { variableFailures[failureKey] = plannedResult.failure ?? String(localized: "Variable persistence did not complete.") }
                     results.append(plannedResult)
                     if plannedResult.wasCancelled { cancelled = true; break }
                     continue
@@ -5588,7 +5611,7 @@ final class MetadataViewModel {
                                    (try? Self.sameXMPTechnicalEvidence(loaded, installedXMP)) == true {
                                     editorXMPWriteBaseline = (url, folder, loadID, installedXMP, nil)
                                 } else {
-                                    let message = "Variable processing preserved newer XMP technical metadata. Reload this photo before another metadata save."
+                                    let message = String(localized: "Variable processing preserved newer XMP technical metadata. Reload this photo before another metadata save.")
                                     editorXMPWriteBaseline = (url, folder, loadID, nil, message)
                                     saveError = message
                                 }
@@ -5606,7 +5629,7 @@ final class MetadataViewModel {
                 }
                 let failureKey = Self.variablePhotoKey(url)
                 if item.completed { variableFailures.removeValue(forKey: failureKey) }
-                else { variableFailures[failureKey] = item.failure ?? item.writeResult?.failure ?? "Variable persistence did not complete." }
+                else { variableFailures[failureKey] = item.failure ?? item.writeResult?.failure ?? String(localized: "Variable persistence did not complete.") }
                 results.append(item)
                 if batchProcessGeneration == generation { folderProcessProgress = "\(results.count)/\(urls.count)" }
                 if item.wasCancelled || Task.isCancelled { cancelled = true; break }
@@ -5634,10 +5657,10 @@ final class MetadataViewModel {
             variableProcessingHadFailures = outcome.attention != nil
             let writtenCount = results.filter { $0.writeResult?.physicalResult?.completed == true }.count
             let historyCount = results.filter { $0.writeResult?.savedToHistory == true }.count
-            variableProcessingStatus = "Variable processing: \(writtenCount) written, \(historyCount) saved to history, \(results.filter(\.unchanged).count) unchanged, \(results.filter { !$0.completed }.count) incomplete."
+            variableProcessingStatus = String(localized: "Variable processing: \(writtenCount) written, \(historyCount) saved to history, \(results.filter(\.unchanged).count) unchanged, \(results.filter { !$0.completed }.count) incomplete.")
             if outcome.attention == nil, !cancelled, writtenCount > 0 || historyCount > 0,
                !Set(selectedURLs).isDisjoint(with: Set(urls)) {
-                recordMetadataSaveConfirmation(destination: writtenCount > 0 ? "Variables saved" : "Variables saved to draft")
+                recordMetadataSaveConfirmation(destination: writtenCount > 0 ? String(localized: "Variables saved") : String(localized: "Variables saved to draft"))
             }
             if transcriptBatch {
                 AccessibilityAnnouncementCenter.post(
@@ -5670,7 +5693,7 @@ final class MetadataViewModel {
     func reverseGeocodeCurrentLocation() {
         guard let lat = editingMetadata.latitude,
               let lon = editingMetadata.longitude else {
-            geocodingError = "No GPS coordinates available"
+            geocodingError = String(localized: "No GPS coordinates available")
             return
         }
 
@@ -5813,7 +5836,7 @@ final class MetadataViewModel {
                                         if let country = result.country { draft.country = country }
                                     }
                                 } catch {
-                                    self.saveError = "Geocoded \(url.lastPathComponent), but its pending draft could not be updated: \(error.localizedDescription)"
+                                    self.saveError = String(localized: "Geocoded \(url.lastPathComponent), but its pending draft could not be updated: \(error.localizedDescription)")
                                 }
                             }
                         }
@@ -5839,9 +5862,9 @@ final class MetadataViewModel {
 
             guard self.geocodingRequestID == requestID else { return }
             var notes: [String] = []
-            if geocoded > 0 { notes.append("\(geocoded) geocoded") }
-            if skipped > 0 { notes.append("\(skipped) skipped (no GPS)") }
-            if failed > 0 { notes.append("\(failed) failed") }
+            if geocoded > 0 { notes.append(String(localized: "\(geocoded) geocoded", comment: "Reverse geocoding result count; joined with commas")) }
+            if skipped > 0 { notes.append(String(localized: "\(skipped) skipped (no GPS)", comment: "Reverse geocoding result count; joined with commas")) }
+            if failed > 0 { notes.append(String(localized: "\(failed) failed", comment: "Reverse geocoding result count; joined with commas")) }
             geocodingError = notes.isEmpty ? nil : notes.joined(separator: ", ")
 
             if geocoded > 0, Set(self.selectedURLs) == selectionSnapshot, let folderURL = self.currentFolderURL {
@@ -5864,7 +5887,7 @@ final class MetadataViewModel {
         do { try requireVariableDiscardedEditorReconciled() }
         catch { saveError = error.localizedDescription; onComplete?(saveError); return }
         guard let folderURL = currentFolderURL else {
-            onComplete?("No folder is open for this photo's metadata draft.")
+            onComplete?(String(localized: "No folder is open for this photo's metadata draft."))
             return
         }
         let generation = writeTaskGeneration + 1
@@ -5932,7 +5955,7 @@ final class MetadataViewModel {
                         onComplete?(message)
                     }
                 } catch {
-                    let message = "Couldn't save changes to \(imageURL.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again."
+                    let message = String(localized: "Couldn't save changes to \(imageURL.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again.")
                     if matchesSelection() { saveError = message }
                     onComplete?(message)
                 }
@@ -5975,7 +5998,7 @@ final class MetadataViewModel {
         guard hasUnpersistedEditorChanges else { return nil }
         guard selectedCount == 1, let imageURL = selectedURLs.first else {
             throw CaptionWorkspaceFlushError.persistenceFailed(
-                "Caption persistence requires exactly one selected photo."
+                String(localized: "Caption persistence requires exactly one selected photo.")
             )
         }
 
@@ -5991,7 +6014,7 @@ final class MetadataViewModel {
         let cleanupKey = MetadataIOKey.key(for: imageURL)
         guard captionCleanupOwners[cleanupKey] == nil else {
             throw CaptionWorkspaceFlushError.persistenceFailed(
-                "This photo's metadata write is finishing. Your new Caption edits remain in the editor; save them again when it finishes."
+                String(localized: "This photo's metadata write is finishing. Your new Caption edits remain in the editor; save them again when it finishes.")
             )
         }
         cancelInFlightSamePhotoReload(for: imageURL)
@@ -6140,7 +6163,7 @@ final class MetadataViewModel {
                 }
             } catch {
                 allSaved = false
-                saveError = "Couldn't save changes to \(imageURL.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again."
+                saveError = String(localized: "Couldn't save changes to \(imageURL.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again.")
                 failure = failure ?? saveError
             }
         }
@@ -6500,7 +6523,7 @@ final class MetadataViewModel {
                       currentFolderURL == folderURL, selectedURLs == [imageURL] else {
                     if writeTaskGeneration == generation, metadataLoadRequestID == loadID,
                        currentFolderURL == folderURL, selectedURLs == [imageURL] {
-                        saveError = "Metadata was saved. Newer caption edits you made meanwhile are kept and not saved yet."
+                        saveError = String(localized: "Metadata was saved. Newer caption edits you made meanwhile are kept and not saved yet.")
                     }
                     return
                 }
@@ -6518,7 +6541,7 @@ final class MetadataViewModel {
                 guard writeTaskGeneration == generation, metadataLoadRequestID == loadID,
                       currentFolderURL == folderURL, selectedURLs == [imageURL] else { return }
                 guard cleared else {
-                    self.saveError = "Metadata was saved. Newer edits you made meanwhile are kept and not saved yet."
+                    self.saveError = String(localized: "Metadata was saved. Newer edits you made meanwhile are kept and not saved yet.")
                     return
                 }
                 self.metadata = edited
@@ -6546,14 +6569,14 @@ final class MetadataViewModel {
                 // while the writer ran. Preserve that buffer and keep Write & Next on this photo.
                 self.hasChanges = self.editingMetadata != edited
                 self.recordMetadataSaveConfirmation(
-                    destination: wroteToRawSidecar ? "Saved to XMP sidecar" : "Saved to image"
+                    destination: wroteToRawSidecar ? String(localized: "Saved to XMP sidecar") : String(localized: "Saved to image")
                 )
             } catch {
                 if writeTaskGeneration == generation, metadataLoadRequestID == loadID,
                    currentFolderURL == folderURL, selectedURLs == [imageURL] {
-                    let prefix = metadataWasWritten
-                        ? "Metadata was written, but pending sidecar cleanup did not finish. " : ""
-                    self.saveError = prefix + error.localizedDescription
+                    self.saveError = metadataWasWritten
+                        ? String(localized: "Metadata was written, but pending sidecar cleanup did not finish. \(error.localizedDescription)")
+                        : error.localizedDescription
                 }
             }
         }
@@ -6578,7 +6601,7 @@ final class MetadataViewModel {
                     mutation: { $0 = $0.merged(preferring: record) }
                 )
             } catch {
-                saveError = "IPTC was pasted, but the pending draft for \(url.lastPathComponent) could not be updated: \(error.localizedDescription)"
+                saveError = String(localized: "IPTC was pasted, but the pending draft for \(url.lastPathComponent) could not be updated: \(error.localizedDescription)")
             }
         }
     }
@@ -6626,7 +6649,7 @@ final class MetadataViewModel {
                       URL(fileURLWithPath: sourcePath).standardizedFileURL.resolvingSymlinksInPath().path
                         == url.standardizedFileURL.resolvingSymlinksInPath().path else {
                     throw CocoaError(.fileReadCorruptFile, userInfo: [
-                        NSLocalizedDescriptionKey: "Could not verify this photo's metadata and content-credential status.",
+                        NSLocalizedDescriptionKey: String(localized: "Could not verify this photo's metadata and content-credential status."),
                         NSFilePathErrorKey: url.path
                     ])
                 }
@@ -6778,7 +6801,7 @@ final class MetadataViewModel {
                 }
             }
             return failures > 0
-                ? "Failed to discard metadata sidecars for \(failures) image(s)."
+                ? String(localized: "Failed to discard metadata sidecars for \(failures) image(s).")
                 : nil
         }
     }
@@ -6795,7 +6818,7 @@ final class MetadataViewModel {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                return "Couldn't discard the app's saved edits in \(folderURL.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again."
+                return String(localized: "Couldn't discard the app's saved edits in \(folderURL.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again.")
             }
         }
     }
@@ -6897,7 +6920,7 @@ final class MetadataViewModel {
                     cleanupBaseline = (imageURL, folderURL, installed)
                 }
             } catch {
-                saveError = "Couldn't save changes to \(imageURL.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again."
+                saveError = String(localized: "Couldn't save changes to \(imageURL.lastPathComponent). \(UserFacingErrorCause.sentence(for: error)) Try again.")
             }
         }
     }
@@ -6941,7 +6964,7 @@ final class MetadataViewModel {
                   let loaded = baseline.snapshot,
                   (try? Self.sameXMPTechnicalEvidence(loaded, snapshot)) == true else {
                 return .failure(CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey:
-                    "The XMP technical metadata changed while Caption was saving. Reload this photo before changing or saving Develop settings."]))
+                    String(localized: "The XMP technical metadata changed while Caption was saving. Reload this photo before changing or saving Develop settings.")]))
             }
             return .success(snapshot)
         }
@@ -6950,7 +6973,7 @@ final class MetadataViewModel {
            let snapshot = baseline.snapshot { return .success(snapshot) }
         return .failure(CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey:
             editorXMPWriteBaseline?.failure
-                ?? "The editor's XMP revision could not be verified. Reload this photo before saving."]))
+                ?? String(localized: "The editor's XMP revision could not be verified. Reload this photo before saving.")]))
     }
 
     private nonisolated static func sameXMPTechnicalEvidence(_ lhs: XMPSidecarWriteSnapshot, _ rhs: XMPSidecarWriteSnapshot) throws -> Bool {
@@ -7037,7 +7060,7 @@ final class MetadataViewModel {
                         restore = self.restoreToOriginal()
                     case .point(let point):
                         guard let index = self.sidecarHistory.firstIndex(of: point) else {
-                            self.saveError = "This history point is no longer available. Reload the photo and choose another point."
+                            self.saveError = String(localized: "This history point is no longer available. Reload the photo and choose another point.")
                             return
                         }
                         restore = self.restoreToHistoryPoint(at: index)
@@ -7049,7 +7072,7 @@ final class MetadataViewModel {
                 // Captured writes retain their completion; the delayed restore is abandoned.
             } catch {
                 if isCurrent() {
-                    self.saveError = "Finish saving the Caption draft before restoring history: \(error.localizedDescription)"
+                    self.saveError = String(localized: "Finish saving the Caption draft before restoring history: \(error.localizedDescription)")
                 }
             }
         }
@@ -7058,7 +7081,7 @@ final class MetadataViewModel {
     @discardableResult
     func restoreToOriginal() -> Task<Void, Never>? {
         guard let original = currentHistoryRecord?.imageMetadataSnapshot else {
-            saveError = "The original metadata snapshot is unavailable. This older draft cannot safely restore Original State."
+            saveError = String(localized: "The original metadata snapshot is unavailable. This older draft cannot safely restore Original State.")
             return nil
         }
         return persistRestoredHistoryTarget(original)
@@ -7070,7 +7093,7 @@ final class MetadataViewModel {
               sidecarHistory.indices.contains(index),
               record.history.indices.contains(index),
               record.history == sidecarHistory else {
-            saveError = "This history point is no longer available. Reload the photo and choose another point."
+            saveError = String(localized: "This history point is no longer available. Reload the photo and choose another point.")
             return nil
         }
         // Reverse only later retained transitions from the actual current record. Replaying a
@@ -7078,12 +7101,12 @@ final class MetadataViewModel {
         var restored = record.metadata
         for entry in record.history.suffix(from: index + 1).reversed() {
             guard entry.isRestorable else {
-                saveError = "Later history includes summarized or hidden values, so this point cannot be restored safely."
+                saveError = String(localized: "Later history includes summarized or hidden values, so this point cannot be restored safely.")
                 return nil
             }
             var verified = restored
             guard entry.apply(to: &verified), verified == restored else {
-                saveError = "The current metadata does not match its recorded history. Reload the photo before restoring."
+                saveError = String(localized: "The current metadata does not match its recorded history. Reload the photo before restoring.")
                 return nil
             }
             var prior = restored
@@ -7093,13 +7116,13 @@ final class MetadataViewModel {
                 let inverse = MetadataHistoryEntry(timestamp: entry.timestamp, fieldName: entry.fieldName,
                     oldValue: entry.newValue, newValue: entry.oldValue)
                 guard inverse.apply(to: &prior) else {
-                    saveError = "This history point contains a change that cannot be reversed safely."
+                    saveError = String(localized: "This history point contains a change that cannot be reversed safely.")
                     return nil
                 }
             }
             var roundTrip = prior
             guard entry.apply(to: &roundTrip), roundTrip == restored else {
-                saveError = "This history point contains an invalid previous value and cannot be restored safely."
+                saveError = String(localized: "This history point contains an invalid previous value and cannot be restored safely.")
                 return nil
             }
             restored = prior
@@ -7111,14 +7134,14 @@ final class MetadataViewModel {
         guard !isLoading, !isSaving, !hasUnpersistedEditorChanges,
               selectedCount == 1, let imageURL = selectedURLs.first,
               let folderURL = currentFolderURL, let record = currentHistoryRecord else {
-            saveError = "Finish saving the current edits, then reload the photo before restoring history."
+            saveError = String(localized: "Finish saving the current edits, then reload the photo before restoring history.")
             return nil
         }
         var displayedRecord = record.metadata
         displayedRecord.cameraRaw = editingMetadata.cameraRaw
         displayedRecord.exifOrientation = editingMetadata.exifOrientation
         guard displayedRecord == editingMetadata else {
-            saveError = "The displayed metadata differs from the saved draft. Reload the photo before restoring history."
+            saveError = String(localized: "The displayed metadata differs from the saved draft. Reload the photo before restoring history.")
             return nil
         }
         var restored = target
@@ -7154,7 +7177,7 @@ final class MetadataViewModel {
             await previousWrite?.value
             guard !Task.isCancelled else {
                 if historyRestoreRequestID == requestID, metadataLoadRequestID == loadID {
-                    saveError = "Metadata restoration was cancelled before it started."
+                    saveError = String(localized: "Metadata restoration was cancelled before it started.")
                 }
                 return
             }
@@ -7187,13 +7210,15 @@ final class MetadataViewModel {
                 saveError = nil
             } else {
                 if let path = result.committedButUnverifiedSidecarURL {
-                    saveError = "The earlier version was restored, but the app's saved edits for \(path.lastPathComponent.replacingOccurrences(of: ".meta.json", with: "")) couldn't be checked. \(result.failure?.message ?? "The restore was cancelled.") Reload the folder before doing anything else with this photo."
+                    let photoName = path.lastPathComponent.replacingOccurrences(of: ".meta.json", with: "")
+                    let detail = result.failure?.message ?? String(localized: "The restore was cancelled.")
+                    saveError = String(localized: "The earlier version was restored, but the app's saved edits for \(photoName) couldn't be checked. \(detail) Reload the folder before doing anything else with this photo.")
                     return
                 }
                 let prefix = result.installedSidecar == nil
-                    ? "Metadata was not restored."
-                    : "The restored draft was saved, but its XMP mirror is incomplete. Choose Restore again to retry, or reload before another action."
-                saveError = prefix + " " + (result.failure?.message ?? "The operation was cancelled.")
+                    ? String(localized: "Metadata was not restored.")
+                    : String(localized: "The restored draft was saved, but its XMP mirror is incomplete. Choose Restore again to retry, or reload before another action.")
+                saveError = prefix + " " + (result.failure?.message ?? String(localized: "The operation was cancelled."))
             }
         }
         writeTask = task

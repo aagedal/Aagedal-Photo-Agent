@@ -1739,15 +1739,15 @@ nonisolated enum EditedImageRenderer {
         var errorDescription: String? {
             switch self {
             case .unreadableImage:
-                return "This photo couldn't be opened. It may be damaged, or its camera may not be supported by macOS yet."
+                return String(localized: "This photo couldn't be opened. It may be damaged, or its camera may not be supported by macOS yet.")
             case .encodeFailed:
-                return "The exported file couldn't be created. Try another format or check disk space."
+                return String(localized: "The exported file couldn't be created. Try another format or check disk space.")
             case .rawSourceRequired:
-                return "The 16-bit JPEG XL conversion requires a RAW source image."
+                return String(localized: "The 16-bit JPEG XL conversion requires a RAW source image.")
             case .sourceDestinationAlias:
-                return "The export destination refers to the source image. Choose a different destination or filename."
+                return String(localized: "The export destination refers to the source image. Choose a different destination or filename.")
             case .destinationBusy:
-                return "Another export is still writing this destination. Try again when it finishes."
+                return String(localized: "Another export is still writing this destination. Try again when it finishes.")
             }
         }
     }

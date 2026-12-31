@@ -22,7 +22,7 @@ struct CopyProgressView: View {
         VStack(spacing: 18) {
             Spacer()
 
-            Text(isApplyingMetadata ? "Applying metadata…" : title)
+            Text(isApplyingMetadata ? String(localized: "Applying metadata…") : title)
                 .font(.headline)
 
             VStack(alignment: .leading, spacing: 10) {

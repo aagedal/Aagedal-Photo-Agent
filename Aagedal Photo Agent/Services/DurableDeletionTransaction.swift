@@ -30,17 +30,17 @@ nonisolated enum DurableDeletionError: Error, LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .markerEncodingFailed:
-            "The deletion marker could not be prepared. The original item was kept. Retry the deletion."
+            String(localized: "The deletion marker could not be prepared. The original item was kept. Retry the deletion.")
         case .markerWriteFailed:
-            "The deletion marker could not be saved. The original item was kept. Check storage access and retry."
+            String(localized: "The deletion marker could not be saved. The original item was kept. Check storage access and retry.")
         case .markerReadBackFailed:
-            "The saved deletion marker could not be verified. The original item was kept and the unverified marker was removed. Retry the deletion."
+            String(localized: "The saved deletion marker could not be verified. The original item was kept and the unverified marker was removed. Retry the deletion.")
         case .markerVerificationFailed:
-            "The saved deletion marker did not match this item. The original item was kept and the invalid marker was removed. Retry the deletion."
+            String(localized: "The saved deletion marker did not match this item. The original item was kept and the invalid marker was removed. Retry the deletion.")
         case .markerRollbackFailed:
-            "The deletion was interrupted and its marker could not be rolled back. The original record remains on disk; retry the deletion to finish recovery."
+            String(localized: "The deletion was interrupted and its marker could not be rolled back. The original record remains on disk; retry the deletion to finish recovery.")
         case .recordRemovalFailed:
-            "The original item could not be removed, so its deletion marker was rolled back and the item was kept. Retry the deletion."
+            String(localized: "The original item could not be removed, so its deletion marker was rolled back and the item was kept. Retry the deletion.")
         }
     }
 }

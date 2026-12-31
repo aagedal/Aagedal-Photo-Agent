@@ -56,7 +56,7 @@ final class DevelopTemplateBatchReviewModel {
             } catch {
                 if case DevelopTemplateBatchAdmissionFailure.cancellationCleanupRequired(let id) = error {
                     preparationCleanupID = id
-                    message = "Develop preparation cleanup failed. Retry cleanup before preparing another review."
+                    message = String(localized: "Develop preparation cleanup failed. Retry cleanup before preparing another review.")
                 } else if generation == current { message = error.localizedDescription }
             }
         }
@@ -98,7 +98,7 @@ final class DevelopTemplateBatchReviewModel {
                     try await cleanup.value
                     preparationCleanupID = nil; message = nil
                 } catch {
-                    message = "Develop preparation cleanup failed. Retry cleanup before preparing another review. \(error.localizedDescription)"
+                    message = String(localized: "Develop preparation cleanup failed. Retry cleanup before preparing another review. \(error.localizedDescription)")
                 }
             }
         }
@@ -126,7 +126,7 @@ final class DevelopTemplateBatchReviewModel {
             pendingCleanup = nil
             message = nil
         } catch {
-            message = "Develop review cleanup failed. Retry cleanup before preparing another review. \(error.localizedDescription)"
+            message = String(localized: "Develop review cleanup failed. Retry cleanup before preparing another review. \(error.localizedDescription)")
         }
     }
 }

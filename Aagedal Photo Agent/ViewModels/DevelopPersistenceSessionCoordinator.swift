@@ -282,7 +282,7 @@ final class DevelopPersistenceSessionCoordinator {
         let task = Task { @MainActor [self] in
             var iterator = completions.makeAsyncIterator()
             let completion = await iterator.next()
-                ?? .cancelled(message: "The Develop save was cancelled before it completed.")
+                ?? .cancelled(message: String(localized: "The Develop save was cancelled before it completed."))
             self.finishPrimaryPersistence(
                 requestID: requestID,
                 workspaceID: workspaceID,
@@ -671,8 +671,8 @@ final class DevelopUndoMenuRouter {
 
     /// "Undo Exposure" while the menu drives Develop; plain "Undo" otherwise (e.g. a focused
     /// text field, whose own undo the menu performs).
-    var undoTitle: String { activeSession?.undoMenuTitle ?? "Undo" }
-    var redoTitle: String { activeSession?.redoMenuTitle ?? "Redo" }
+    var undoTitle: String { activeSession?.undoMenuTitle ?? String(localized: "Undo") }
+    var redoTitle: String { activeSession?.redoMenuTitle ?? String(localized: "Redo") }
 
     func undo() { route(redo: false) }
     func redo() { route(redo: true) }

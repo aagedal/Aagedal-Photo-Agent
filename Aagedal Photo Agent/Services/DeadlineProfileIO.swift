@@ -54,7 +54,7 @@ nonisolated struct DeadlineProfileIO: Sendable {
         try EditorialJSONSchema.requireWritableVersion(
             in: data,
             supportedVersion: DeadlineProfile.currentSchemaVersion,
-            documentName: "deadline profile",
+            documentName: String(localized: "deadline profile"),
             unversionedLegacyVersion: 1
         )
         let profile = try JSONDecoder().decode(DeadlineProfile.self, from: data)
@@ -68,7 +68,7 @@ nonisolated struct DeadlineProfileIO: Sendable {
             try EditorialJSONSchema.requireWritableVersion(
                 in: existing,
                 supportedVersion: DeadlineProfile.currentSchemaVersion,
-                documentName: "deadline profile",
+                documentName: String(localized: "deadline profile"),
                 unversionedLegacyVersion: 1
             )
         }
@@ -224,23 +224,23 @@ nonisolated enum DeadlineProfileIOError: Error, Equatable, LocalizedError, Senda
     var errorDescription: String? {
         switch self {
         case let .fileTooLarge(found, limit):
-            "The deadline profile is \(found) bytes; the maximum supported size is \(limit) bytes."
-        case .emptyProfileName: "The deadline profile must have a name."
-        case .duplicateCaptionField: "The caption field order contains a duplicate field."
-        case .duplicateVisibleCaptionField: "The visible caption fields contain a duplicate field."
+            String(localized: "The deadline profile is \(found) bytes; the maximum supported size is \(limit) bytes.")
+        case .emptyProfileName: String(localized: "The deadline profile must have a name.")
+        case .duplicateCaptionField: String(localized: "The caption field order contains a duplicate field.")
+        case .duplicateVisibleCaptionField: String(localized: "The visible caption fields contain a duplicate field.")
         case .visibleCaptionFieldMissingFromOrder:
-            "Every visible caption field must also appear in the ordered field list."
+            String(localized: "Every visible caption field must also appear in the ordered field list.")
         case .duplicateMetadataTemplateField:
-            "The metadata template snapshot contains the same field more than once."
+            String(localized: "The metadata template snapshot contains the same field more than once.")
         case let .duplicateRequiredListIdentifier(identifier):
-            "The deadline profile references list “\(identifier)” more than once."
-        case .emptyResourceIdentifier: "A referenced deadline resource has no stable identifier."
-        case .invalidExportQuality: "Export quality must be between zero and one."
+            String(localized: "The deadline profile references list “\(identifier)” more than once.")
+        case .emptyResourceIdentifier: String(localized: "A referenced deadline resource has no stable identifier.")
+        case .invalidExportQuality: String(localized: "Export quality must be between zero and one.")
         case .invalidMaximumOutputByteCount:
-            "The maximum encoded output size must be greater than zero bytes."
+            String(localized: "The maximum encoded output size must be greater than zero bytes.")
         case let .invalidDestinationConnectionIdentifier(identifier):
-            "The deadline destination connection identifier must be a canonical UUID, not “\(identifier)”."
-        case .emptyRemotePathTemplate: "The deadline destination must provide a remote path template."
+            String(localized: "The deadline destination connection identifier must be a canonical UUID, not “\(identifier)”.")
+        case .emptyRemotePathTemplate: String(localized: "The deadline destination must provide a remote path template.")
         }
     }
 }

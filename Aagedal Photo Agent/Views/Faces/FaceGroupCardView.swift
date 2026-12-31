@@ -79,8 +79,8 @@ final class FaceThumbnailSubview: NSView {
         wantsLayer = true
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityHelp("Press to select this face; double-click or press Space to preview photo; use arrow keys to move between faces")
-        toolTip = "Double-click or press Space to preview photo"
+        setAccessibilityHelp(String(localized: "Press to select this face; double-click or press Space to preview photo; use arrow keys to move between faces"))
+        toolTip = String(localized: "Double-click or press Space to preview photo")
         layer?.cornerRadius = 4
         layer?.masksToBounds = true
 
@@ -171,9 +171,9 @@ final class FaceThumbnailSubview: NSView {
     }
 
     private func updateFaceHelp() {
-        let hint = "Double-click or press Space to preview photo"
-        toolTip = doubt.map { "\($0.explanation)\nRight-click if it’s right.\n\(hint)" } ?? hint
-        let help = "Press to select this face; double-click or press Space to preview photo; use arrow keys to move between faces"
+        let hint = String(localized: "Double-click or press Space to preview photo")
+        toolTip = doubt.map { String(localized: "\($0.explanation)\nRight-click if it’s right.\n\(hint)") } ?? hint
+        let help = String(localized: "Press to select this face; double-click or press Space to preview photo; use arrow keys to move between faces")
         setAccessibilityHelp(doubt.map { "\($0.explanation) \(help)" } ?? help)
     }
 
@@ -187,9 +187,9 @@ final class FaceThumbnailSubview: NSView {
         numberTag.stringValue = " #\(detection.number) "
         numberTag.isHidden = false
         needsLayout = true
-        toolTip = "\(detection.imageURL.lastPathComponent): tagged by jersey number. Double-click or press Space to open the photo, right-click for more, or drag to another person."
-        setAccessibilityLabel("Jersey number \(detection.number), \(detection.imageURL.lastPathComponent)")
-        setAccessibilityHelp("Press to open the photo")
+        toolTip = String(localized: "\(detection.imageURL.lastPathComponent): tagged by jersey number. Double-click or press Space to open the photo, right-click for more, or drag to another person.")
+        setAccessibilityLabel(String(localized: "Jersey number \(detection.number), \(detection.imageURL.lastPathComponent)"))
+        setAccessibilityHelp(String(localized: "Press to open the photo"))
         setAccessibilityValue(nil)
         setAccessibilityIdentifier("face.number.\(detection.id.uuidString.lowercased())")
         CATransaction.begin()
@@ -222,7 +222,7 @@ final class FaceThumbnailSubview: NSView {
     func configure(faceID: UUID, ordinal: Int, image: NSImage?) {
         clearNumber()
         self.faceID = faceID
-        setAccessibilityLabel("Face thumbnail \(ordinal)")
+        setAccessibilityLabel(String(localized: "Face thumbnail \(ordinal)"))
         setAccessibilityIdentifier("face.thumbnail.\(faceID.uuidString.lowercased())")
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -239,7 +239,7 @@ final class FaceThumbnailSubview: NSView {
     }
 
     func updateVisuals(isSelected: Bool, isFocused: Bool, isDragged: Bool, isDimmed: Bool) {
-        setAccessibilityValue(isSelected ? "Selected" : "Not selected")
+        setAccessibilityValue(isSelected ? String(localized: "Selected") : String(localized: "Not selected"))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
@@ -546,7 +546,7 @@ final class FaceGroupCardView: NSView {
         addSubview(nameLabel)
 
         nameEditor.font = .systemFont(ofSize: 13, weight: .semibold)
-        nameEditor.placeholderString = "Name"
+        nameEditor.placeholderString = String(localized: "Name")
         nameEditor.isHidden = true
         nameEditor.translatesAutoresizingMaskIntoConstraints = false
         nameEditor.onCommit = { [weak self] name in self?.commitName(name) }
@@ -564,7 +564,7 @@ final class FaceGroupCardView: NSView {
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countBadge.addSubview(countLabel)
 
-        menuButton.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Menu")
+        menuButton.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: String(localized: "Menu"))
         menuButton.imageScaling = .scaleProportionallyDown
         menuButton.bezelStyle = .accessoryBarAction
         menuButton.isBordered = false
@@ -642,8 +642,8 @@ final class FaceGroupCardView: NSView {
     }
 
     private func setupKeyArtButton() {
-        keyArtButton.title = "Set as Key Art"
-        keyArtButton.image = NSImage(systemSymbolName: "star.fill", accessibilityDescription: "Set as key art")
+        keyArtButton.title = String(localized: "Set as Key Art")
+        keyArtButton.image = NSImage(systemSymbolName: "star.fill", accessibilityDescription: String(localized: "Set as key art"))
         keyArtButton.imagePosition = .imageLeading
         keyArtButton.bezelStyle = .rounded
         keyArtButton.font = .systemFont(ofSize: 11)
@@ -651,7 +651,7 @@ final class FaceGroupCardView: NSView {
         keyArtButton.target = self
         keyArtButton.action = #selector(setAsKeyArt)
         keyArtButton.isHidden = true
-        keyArtButton.toolTip = "Use selected face as the group thumbnail"
+        keyArtButton.toolTip = String(localized: "Use selected face as the group thumbnail")
         addSubview(keyArtButton)
     }
 
@@ -748,7 +748,9 @@ final class FaceGroupCardView: NSView {
 
         // Header
         let isUnmatched = group.id == FaceRecognitionViewModel.unmatchedGroupID
-        let name = isUnmatched ? "Unmatched Faces" : (group.name ?? "Unnamed")
+        let name = isUnmatched
+            ? String(localized: "Unmatched Faces")
+            : (group.name ?? String(localized: "Unnamed", comment: "Face group without a name"))
         // Show the player's jersey number as a clickable quick-assign pill in sports mode
         // (display only — the number is never folded into group.name, so it can't leak into Person Shown).
         let number = isUnmatched ? nil : viewModel.groupNumber(group.id)
@@ -774,7 +776,9 @@ final class FaceGroupCardView: NSView {
         countLabel.stringValue = "\(totalCount)"
         countBadge.toolTip = allNumbers.isEmpty
             ? nil
-            : "\(allFaces.count) face\(allFaces.count == 1 ? "" : "s") and \(allNumbers.count) by jersey number only"
+            : (allFaces.count == 1
+                ? String(localized: "1 face and \(allNumbers.count) by jersey number only")
+                : String(localized: "\(allFaces.count) faces and \(allNumbers.count) by jersey number only"))
 
         // Faces
         let visibleFaces = isExpanded ? allFaces : Array(allFaces.prefix(maxVisibleFaces))
@@ -788,10 +792,10 @@ final class FaceGroupCardView: NSView {
         if isUnmatched {
             expandButton.isHidden = true
         } else if hiddenCount > 0 {
-            expandButton.title = "Show \(hiddenCount) more ▾"
+            expandButton.title = String(localized: "Show \(hiddenCount) more ▾")
             expandButton.isHidden = false
         } else if isExpanded && totalCount > maxVisibleFaces {
-            expandButton.title = "Show less ▴"
+            expandButton.title = String(localized: "Show less ▴")
             expandButton.isHidden = false
         } else {
             expandButton.isHidden = true
@@ -934,7 +938,7 @@ final class FaceGroupCardView: NSView {
             reviewNoteLabel.stringValue = note ?? ""
             reviewNoteBadge.isHidden = note == nil
             countBeforeReviewNote?.isActive = note != nil
-            reviewNoteBadge.toolTip = note.map { _ in "What a Yes in the review queue does to this group" }
+            reviewNoteBadge.toolTip = note.map { _ in String(localized: "What a Yes in the review queue does to this group") }
         }
         guard isTarget != isReviewTarget else { return }
         isReviewTarget = isTarget
@@ -1247,7 +1251,7 @@ final class FaceGroupCardView: NSView {
 
         // Preview Photo (full screen with this face highlighted)
         if viewModel.face(byID: faceID) != nil {
-            let previewItem = NSMenuItem(title: "Preview Photo", action: #selector(faceMenuPreviewPhoto(_:)), keyEquivalent: "")
+            let previewItem = NSMenuItem(title: String(localized: "Preview Photo"), action: #selector(faceMenuPreviewPhoto(_:)), keyEquivalent: "")
             previewItem.representedObject = faceID
             previewItem.target = self
             menu.addItem(previewItem)
@@ -1256,7 +1260,9 @@ final class FaceGroupCardView: NSView {
         // Uncertain match: let the user vouch for it, which clears the marker
         let doubtful = menuTargetFaceIDs(clicked: faceID).filter { viewModel.matchDoubts[$0] != nil }
         if !doubtful.isEmpty {
-            let title = doubtful.count > 1 ? "These \(doubtful.count) Matches Are Right" : "This Match Is Right"
+            let title = doubtful.count > 1
+                ? String(localized: "These \(doubtful.count) Matches Are Right")
+                : String(localized: "This Match Is Right")
             let confirmItem = NSMenuItem(title: title, action: #selector(faceMenuConfirmMatch(_:)), keyEquivalent: "")
             confirmItem.representedObject = doubtful
             confirmItem.target = self
@@ -1272,9 +1278,13 @@ final class FaceGroupCardView: NSView {
             if !targets.isEmpty {
                 let title: String
                 if name.isEmpty {
-                    title = targets.count > 1 ? "These \(targets.count) Are Someone Else" : "Not This Person"
+                    title = targets.count > 1
+                        ? String(localized: "These \(targets.count) Are Someone Else")
+                        : String(localized: "Not This Person")
                 } else {
-                    title = targets.count > 1 ? "These \(targets.count) Are Not \(name)" : "Not \(name)"
+                    title = targets.count > 1
+                        ? String(localized: "These \(targets.count) Are Not \(name)")
+                        : String(localized: "Not \(name)")
                 }
                 let rejectItem = NSMenuItem(title: title, action: #selector(faceMenuNotThisPerson(_:)), keyEquivalent: "")
                 rejectItem.representedObject = targets
@@ -1286,7 +1296,7 @@ final class FaceGroupCardView: NSView {
         // Set as Key Art (only for real groups, not unmatched)
         let isUnmatched = groupID == FaceRecognitionViewModel.unmatchedGroupID
         if !isUnmatched, currentGroup?.representativeFaceID != faceID {
-            let keyArtItem = NSMenuItem(title: "Set as Key Art", action: #selector(faceMenuSetKeyArt(_:)), keyEquivalent: "")
+            let keyArtItem = NSMenuItem(title: String(localized: "Set as Key Art"), action: #selector(faceMenuSetKeyArt(_:)), keyEquivalent: "")
             keyArtItem.representedObject = faceID
             keyArtItem.target = self
             menu.addItem(keyArtItem)
@@ -1295,13 +1305,17 @@ final class FaceGroupCardView: NSView {
         // Move to New Group
         let targetCount = menuTargetFaceIDs(clicked: faceID).count
         if let group = currentGroup, group.faceIDs.count > 1 || isUnmatched {
-            let title = targetCount > 1 ? "Move \(targetCount) to New Group" : "Move to New Group"
+            let title = targetCount > 1
+                ? String(localized: "Move \(targetCount) to New Group")
+                : String(localized: "Move to New Group")
             let moveItem = NSMenuItem(title: title, action: #selector(faceMenuMoveToNewGroup(_:)), keyEquivalent: "")
             moveItem.representedObject = faceID
             moveItem.target = self
             menu.addItem(moveItem)
 
-            let nameTitle = targetCount > 1 ? "Move \(targetCount) to New Group and Name…" : "Move to New Group and Name…"
+            let nameTitle = targetCount > 1
+                ? String(localized: "Move \(targetCount) to New Group and Name…")
+                : String(localized: "Move to New Group and Name…")
             let moveAndNameItem = NSMenuItem(title: nameTitle, action: #selector(faceMenuMoveToNewGroupAndName(_:)), keyEquivalent: "")
             moveAndNameItem.representedObject = faceID
             moveAndNameItem.target = self
@@ -1310,7 +1324,7 @@ final class FaceGroupCardView: NSView {
 
         // Add each selected face to its own separate new group
         if targetCount > 1 {
-            let separateItem = NSMenuItem(title: "Add \(targetCount) to Separate Groups", action: #selector(faceMenuSeparateGroups(_:)), keyEquivalent: "")
+            let separateItem = NSMenuItem(title: String(localized: "Add \(targetCount) to Separate Groups"), action: #selector(faceMenuSeparateGroups(_:)), keyEquivalent: "")
             separateItem.representedObject = faceID
             separateItem.target = self
             menu.addItem(separateItem)
@@ -1318,7 +1332,7 @@ final class FaceGroupCardView: NSView {
 
         // Ungroup (move to Unmatched Faces)
         if !isUnmatched {
-            let ungroupItem = NSMenuItem(title: "Ungroup", action: #selector(faceMenuUngroup(_:)), keyEquivalent: "")
+            let ungroupItem = NSMenuItem(title: String(localized: "Ungroup"), action: #selector(faceMenuUngroup(_:)), keyEquivalent: "")
             ungroupItem.representedObject = faceID
             ungroupItem.target = self
             menu.addItem(ungroupItem)
@@ -1327,7 +1341,7 @@ final class FaceGroupCardView: NSView {
         menu.addItem(NSMenuItem.separator())
 
         // Delete Face Data
-        let deleteItem = NSMenuItem(title: "Delete Face Data", action: #selector(faceMenuDeleteFace(_:)), keyEquivalent: "")
+        let deleteItem = NSMenuItem(title: String(localized: "Delete Face Data"), action: #selector(faceMenuDeleteFace(_:)), keyEquivalent: "")
         deleteItem.representedObject = faceID
         deleteItem.target = self
         menu.addItem(deleteItem)
@@ -1337,20 +1351,20 @@ final class FaceGroupCardView: NSView {
 
     private func showNumberMenu(for number: NumberDetection, event: NSEvent) {
         let menu = NSMenu()
-        let previewItem = NSMenuItem(title: "Preview Photo", action: #selector(numberMenuPreviewPhoto(_:)), keyEquivalent: "")
+        let previewItem = NSMenuItem(title: String(localized: "Preview Photo"), action: #selector(numberMenuPreviewPhoto(_:)), keyEquivalent: "")
         previewItem.representedObject = number
         previewItem.target = self
         menu.addItem(previewItem)
         menu.addItem(.separator())
 
-        let correctItem = NSMenuItem(title: "Correct Number…", action: #selector(numberMenuCorrect(_:)), keyEquivalent: "")
+        let correctItem = NSMenuItem(title: String(localized: "Correct Number…"), action: #selector(numberMenuCorrect(_:)), keyEquivalent: "")
         correctItem.representedObject = number
         correctItem.target = self
         menu.addItem(correctItem)
 
         let others = (viewModel?.namedGroups ?? []).filter { $0.id != groupID }
         if !others.isEmpty {
-            let moveItem = NSMenuItem(title: "Move to", action: nil, keyEquivalent: "")
+            let moveItem = NSMenuItem(title: String(localized: "Move to"), action: nil, keyEquivalent: "")
             let moveMenu = NSMenu()
             for other in others {
                 let item = NSMenuItem(title: other.name ?? "", action: #selector(numberMenuMove(_:)), keyEquivalent: "")
@@ -1363,7 +1377,7 @@ final class FaceGroupCardView: NSView {
         }
 
         let removeItem = NSMenuItem(
-            title: "Remove #\(number.number) from \(currentGroup?.name ?? "Group")",
+            title: String(localized: "Remove #\(number.number) from \(currentGroup?.name ?? String(localized: "Group", comment: "Fallback name of a face group"))"),
             action: #selector(numberMenuRemove(_:)),
             keyEquivalent: ""
         )
@@ -1381,13 +1395,13 @@ final class FaceGroupCardView: NSView {
     @objc private func numberMenuCorrect(_ sender: NSMenuItem) {
         guard let number = sender.representedObject as? NumberDetection, let viewModel else { return }
         let alert = NSAlert()
-        alert.messageText = "Correct Number"
-        alert.informativeText = "Enter the number on the shirt in \(number.imageURL.lastPathComponent) (0–99). It goes back to the review queue with the matching player."
+        alert.messageText = String(localized: "Correct Number")
+        alert.informativeText = String(localized: "Enter the number on the shirt in \(number.imageURL.lastPathComponent) (0–99). It goes back to the review queue with the matching player.")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
         field.stringValue = "\(number.number)"
         alert.accessoryView = field
-        alert.addButton(withTitle: "Correct")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "Correct"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn,
               let corrected = Int(field.stringValue.trimmingCharacters(in: .whitespaces)),
@@ -1552,25 +1566,25 @@ final class FaceGroupCardView: NSView {
             if matches.count == 1 {
                 let match = matches[0]
                 let teamSuffix = isTeamMode ? " (\(match.teamName))" : ""
-                numberBadgeButton.toolTip = "Click to assign #\(number) \(match.playerName)\(teamSuffix) (Option-click for options)"
-                numberBadgeButton.setAccessibilityLabel("Quick assign #\(number) \(match.playerName)")
+                numberBadgeButton.toolTip = String(localized: "Click to assign #\(number) \(match.playerName)\(teamSuffix) (Option-click for options)")
+                numberBadgeButton.setAccessibilityLabel(String(localized: "Quick assign #\(number) \(match.playerName)"))
             } else if matches.count > 1 {
-                numberBadgeButton.toolTip = "Click to choose player for #\(number)"
-                numberBadgeButton.setAccessibilityLabel("Choose player for #\(number)")
+                numberBadgeButton.toolTip = String(localized: "Click to choose player for #\(number)")
+                numberBadgeButton.setAccessibilityLabel(String(localized: "Choose player for #\(number)"))
             } else if viewModel.matchRoster?.isReady == true {
-                numberBadgeButton.toolTip = "#\(number) is not on the current team sheet — click for options"
-                numberBadgeButton.setAccessibilityLabel("Jersey number #\(number) options")
+                numberBadgeButton.toolTip = String(localized: "#\(number) is not on the current team sheet — click for options")
+                numberBadgeButton.setAccessibilityLabel(String(localized: "Jersey number #\(number) options"))
             } else {
-                numberBadgeButton.toolTip = "No team sheet configured — click for options"
-                numberBadgeButton.setAccessibilityLabel("Jersey number #\(number) options")
+                numberBadgeButton.toolTip = String(localized: "No team sheet configured — click for options")
+                numberBadgeButton.setAccessibilityLabel(String(localized: "Jersey number #\(number) options"))
             }
         } else {
             if matches.isEmpty {
-                numberBadgeButton.toolTip = "Click to change or clear jersey number #\(number)"
+                numberBadgeButton.toolTip = String(localized: "Click to change or clear jersey number #\(number)")
             } else {
-                numberBadgeButton.toolTip = "Click to assign a player with #\(number) or change number"
+                numberBadgeButton.toolTip = String(localized: "Click to assign a player with #\(number) or change number")
             }
-            numberBadgeButton.setAccessibilityLabel("Jersey number #\(number) options")
+            numberBadgeButton.setAccessibilityLabel(String(localized: "Jersey number #\(number) options"))
         }
     }
 
@@ -1604,7 +1618,7 @@ final class FaceGroupCardView: NSView {
             for match in matches {
                 let teamSuffix = isTeamMode ? " (\(match.teamName))" : ""
                 let item = NSMenuItem(
-                    title: "Assign #\(number) \(match.playerName)\(teamSuffix)",
+                    title: String(localized: "Assign #\(number) \(match.playerName)\(teamSuffix)"),
                     action: #selector(menuQuickAssignNumberMatch(_:)),
                     keyEquivalent: ""
                 )
@@ -1617,8 +1631,8 @@ final class FaceGroupCardView: NSView {
             }
         } else {
             let message = viewModel.matchRoster?.isReady == true
-                ? "#\(number) is not on the current team sheet"
-                : "No team sheet configured for this folder"
+                ? String(localized: "#\(number) is not on the current team sheet")
+                : String(localized: "No team sheet configured for this folder")
             let infoItem = NSMenuItem(title: message, action: nil, keyEquivalent: "")
             infoItem.isEnabled = false
             menu.addItem(infoItem)
@@ -1627,17 +1641,17 @@ final class FaceGroupCardView: NSView {
         menu.addItem(NSMenuItem.separator())
 
         if viewModel.matchRoster?.isReady == true {
-            let fromSheetItem = NSMenuItem(title: "Name from Team Sheet…", action: #selector(menuNameFromTeamSheet), keyEquivalent: "")
+            let fromSheetItem = NSMenuItem(title: String(localized: "Name from Team Sheet…"), action: #selector(menuNameFromTeamSheet), keyEquivalent: "")
             fromSheetItem.target = self
             menu.addItem(fromSheetItem)
         }
 
-        let changeNumberItem = NSMenuItem(title: "Change Number…", action: #selector(menuAssignNumber), keyEquivalent: "")
+        let changeNumberItem = NSMenuItem(title: String(localized: "Change Number…"), action: #selector(menuAssignNumber), keyEquivalent: "")
         changeNumberItem.target = self
         menu.addItem(changeNumberItem)
 
         if group.manualNumber != nil {
-            let clearItem = NSMenuItem(title: "Clear Manual Number", action: #selector(menuClearManualNumber), keyEquivalent: "")
+            let clearItem = NSMenuItem(title: String(localized: "Clear Manual Number"), action: #selector(menuClearManualNumber), keyEquivalent: "")
             clearItem.target = self
             menu.addItem(clearItem)
         }
@@ -1687,7 +1701,7 @@ final class FaceGroupCardView: NSView {
         // The synthetic "Unmatched Faces" pool isn't a real group — rename/merge/delete
         // don't apply. Offer the bulk split instead.
         if group.id == FaceRecognitionViewModel.unmatchedGroupID {
-            let splitAllItem = NSMenuItem(title: "Add All Faces to Separate Groups", action: #selector(menuSplitAllUnmatched), keyEquivalent: "")
+            let splitAllItem = NSMenuItem(title: String(localized: "Add All Faces to Separate Groups"), action: #selector(menuSplitAllUnmatched), keyEquivalent: "")
             splitAllItem.target = self
             if (viewModel?.faces(in: group).count ?? 0) == 0 {
                 splitAllItem.isEnabled = false
@@ -1696,28 +1710,28 @@ final class FaceGroupCardView: NSView {
             return menu
         }
 
-        let renameItem = NSMenuItem(title: "Rename", action: #selector(menuRename), keyEquivalent: "")
+        let renameItem = NSMenuItem(title: String(localized: "Rename"), action: #selector(menuRename), keyEquivalent: "")
         renameItem.target = self
         menu.addItem(renameItem)
 
         if group.name != nil {
-            let resetItem = NSMenuItem(title: "Reset to Unnamed", action: #selector(menuResetName), keyEquivalent: "")
+            let resetItem = NSMenuItem(title: String(localized: "Reset to Unnamed"), action: #selector(menuResetName), keyEquivalent: "")
             resetItem.target = self
-            resetItem.toolTip = "Clear this group's name and identity link. Previously applied photo metadata is unchanged."
+            resetItem.toolTip = String(localized: "Clear this group's name and identity link. Previously applied photo metadata is unchanged.")
             menu.addItem(resetItem)
         }
 
         // Sports lens: name the group from the roster by jersey number + team — for when the
         // photographer can read the number but doesn't remember who wears it (or OCR missed it).
         if viewModel?.activeLens == .sports, viewModel?.matchRoster?.isReady == true {
-            let fromSheetItem = NSMenuItem(title: "Name from Team Sheet…", action: #selector(menuNameFromTeamSheet), keyEquivalent: "")
+            let fromSheetItem = NSMenuItem(title: String(localized: "Name from Team Sheet…"), action: #selector(menuNameFromTeamSheet), keyEquivalent: "")
             fromSheetItem.target = self
             menu.addItem(fromSheetItem)
         }
 
         // Coaches and staff wear no number, so they're picked by name from the match's teams.
         if let staff = viewModel?.matchRoster?.taggedStaff(), !staff.isEmpty {
-            let staffItem = NSMenuItem(title: "Name as Coach / Staff", action: nil, keyEquivalent: "")
+            let staffItem = NSMenuItem(title: String(localized: "Name as Coach / Staff"), action: nil, keyEquivalent: "")
             let staffMenu = NSMenu()
             for entry in staff {
                 let detail = entry.teamName.isEmpty
@@ -1740,13 +1754,13 @@ final class FaceGroupCardView: NSView {
         // Sports lens: hand-assign the jersey number when OCR missed it and there's no
         // roster to resolve it from. Display-only; never written to Person Shown.
         if viewModel?.activeLens == .sports {
-            let assignNumberItem = NSMenuItem(title: "Assign Number…", action: #selector(menuAssignNumber), keyEquivalent: "")
+            let assignNumberItem = NSMenuItem(title: String(localized: "Assign Number…"), action: #selector(menuAssignNumber), keyEquivalent: "")
             assignNumberItem.target = self
             menu.addItem(assignNumberItem)
 
             let excluded = group.isExcludedFromPersonShown
             let excludeItem = NSMenuItem(
-                title: excluded ? "Include in Person Shown" : "Exclude Referee / Non-player",
+                title: excluded ? String(localized: "Include in Person Shown") : String(localized: "Exclude Referee / Non-player"),
                 action: #selector(menuTogglePersonShownExclusion),
                 keyEquivalent: ""
             )
@@ -1755,7 +1769,7 @@ final class FaceGroupCardView: NSView {
 
             if group.name != nil, viewModel?.rosterLinkTarget(forGroup: group.id) != nil {
                 let rememberItem = NSMenuItem(
-                    title: "Remember Player for Future Matches",
+                    title: String(localized: "Remember Player for Future Matches"),
                     action: #selector(menuRememberPlayer),
                     keyEquivalent: ""
                 )
@@ -1767,30 +1781,30 @@ final class FaceGroupCardView: NSView {
         let scanningDisplayedFolder = viewModel?.isScanning(folderURL: viewModel?.displayedFolderURL) ?? false
 
         if group.name != nil {
-            let applyItem = NSMenuItem(title: "Apply Name to Metadata", action: #selector(menuApplyName), keyEquivalent: "")
+            let applyItem = NSMenuItem(title: String(localized: "Apply Name to Metadata"), action: #selector(menuApplyName), keyEquivalent: "")
             applyItem.target = self
             applyItem.isEnabled = !scanningDisplayedFolder
             menu.addItem(applyItem)
 
-            let addKnownItem = NSMenuItem(title: "Add to Known People", action: #selector(menuAddToKnownPeople), keyEquivalent: "")
+            let addKnownItem = NSMenuItem(title: String(localized: "Add to Known People"), action: #selector(menuAddToKnownPeople), keyEquivalent: "")
             addKnownItem.target = self
             menu.addItem(addKnownItem)
         }
 
         menu.addItem(NSMenuItem.separator())
 
-        let ungroupItem = NSMenuItem(title: "Ungroup All", action: #selector(menuUngroup), keyEquivalent: "")
+        let ungroupItem = NSMenuItem(title: String(localized: "Ungroup All"), action: #selector(menuUngroup), keyEquivalent: "")
         ungroupItem.target = self
         if viewModel?.faces(in: group).count ?? 0 <= 1 {
             ungroupItem.isEnabled = false
         }
         menu.addItem(ungroupItem)
 
-        let deleteFacesItem = NSMenuItem(title: "Delete Group Faces", action: #selector(menuDeleteFaces), keyEquivalent: "")
+        let deleteFacesItem = NSMenuItem(title: String(localized: "Delete Group Faces"), action: #selector(menuDeleteFaces), keyEquivalent: "")
         deleteFacesItem.target = self
         menu.addItem(deleteFacesItem)
 
-        let deleteGroupItem = NSMenuItem(title: "Delete Group & Photos", action: #selector(menuDeleteGroup), keyEquivalent: "")
+        let deleteGroupItem = NSMenuItem(title: String(localized: "Delete Group & Photos"), action: #selector(menuDeleteGroup), keyEquivalent: "")
         deleteGroupItem.target = self
         deleteGroupItem.isEnabled = !scanningDisplayedFolder
         menu.addItem(deleteGroupItem)
@@ -1821,18 +1835,18 @@ final class FaceGroupCardView: NSView {
     @objc private func menuAssignNumber() {
         guard let groupID, let viewModel else { return }
         let alert = NSAlert()
-        alert.messageText = "Assign Jersey Number"
-        alert.informativeText = "Enter a number (0–99), or leave blank to clear. This labels the group only — it isn't written to Person Shown."
+        alert.messageText = String(localized: "Assign Jersey Number")
+        alert.informativeText = String(localized: "Enter a number (0–99), or leave blank to clear. This labels the group only — it isn't written to Person Shown.")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
-        field.placeholderString = "Number"
+        field.placeholderString = String(localized: "Number")
         // Pre-fill with the current manual number, falling back to the resolved one so an
         // OCR'd/roster number can be corrected in place.
         if let current = currentGroup?.manualNumber ?? viewModel.groupNumber(groupID) {
             field.stringValue = "\(current)"
         }
         alert.accessoryView = field
-        alert.addButton(withTitle: "Assign")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "Assign"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         alert.window.initialFirstResponder = field
 
         guard alert.runModal() == .alertFirstButtonReturn else { return }

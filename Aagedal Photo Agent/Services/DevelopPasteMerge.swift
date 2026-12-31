@@ -18,11 +18,11 @@ nonisolated struct DevelopPasteFailedError: LocalizedError, Sendable {
         }
         var parts: [String] = []
         if !failures.isEmpty {
-            parts.append("Pasted to \(total - failures.count) of \(total) images; \(failures.count) failed and keep "
-                + "their previous settings.\n" + lines(failures).joined(separator: "\n"))
+            parts.append(String(localized: "Pasted to \(total - failures.count) of \(total) images; \(failures.count) failed and keep their previous settings.")
+                + "\n" + lines(failures).joined(separator: "\n"))
         }
         if !sidecarOnly.isEmpty {
-            parts.append("Pasted to the XMP sidecar; the embedded copy wasn't updated:\n"
+            parts.append(String(localized: "Pasted to the XMP sidecar; the embedded copy wasn't updated:") + "\n"
                 + lines(sidecarOnly).joined(separator: "\n"))
         }
         return parts.joined(separator: "\n\n")

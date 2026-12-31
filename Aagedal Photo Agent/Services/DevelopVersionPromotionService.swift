@@ -26,15 +26,15 @@ nonisolated enum DevelopVersionPromotionError: Error, Equatable, LocalizedError,
     var errorDescription: String? {
         switch self {
         case let .stepFailed(.recoveryCatalogWrite, detail):
-            "Couldn't make this version the main edit. Your main edit and other versions are unchanged. \(detail) Try again."
+            String(localized: "Couldn't make this version the main edit. Your main edit and other versions are unchanged. \(detail) Try again.")
         case let .stepFailed(.xmpWrite, detail):
-            "Couldn't make this version the main edit. Your previous main edit was kept as the version \"Main edit before promotion\", and your other versions are unchanged. \(detail) Try again."
+            String(localized: "Couldn't make this version the main edit. Your previous main edit was kept as the version \"Main edit before promotion\", and your other versions are unchanged. \(detail) Try again.")
         case let .stepFailed(.xmpReadBack, detail):
-            "This version was saved as the main edit, but couldn't be checked afterwards. Your previous main edit was kept as the version \"Main edit before promotion\". Reopen the photo to check the result. \(detail)"
+            String(localized: "This version was saved as the main edit, but couldn't be checked afterwards. Your previous main edit was kept as the version \"Main edit before promotion\". Reopen the photo to check the result. \(detail)")
         case let .stepFailed(.finalCatalogWrite, detail):
-            "This version is now the main edit, but the version list couldn't be updated. Your previous main edit and other versions are still available. \(detail)"
+            String(localized: "This version is now the main edit, but the version list couldn't be updated. Your previous main edit and other versions are still available. \(detail)")
         case .readBackMismatch:
-            "Couldn't confirm that this version became the main edit: the saved result didn't match. Your previous main edit was kept as the version \"Main edit before promotion\"."
+            String(localized: "Couldn't confirm that this version became the main edit: the saved result didn't match. Your previous main edit was kept as the version \"Main edit before promotion\".")
         }
     }
 }
@@ -120,8 +120,9 @@ nonisolated struct DevelopVersionPromotionService: Sendable {
     nonisolated static func pairedJPEGRefusal(for imageURL: URL) -> String? {
         guard !SupportedImageFormats.isRaw(url: imageURL),
               let raw = PhotoSidecarOwnership.developOwningRawSibling(of: imageURL, requiringFreshListing: true) else { return nil }
-        return "\(imageURL.lastPathComponent) shares its XMP sidecar with \(raw.lastPathComponent) and keeps its main edit in the file itself, "
-            + "so a version can't be made its main edit. Nothing was changed. Switch to the version and keep editing, or do this on the RAW file instead."
+        let imageName = imageURL.lastPathComponent
+        let rawName = raw.lastPathComponent
+        return String(localized: "\(imageName) shares its XMP sidecar with \(rawName) and keeps its main edit in the file itself, so a version can't be made its main edit. Nothing was changed. Switch to the version and keep editing, or do this on the RAW file instead.")
     }
 
     init(

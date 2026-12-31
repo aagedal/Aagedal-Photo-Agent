@@ -94,7 +94,7 @@ struct TemplateListView: View {
                         let count = template.fields.count
                         TemplateManagementRow(
                             name: template.name,
-                            subtitle: count == 1 ? "1 field" : "\(count) fields",
+                            subtitle: count == 1 ? String(localized: "1 field") : String(localized: "\(count) fields"),
                             shortcutSlot: template.shortcutSlot,
                             editAccessibilityIdentifier: "metadata-template-edit-\(template.id.uuidString)",
                             trashAccessibilityIdentifier: "metadata-template-trash-\(template.id.uuidString)",

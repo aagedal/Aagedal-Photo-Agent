@@ -28,7 +28,7 @@ struct StructuredEditorialMetadataEditor: View {
 
             if visibleSections.contains(.locationsCreated) {
                 locationCollection(
-                    title: "Location Created",
+                    title: String(localized: "Location Created"),
                     locations: $locationsCreated,
                     isExpanded: $isCreatedExpanded,
                     identifier: "metadata.locationsCreated"
@@ -37,7 +37,7 @@ struct StructuredEditorialMetadataEditor: View {
 
             if visibleSections.contains(.locationsShown) {
                 locationCollection(
-                    title: "Location Shown",
+                    title: String(localized: "Location Shown"),
                     locations: $locationsShown,
                     isExpanded: $isShownExpanded,
                     identifier: "metadata.locationsShown"
@@ -68,7 +68,7 @@ struct StructuredEditorialMetadataEditor: View {
     private var contactEditor: some View {
         let contact = contact
         VStack(alignment: .leading, spacing: 6) {
-            RepeatableStructuredTextEditor(title: "Address line", values: contact.addressLines,
+            RepeatableStructuredTextEditor(title: "Address line", label: String(localized: "Address line"), values: contact.addressLines,
                 focus: $focusedKey, keyPrefix: "contact.address", onRemove: onCommit)
             HStack {
                 TextField("City", text: optionalText(contact.city))
@@ -82,11 +82,11 @@ struct StructuredEditorialMetadataEditor: View {
                 TextField("Country", text: optionalText(contact.country))
                     .focused($focusedKey, equals: "contact.country")
             }
-            RepeatableStructuredTextEditor(title: "Email", values: contact.emails,
+            RepeatableStructuredTextEditor(title: "Email", label: String(localized: "Email"), values: contact.emails,
                 focus: $focusedKey, keyPrefix: "contact.email", onRemove: onCommit)
-            RepeatableStructuredTextEditor(title: "Phone", values: contact.phoneNumbers,
+            RepeatableStructuredTextEditor(title: "Phone", label: String(localized: "Phone"), values: contact.phoneNumbers,
                 focus: $focusedKey, keyPrefix: "contact.phone", onRemove: onCommit)
-            RepeatableStructuredTextEditor(title: "Web URL", values: contact.webURLs,
+            RepeatableStructuredTextEditor(title: "Web URL", label: String(localized: "Web URL"), values: contact.webURLs,
                 focus: $focusedKey, keyPrefix: "contact.web", onRemove: onCommit)
         }
         .textFieldStyle(.roundedBorder)
@@ -171,7 +171,7 @@ private struct EditorialLocationEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            RepeatableStructuredTextEditor(title: "Identifier", values: $location.identifiers,
+            RepeatableStructuredTextEditor(title: "Identifier", label: String(localized: "Identifier"), values: $location.identifiers,
                 focus: focus, keyPrefix: "\(keyPrefix).identifier", onRemove: onRemove)
             TextField("Location name", text: optionalText($location.name))
                 .focused(focus, equals: "\(keyPrefix).name")
@@ -214,7 +214,10 @@ private struct EditorialLocationEditor: View {
 }
 
 private struct RepeatableStructuredTextEditor: View {
+    /// Untranslated name; keeps accessibility identifiers stable across UI languages.
     let title: String
+    /// Localized name shown to the user.
+    let label: String
     @Binding var values: [String]
     let focus: FocusState<String?>.Binding
     let keyPrefix: String
@@ -224,7 +227,7 @@ private struct RepeatableStructuredTextEditor: View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(values.indices, id: \.self) { index in
                 HStack {
-                    TextField(title, text: value(at: index))
+                    TextField(label, text: value(at: index))
                         .accessibilityIdentifier("metadata.structured.\(title).\(index)")
                         .focused(focus, equals: "\(keyPrefix).\(index)")
                     Button {
@@ -235,10 +238,10 @@ private struct RepeatableStructuredTextEditor: View {
                         Image(systemName: "minus.circle")
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove \(title.lowercased())")
+                    .accessibilityLabel("Remove \(label.lowercased())")
                 }
             }
-            Button("Add \(title)") {
+            Button("Add \(label)") {
                 values.append("")
             }
             .buttonStyle(.borderless)

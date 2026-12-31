@@ -58,9 +58,9 @@ private final class AutomationSettingsModel {
 
     func addFolder() {
         let panel = NSOpenPanel()
-        panel.title = "Authorize Folder for Local Automation"
-        panel.message = "Photo Agent automation will be able to inspect and, after separate tool confirmation, modify supported photos inside this folder."
-        panel.prompt = "Authorize Folder"
+        panel.title = String(localized: "Authorize Folder for Local Automation")
+        panel.message = String(localized: "Photo Agent automation will be able to inspect and, after separate tool confirmation, modify supported photos inside this folder.")
+        panel.prompt = String(localized: "Authorize Folder")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -345,7 +345,7 @@ struct AutomationSettingsView: View {
         }
     }
 
-    private func clientSetup(_ title: String, text: String, copyLabel: String) -> some View {
+    private func clientSetup(_ title: String, text: String, copyLabel: LocalizedStringKey) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.headline)
             Text(text).font(.caption.monospaced()).textSelection(.enabled)

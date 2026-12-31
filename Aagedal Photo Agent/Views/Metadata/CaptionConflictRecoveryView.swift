@@ -11,7 +11,7 @@ struct CaptionConflictRecoveryView: View {
     let onExport: () -> Void
     let onDiscard: () -> Void
     let onCancel: () -> Void
-    var title: String = "Review Queued Caption Conflict"
+    var title: String = String(localized: "Review Queued Caption Conflict")
     @State private var showingDiscardWithoutBackupConfirmation = false
 
     var body: some View {
@@ -26,7 +26,9 @@ struct CaptionConflictRecoveryView: View {
                 .textSelection(.enabled)
             Text(reason)
                 .textSelection(.enabled)
-            Text("\(requestCount) queued \(requestCount == 1 ? "edit" : "edits") for this photo will be included if you export a recovery file.")
+            Text(requestCount == 1
+                ? String(localized: "1 queued edit for this photo will be included if you export a recovery file.")
+                : String(localized: "\(requestCount) queued edits for this photo will be included if you export a recovery file."))
             Text("You can export the queued metadata and history to a recovery file first, or discard these edits without exporting. The saved photo, metadata files, and queued edits for other photos will be kept.")
             if let exportURL {
                 Label("Recovery file saved and checked", systemImage: "checkmark.circle.fill")

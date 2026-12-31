@@ -20,7 +20,7 @@ enum AboutPanel {
         paragraph.lineSpacing = 3
 
         let result = NSMutableAttributedString()
-        for (index, entry) in [("Homepage", homepage), ("Source Code", repository)].enumerated() {
+        for (index, entry) in [(String(localized: "Homepage"), homepage), (String(localized: "Source Code"), repository)].enumerated() {
             if index > 0 {
                 result.append(NSAttributedString(string: "\n", attributes: [.font: font, .paragraphStyle: paragraph]))
             }

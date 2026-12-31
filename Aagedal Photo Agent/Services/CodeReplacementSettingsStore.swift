@@ -7,9 +7,9 @@ nonisolated enum CodeReplacementSettingsStoreError: Error, Equatable, LocalizedE
     var errorDescription: String? {
         switch self {
         case .unreadableConfiguration:
-            "The saved code-replacement settings cannot be read and were left unchanged."
+            String(localized: "The saved code-replacement settings cannot be read and were left unchanged.")
         case let .newerSchema(found, supported):
-            "Code-replacement settings schema \(found) is newer than supported schema \(supported) and is read-only."
+            String(localized: "Code-replacement settings schema \(found) is newer than supported schema \(supported) and is read-only.")
         }
     }
 }
@@ -464,7 +464,7 @@ final class CodeReplacementSettingsStore {
         guard let bookmarkData = defaults.data(forKey: bookmarkKey) else {
             cancelSourceOperation()
             list = CodeReplacementList(source: source)
-            sourceLoadError = "The code-replacement source permission is missing. Choose the file again."
+            sourceLoadError = String(localized: "The code-replacement source permission is missing. Choose the file again.")
             return nil
         }
 
@@ -496,7 +496,7 @@ final class CodeReplacementSettingsStore {
             guard sourceOperationRequestID == operation.requestID else { return }
             sourceOperationTask = nil
             list = CodeReplacementList(source: configuration.source)
-            sourceLoadError = "The code-replacement source could not be read. Choose the file again."
+            sourceLoadError = String(localized: "The code-replacement source could not be read. Choose the file again.")
         }
     }
 

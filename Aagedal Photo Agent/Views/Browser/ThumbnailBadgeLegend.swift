@@ -37,32 +37,32 @@ enum ThumbnailBadgeKind: CaseIterable {
 
     var title: String {
         switch self {
-        case .contentCredentials: "Content Credentials"
-        case .developEdits: "Develop edits"
-        case .pendingMetadata: "Metadata not written yet"
-        case .cropped: "Cropped"
-        case .hdr: "HDR"
-        case .voiceMemoUntranscribed: "Voice memo"
-        case .voiceMemoTranscribed: "Voice memo, transcribed"
+        case .contentCredentials: String(localized: "Content Credentials")
+        case .developEdits: String(localized: "Develop edits")
+        case .pendingMetadata: String(localized: "Metadata not written yet")
+        case .cropped: String(localized: "Cropped")
+        case .hdr: String(localized: "HDR")
+        case .voiceMemoUntranscribed: String(localized: "Voice memo")
+        case .voiceMemoTranscribed: String(localized: "Voice memo, transcribed")
         }
     }
 
     var detail: String {
         switch self {
         case .contentCredentials:
-            "The file carries C2PA Content Credentials. Details are in the metadata panel."
+            String(localized: "The file carries C2PA Content Credentials. Details are in the metadata panel.")
         case .developEdits:
-            "Has Develop adjustments such as exposure, colour or masks."
+            String(localized: "Has Develop adjustments such as exposure, colour or masks.")
         case .pendingMetadata:
-            "Saved in the app but not yet written to the file or its XMP sidecar. Hover to see which fields; choose Metadata › Write All Pending Metadata to write them."
+            String(localized: "Saved in the app but not yet written to the file or its XMP sidecar. Hover to see which fields; choose Metadata › Write All Pending Metadata to write them.")
         case .cropped:
-            "Has a crop or straighten applied in Develop."
+            String(localized: "Has a crop or straighten applied in Develop.")
         case .hdr:
-            "HDR editing is turned on in Develop."
+            String(localized: "HDR editing is turned on in Develop.")
         case .voiceMemoUntranscribed:
-            "A voice memo recorded with the photo (bottom-left of the thumbnail), not transcribed yet."
+            String(localized: "A voice memo recorded with the photo (bottom-left of the thumbnail), not transcribed yet.")
         case .voiceMemoTranscribed:
-            "A voice memo with its transcript available."
+            String(localized: "A voice memo with its transcript available.")
         }
     }
 }
@@ -80,17 +80,17 @@ struct ThumbnailBadgeLegendView: View {
                 }
             }
             Divider()
-            row(title: "Stars", detail: "Rating, shown under the filename.") {
+            row(title: String(localized: "Stars"), detail: String(localized: "Rating, shown under the filename.")) {
                 Text("★★★")
                     .font(.system(size: 9))
                     .foregroundStyle(Color(nsColor: .systemYellow))
             }
-            row(title: "Colour bar", detail: "Colour label, shown next to the rating.") {
+            row(title: String(localized: "Colour bar"), detail: String(localized: "Colour label, shown next to the rating.")) {
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(Color(nsColor: .systemRed))
                     .frame(width: 20, height: 7)
             }
-            row(title: "Cloud placeholder", detail: "The file is still downloading from iCloud.") {
+            row(title: String(localized: "Cloud placeholder"), detail: String(localized: "The file is still downloading from iCloud.")) {
                 Image(systemName: "icloud.and.arrow.down")
                     .foregroundStyle(.secondary)
             }

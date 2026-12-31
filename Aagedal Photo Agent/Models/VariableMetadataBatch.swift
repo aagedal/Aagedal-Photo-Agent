@@ -118,6 +118,15 @@ enum VoiceMemoVariablePreviewAction: String, Equatable, Sendable {
     case replace = "Replace"
     case fillEmpty = "Fill Empty Fields"
     case processExisting = "Process Existing Variables"
+
+    var displayName: String {
+        switch self {
+        case .append: String(localized: "Append")
+        case .replace: String(localized: "Replace")
+        case .fillEmpty: String(localized: "Fill Empty Fields")
+        case .processExisting: String(localized: "Process Existing Variables")
+        }
+    }
 }
 
 struct VoiceMemoVariablePreviewField: Identifiable, Equatable, Sendable {
@@ -477,28 +486,36 @@ struct VariableMetadataBatchOutcome: Sendable {
 
     var attention: PendingMetadataWriteBatchAttention? {
         guard wasCancelled || results.contains(where: { !$0.completed }) else { return nil }
-        var lines = ["Variables were saved for \(results.filter(\.completed).count) of \(results.count) photos."]
-        if wasCancelled { lines.append("Cancelled. \(unattemptedURLs.count) \(unattemptedURLs.count == 1 ? "photo wasn't" : "photos weren't") started.") }
+        var lines = [String(localized: "Variables were saved for \(results.filter(\.completed).count) of \(results.count) photos.")]
+        if wasCancelled {
+            lines.append(unattemptedURLs.count == 1
+                ? String(localized: "Cancelled. 1 photo wasn't started.")
+                : String(localized: "Cancelled. \(unattemptedURLs.count) photos weren't started."))
+        }
         for item in results where !item.completed {
             let result = item.writeResult
-            var detail = "\(item.imageURL.lastPathComponent): " + (item.failure ?? result?.failure ?? "This photo was cancelled or didn't finish.")
-            if result?.preparedSidecar != nil { detail += " The filled-in values were kept as unsaved changes." }
+            var detail = "\(item.imageURL.lastPathComponent): " + (item.failure ?? result?.failure ?? String(localized: "This photo was cancelled or didn't finish."))
+            if result?.preparedSidecar != nil { detail += " " + String(localized: "The filled-in values were kept as unsaved changes.") }
             var written: [String] = []
             var uncheckedSidecar = result?.committedButUnverifiedSidecarURL
             if let physical = result?.physicalResult {
-                if physical.didWriteEmbedded { written.append("image metadata") }
-                if physical.didWriteXMP { written.append("XMP sidecar") }
+                if physical.didWriteEmbedded { written.append(String(localized: "image metadata")) }
+                if physical.didWriteXMP { written.append(String(localized: "XMP sidecar")) }
                 uncheckedSidecar = uncheckedSidecar ?? physical.committedButUnverifiedSidecarURL
             }
-            if !written.isEmpty { detail += " Already written: " + written.joined(separator: " and ") + "." }
-            if result?.physicalResult?.embeddedWriteMayHaveOccurred == true { detail += " Image metadata may already have changed; check it before trying again." }
+            if !written.isEmpty {
+                let writtenList = written.joined(separator: String(localized: " and ", comment: "Joins two written items: \"image metadata and XMP sidecar\""))
+                detail += " " + String(localized: "Already written: \(writtenList).")
+            }
+            if result?.physicalResult?.embeddedWriteMayHaveOccurred == true { detail += " " + String(localized: "Image metadata may already have changed; check it before trying again.") }
             if let url = uncheckedSidecar {
-                detail += " The app's saved edits for \(url.lastPathComponent.replacingOccurrences(of: ".meta.json", with: "")) couldn't be checked after saving. Reload the folder before editing it again."
+                let photoName = url.lastPathComponent.replacingOccurrences(of: ".meta.json", with: "")
+                detail += " " + String(localized: "The app's saved edits for \(photoName) couldn't be checked after saving. Reload the folder before editing it again.")
             }
             lines.append(detail)
         }
-        lines.append("Retry Variable Writes is available until you quit Photo Agent. After reopening, check the unsaved changes and choose Write All Pending to save them; it saves each photo's full metadata, not only the variables.")
-        return .init(id: requestID, title: "Variable Processing Needs Attention: \(folderURL.lastPathComponent)",
+        lines.append(String(localized: "Retry Variable Writes is available until you quit Photo Agent. After reopening, check the unsaved changes and choose Write All Pending to save them; it saves each photo's full metadata, not only the variables."))
+        return .init(id: requestID, title: String(localized: "Variable Processing Needs Attention: \(folderURL.lastPathComponent)"),
             message: lines.joined(separator: "\n\n"))
     }
 }

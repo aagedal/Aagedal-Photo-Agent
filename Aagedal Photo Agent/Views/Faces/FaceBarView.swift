@@ -97,7 +97,7 @@ struct FaceBarView: View {
         // Keep operation notices active even when the browse bar is hidden.
         .onChange(of: viewModel.errorMessage) { _, message in
             guard let message, !message.isEmpty else { return }
-            OperationIssueDetailsPresenter.present(title: "Face Operation Needs Attention", message: message)
+            OperationIssueDetailsPresenter.present(title: String(localized: "Face Operation Needs Attention"), message: message)
         }
         .onChange(of: viewModel.namedGroups.count) { _, _ in didRefine = false }
         .onChange(of: viewModel.isScanning) { _, scanning in
@@ -143,8 +143,8 @@ struct FaceBarView: View {
                     ProgressView()
                         .controlSize(.mini)
                     Text(clamped >= 0.95
-                         ? "Preparing face model…"
-                         : "Downloading face model (\(Int(clamped * 100))%)")
+                         ? String(localized: "Preparing face model…")
+                         : String(localized: "Downloading face model (\(Int(clamped * 100))%)"))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
@@ -202,8 +202,8 @@ struct FaceBarView: View {
                     .buttonStyle(.plain)
                     .disabled(!canApplyAllNames)
                     .help(isScanningCurrentFolder
-                          ? "Wait for the scan to finish, then click Append Names to write names to photos"
-                          : "Append all named faces to photo metadata (Person Shown)")
+                          ? String(localized: "Wait for the scan to finish, then click Append Names to write names to photos")
+                          : String(localized: "Append all named faces to photo metadata (Person Shown)"))
 
                     if let onOpenPeopleDatabase {
                         Button {
@@ -320,7 +320,7 @@ struct FaceBarView: View {
                 if let message = viewModel.errorMessage {
                     HStack(spacing: 4) {
                         Button {
-                            OperationIssueDetailsPresenter.present(title: "Face Operation Needs Attention", message: message)
+                            OperationIssueDetailsPresenter.present(title: String(localized: "Face Operation Needs Attention"), message: message)
                         } label: {
                             Label("Details", systemImage: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange)
@@ -360,7 +360,7 @@ struct FaceBarView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                                Text(isExpanded ? "Collapse" : "Expand")
+                                Text(isExpanded ? String(localized: "Collapse") : String(localized: "Expand"))
                             }
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(isHoveringExpandBar ? Color.accentColor : Color.secondary)
@@ -372,8 +372,8 @@ struct FaceBarView: View {
                         .background(Color.primary.opacity(isHoveringExpandBar ? 0.07 : 0))
                         .onHover { isHoveringExpandBar = $0 }
                         .onDisappear { isHoveringExpandBar = false }
-                        .help(isExpanded ? "Collapse face manager" : "Expand face manager")
-                        .accessibilityLabel(isExpanded ? "Collapse face manager" : "Expand face manager")
+                        .help(isExpanded ? String(localized: "Collapse face manager") : String(localized: "Expand face manager"))
+                        .accessibilityLabel(isExpanded ? String(localized: "Collapse face manager") : String(localized: "Expand face manager"))
                     }
 
                     if viewModel.canShowExpandedFaceManagement && !isExpanded {
@@ -428,9 +428,9 @@ struct FaceBarView: View {
             }
             .buttonStyle(.plain)
             .disabled(viewModel.isScanning)
-            .help(scanFacesEnabled ? "Face scanning enabled (click to toggle)" : "Face scanning disabled (click to enable)")
+            .help(scanFacesEnabled ? String(localized: "Face scanning enabled (click to toggle)") : String(localized: "Face scanning disabled (click to enable)"))
             .accessibilityLabel("Toggle face scanning")
-            .accessibilityValue(scanFacesEnabled ? "On" : "Off")
+            .accessibilityValue(scanFacesEnabled ? String(localized: "On") : String(localized: "Off"))
 
             Button {
                 viewModel.scanJerseysEnabled.toggle()
@@ -446,9 +446,9 @@ struct FaceBarView: View {
             }
             .buttonStyle(.plain)
             .disabled(viewModel.isScanning)
-            .help(scanJerseysEnabled ? "Jersey/bib OCR enabled (click to toggle)" : "Jersey/bib OCR disabled (click to enable)")
+            .help(scanJerseysEnabled ? String(localized: "Jersey/bib OCR enabled (click to toggle)") : String(localized: "Jersey/bib OCR disabled (click to enable)"))
             .accessibilityLabel("Toggle jersey scanning")
-            .accessibilityValue(scanJerseysEnabled ? "On" : "Off")
+            .accessibilityValue(scanJerseysEnabled ? String(localized: "On") : String(localized: "Off"))
         }
     }
 
@@ -497,8 +497,8 @@ struct FaceBarView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(group.name ?? "Unnamed person")
-        .accessibilityValue("\(group.faceIDs.count) \(group.faceIDs.count == 1 ? "face" : "faces")")
+        .accessibilityLabel(group.name ?? String(localized: "Unnamed person"))
+        .accessibilityValue(group.faceIDs.count == 1 ? String(localized: "1 face") : String(localized: "\(group.faceIDs.count) faces"))
         .accessibilityAddTraits(multiSelectedGroupIDs.contains(group.id) ? [.isButton, .isSelected] : .isButton)
         .accessibilityHint("Name or rename this person")
         .accessibilityAction {
@@ -587,7 +587,7 @@ struct FaceBarView: View {
                 ProgressView(value: clamped, total: 1)
                     .controlSize(.small)
                     .frame(width: 44)
-                Text(clamped >= 0.95 ? "Preparing" : "\(Int(clamped * 100))%")
+                Text(clamped >= 0.95 ? String(localized: "Preparing", comment: "Face model download: finishing up") : "\(Int(clamped * 100))%")
                     .font(.system(size: 9))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -658,8 +658,8 @@ struct FaceBarView: View {
                     .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(clamped >= 0.95
-                         ? "Preparing face recognition model…"
-                         : "Downloading face recognition model (\(Int(clamped * 100))%)")
+                         ? String(localized: "Preparing face recognition model…")
+                         : String(localized: "Downloading face recognition model (\(Int(clamped * 100))%)"))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.primary)
                         .monospacedDigit()
@@ -693,7 +693,7 @@ struct FaceBarView: View {
                         .lineLimit(2)
                 }
                 if auraFaceComponent.canDownload {
-                    Button(effectiveModelAvailability == .notInstalled ? "Download" : "Retry") {
+                    Button(effectiveModelAvailability == .notInstalled ? String(localized: "Download") : String(localized: "Retry")) {
                         auraFaceComponent.downloadConfirmed()
                     }
                     .buttonStyle(.borderedProminent)
@@ -720,22 +720,22 @@ struct FaceBarView: View {
     private var faceModelMissingTitle: String {
         switch effectiveModelAvailability {
         case .offline:
-            "Face recognition model not downloaded (offline)"
+            String(localized: "Face recognition model not downloaded (offline)")
         case .verificationFailed:
-            "Face recognition model download failed"
+            String(localized: "Face recognition model download failed")
         default:
-            "Face recognition model isn't downloaded yet"
+            String(localized: "Face recognition model isn't downloaded yet")
         }
     }
 
     private var faceModelMissingSubtitle: String {
         switch effectiveModelAvailability {
         case .offline:
-            "Connect to the internet to download AuraFace (~131 MB) and enable face scanning."
+            String(localized: "Connect to the internet to download AuraFace (~131 MB) and enable face scanning.")
         case .verificationFailed:
-            auraFaceComponent.lastError ?? "The downloaded AuraFace model could not be verified."
+            auraFaceComponent.lastError ?? String(localized: "The downloaded AuraFace model could not be verified.")
         default:
-            "Download AuraFace (~131 MB from Hugging Face) to scan and match faces on this Mac."
+            String(localized: "Download AuraFace (~131 MB from Hugging Face) to scan and match faces on this Mac.")
         }
     }
 
@@ -785,26 +785,26 @@ struct FaceBarView: View {
 
     private var scanButtonTooltip: String {
         if folderURL == nil {
-            return "Open a folder with photos to scan for faces."
+            return String(localized: "Open a folder with photos to scan for faces.")
         }
         if !hasImages {
-            return "No photos in this folder to scan."
+            return String(localized: "No photos in this folder to scan.")
         }
         if viewModel.isScanning {
-            return "Another folder is being face-scanned. Follow or cancel it in Activity."
+            return String(localized: "Another folder is being face-scanned. Follow or cancel it in Activity.")
         }
         if !scanFacesEnabled && !scanJerseysEnabled {
-            return "Enable Faces or Jerseys next to Scan to start."
+            return String(localized: "Enable Faces or Jerseys next to Scan to start.")
         }
         if scanJerseysEnabled, viewModel.canAddJerseyNumbers(to: folderURL) {
             return scanFacesEnabled
-                ? "Scan new photos for faces and add jersey numbers, keeping your face groups and names. Option+click to rescan everything."
-                : "Scan for jersey numbers only. Your face groups and names are kept."
+                ? String(localized: "Scan new photos for faces and add jersey numbers, keeping your face groups and names. Option+click to rescan everything.")
+                : String(localized: "Scan for jersey numbers only. Your face groups and names are kept.")
         }
         if scanJerseysEnabled {
-            return "Scan this folder for faces and jersey numbers (jersey OCR takes longer). Option+click to force a full rescan."
+            return String(localized: "Scan this folder for faces and jersey numbers (jersey OCR takes longer). Option+click to force a full rescan.")
         }
-        return "Scan faces in new images. Option+click to force a full face rescan."
+        return String(localized: "Scan faces in new images. Option+click to force a full face rescan.")
     }
 
     /// Scan done with both named & unnamed groups → Refine. Auto-merges confident matches,
@@ -870,7 +870,7 @@ struct FaceBarView: View {
                     Image(systemName: isHoveringDone ? "arrow.clockwise.circle" : "checkmark.circle.fill")
                         .font(.system(size: 18))
                         .foregroundStyle(isHoveringDone ? Color.accentColor : .green)
-                    Text(isHoveringDone ? "Scan" : "Done")
+                    Text(isHoveringDone ? String(localized: "Scan") : String(localized: "Done"))
                         .font(.system(size: 9.5))
                         .foregroundStyle(isHoveringDone ? Color.accentColor : .secondary)
                 }
@@ -912,7 +912,7 @@ struct FaceBarView: View {
             showDeleteJerseyDataAlert = true
         }
         .disabled(viewModel.isScanning || !viewModel.folderHasJerseyData)
-        Button(viewModel.folderHasJerseyData ? "Delete Face & Jersey Data" : "Delete Face Data", role: .destructive) {
+        Button(viewModel.folderHasJerseyData ? String(localized: "Delete Face & Jersey Data") : String(localized: "Delete Face Data"), role: .destructive) {
             guard let folderURL else { return }
             viewModel.deleteFaceData(for: folderURL)
         }
@@ -934,7 +934,7 @@ struct FaceBarView: View {
             nativeFaceReviewFolder = folderURL
             showsNativeFaceReview = true
         } catch {
-            OperationIssueDetailsPresenter.present(title: "Face Review Unavailable", message: error.localizedDescription)
+            OperationIssueDetailsPresenter.present(title: String(localized: "Face Review Unavailable"), message: error.localizedDescription)
         }
     }
 

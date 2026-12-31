@@ -822,13 +822,13 @@ actor FaceDataFolderLoadService {
                       let current = loadDocumentFaceData(folderURL).map({ Self.rebased($0, to: folderURL).data }),
                       current.folderURL.standardizedFileURL.path == folderURL.path else {
                     return .failedBeforeCommit(folderURL: folderURL,
-                        message: "Face data changed on disk. Reload the folder and reapply the edit.")
+                        message: String(localized: "Face data changed on disk. Reload the folder and reapply the edit."))
                 }
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.sortedKeys]
                 guard try encoder.encode(current) == encoder.encode(expectedSnapshot) else {
                     return .failedBeforeCommit(folderURL: folderURL,
-                        message: "Face data changed on disk. Reload the folder and reapply the edit.")
+                        message: String(localized: "Face data changed on disk. Reload the folder and reapply the edit."))
                 }
             }
             return persist(faceData, deletingThumbnailIDs: thumbnailIDs)
@@ -966,7 +966,7 @@ actor FaceDataFolderLoadService {
         invalidateDocumentCache(folderURL)
         if let writeCapability {
             guard writeCapability.folderURL == folderURL.standardizedFileURL else {
-                return .failed(folderURL: folderURL, message: "Reset capability does not match the approved folder.")
+                return .failed(folderURL: folderURL, message: String(localized: "Reset capability does not match the approved folder."))
             }
             return .anchored(writeCapability.reset())
         }

@@ -140,15 +140,15 @@ nonisolated enum DeadlineLiveSnapshotError: Error, Equatable, LocalizedError, Se
     var errorDescription: String? {
         switch self {
         case .directoryUnavailable:
-            "The rename destination could not be inventoried."
+            String(localized: "The rename destination could not be inventoried.")
         case .directoryCaseSensitivityUnknown:
-            "The rename destination's filename case sensitivity could not be determined."
+            String(localized: "The rename destination's filename case sensitivity could not be determined.")
         case .stagingRootUnavailable:
-            "No application staging root is configured."
+            String(localized: "No application staging root is configured.")
         case .stagingCapacityUnknown:
-            "The staging volume's available capacity could not be measured."
+            String(localized: "The staging volume's available capacity could not be measured.")
         case .stagingWriteVerificationFailed:
-            "The application could not verify write access to its staging root."
+            String(localized: "The application could not verify write access to its staging root.")
         }
     }
 }
@@ -549,7 +549,7 @@ nonisolated struct DeadlinePreflightLiveSnapshotAdapter: Sendable {
                     staging = .ready
                 }
             } catch {
-                staging = .unavailable(reason: "The application staging root could not be verified.")
+                staging = .unavailable(reason: String(localized: "The application staging root could not be verified."))
             }
         } else {
             staging = .notRequired
@@ -570,7 +570,7 @@ nonisolated struct DeadlinePreflightLiveSnapshotAdapter: Sendable {
     private func remotePathState(_ path: String?) -> DeadlineRemotePathStateSnapshot? {
         guard let path else { return nil }
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .invalid(reason: "The remote path is empty.") }
+        guard !trimmed.isEmpty else { return .invalid(reason: String(localized: "The remote path is empty.")) }
         let variables = variables(in: trimmed)
         if !variables.isEmpty { return .unresolvedVariables(variables) }
         guard trimmed == path,
@@ -584,7 +584,7 @@ nonisolated struct DeadlinePreflightLiveSnapshotAdapter: Sendable {
               trimmed.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({
                   $0 != "." && $0 != ".."
               }) else {
-            return .invalid(reason: "The remote path is not a safe absolute directory.")
+            return .invalid(reason: String(localized: "The remote path is not a safe absolute directory."))
         }
         return .valid(resolvedPath: trimmed)
     }

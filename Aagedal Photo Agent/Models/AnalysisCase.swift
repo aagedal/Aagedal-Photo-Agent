@@ -6,7 +6,7 @@ enum AnalysisWorkspaceMode: String, Codable, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .pixelAnalysis: "Pixel Analysis"
+        case .pixelAnalysis: String(localized: "Pixel Analysis")
         case .osint: "OSINT"
         }
     }
@@ -18,8 +18,8 @@ enum AnalysisSourceRepresentation: String, Codable, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .original: "Original Source"
-        case .developed: "Developed Preview"
+        case .original: String(localized: "Original Source")
+        case .developed: String(localized: "Developed Preview")
         }
     }
 }
@@ -36,19 +36,19 @@ enum AnalysisCaseValidationError: Error, Equatable, LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .invalidSourceHash:
-            "The analysis case does not contain a valid SHA-256 source hash."
+            String(localized: "The analysis case does not contain a valid SHA-256 source hash.")
         case .invalidTimestamps:
-            "The analysis case or one of its annotations contains invalid update times."
+            String(localized: "The analysis case or one of its annotations contains invalid update times.")
         case .invalidAnalyzerRuns:
-            "The analysis case contains duplicate or invalid analyzer runs."
+            String(localized: "The analysis case contains duplicate or invalid analyzer runs.")
         case .invalidAnnotations:
-            "The analysis case contains duplicate or invalid photo annotations."
+            String(localized: "The analysis case contains duplicate or invalid photo annotations.")
         case .invalidTimestampEvidence:
-            "The analysis case contains duplicate or invalid user-entered timestamp evidence."
+            String(localized: "The analysis case contains duplicate or invalid user-entered timestamp evidence.")
         case .invalidObservations:
-            "The analysis case contains duplicate or invalid investigator observations."
+            String(localized: "The analysis case contains duplicate or invalid investigator observations.")
         case .invalidMapState:
-            "The analysis case contains an invalid map viewport, location, or annotation."
+            String(localized: "The analysis case contains an invalid map viewport, location, or annotation.")
         }
     }
 }

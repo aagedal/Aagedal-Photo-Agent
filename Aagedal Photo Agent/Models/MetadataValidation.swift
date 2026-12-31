@@ -315,31 +315,31 @@ nonisolated struct MetadataValidationEngine: Sendable {
         switch rule.requirement {
         case .required:
             guard field.isEmpty(in: metadata) else { return nil }
-            defaultMessage = "\(field.displayName) is required."
+            defaultMessage = String(localized: "\(field.displayName) is required.")
             detail = nil
 
         case let .minimumLength(_, count):
             guard count > 0, let value, !value.isEmpty, value.count < count else { return nil }
-            defaultMessage = "\(field.displayName) must contain at least \(count) characters."
-            detail = "Current length: \(value.count)."
+            defaultMessage = String(localized: "\(field.displayName) must contain at least \(count) characters.")
+            detail = String(localized: "Current length: \(value.count).")
 
         case let .maximumLength(_, count):
             guard count >= 0, let value, value.count > count else { return nil }
-            defaultMessage = "\(field.displayName) must contain no more than \(count) characters."
-            detail = "Current length: \(value.count)."
+            defaultMessage = String(localized: "\(field.displayName) must contain no more than \(count) characters.")
+            detail = String(localized: "Current length: \(value.count).")
 
         case let .maximumUTF8Bytes(_, count):
             let byteCounts = values.map { $0.lengthOfBytes(using: .utf8) }
             guard let largest = byteCounts.max(), largest > count else { return nil }
             let rejectedCount = byteCounts.count { $0 > count }
-            defaultMessage = "\(field.displayName) exceeds the \(count)-byte IPTC-IIM limit."
-            detail = "Largest UTF-8 value: \(largest) bytes; values over limit: \(rejectedCount)."
+            defaultMessage = String(localized: "\(field.displayName) exceeds the \(count)-byte IPTC-IIM limit.")
+            detail = String(localized: "Largest UTF-8 value: \(largest) bytes; values over limit: \(rejectedCount).")
 
         case let .pattern(_, expression):
             guard let value, !value.isEmpty else { return nil }
             guard let regex = try? NSRegularExpression(pattern: expression) else {
-                defaultMessage = "\(field.displayName) could not be validated."
-                detail = "Invalid validation expression in rule \(rule.id)."
+                defaultMessage = String(localized: "\(field.displayName) could not be validated.")
+                detail = String(localized: "Invalid validation expression in rule \(rule.id).")
                 return makeIssue(rule, field: field, imageURL: imageURL, message: defaultMessage, detail: detail)
             }
             let range = NSRange(value.startIndex..<value.endIndex, in: value)
@@ -348,8 +348,8 @@ nonisolated struct MetadataValidationEngine: Sendable {
                     rule,
                     field: field,
                     imageURL: imageURL,
-                    message: rule.message ?? "\(field.displayName) has an invalid format.",
-                    detail: "Value does not match the configured expression."
+                    message: rule.message ?? String(localized: "\(field.displayName) has an invalid format."),
+                    detail: String(localized: "Value does not match the configured expression.")
                 )
             }
             return nil
@@ -367,20 +367,20 @@ nonisolated struct MetadataValidationEngine: Sendable {
             let allowed = Set(allowedValues.map(normalized))
             let rejected = values.filter { !allowed.contains(normalized($0)) }
             guard !rejected.isEmpty else { return nil }
-            defaultMessage = "\(field.displayName) contains a value outside the approved vocabulary."
-            detail = "Rejected canonical value count: \(rejected.count)."
+            defaultMessage = String(localized: "\(field.displayName) contains a value outside the approved vocabulary.")
+            detail = String(localized: "Rejected canonical value count: \(rejected.count).")
 
         case let .requires(_, whenPresent):
             guard !whenPresent.isEmpty(in: metadata), field.isEmpty(in: metadata) else { return nil }
-            defaultMessage = "\(field.displayName) is required when \(whenPresent.displayName) is present."
+            defaultMessage = String(localized: "\(field.displayName) is required when \(whenPresent.displayName) is present.")
             detail = nil
 
         case .forbidsPlaceholder:
             guard values.contains(where: MetadataTemplatePlaceholderDetector.containsPlaceholder) else {
                 return nil
             }
-            defaultMessage = "\(field.displayName) contains an unresolved template variable."
-            detail = "Resolve template variables before delivery."
+            defaultMessage = String(localized: "\(field.displayName) contains an unresolved template variable.")
+            detail = String(localized: "Resolve template variables before delivery.")
         }
 
         return makeIssue(
@@ -506,7 +506,7 @@ extension MetadataValidationProfile {
             id: "iptc-iim.\(id).maximum-utf8-bytes",
             severity: .warning,
             requirement: .maximumUTF8Bytes(field: field, count: count),
-            message: "\(field.displayName) exceeds the \(count)-byte IPTC-IIM \(dataset) limit."
+            message: String(localized: "\(field.displayName) exceeds the \(count)-byte IPTC-IIM \(dataset) limit.")
         )
     }
 
@@ -541,7 +541,7 @@ extension MetadataValidationProfile {
                 field: .countryCode,
                 values: ISO3166Country.all.map(\.alpha3)
             ),
-            message: "Country Code must be a current ISO 3166-1 alpha-3 code."
+            message: String(localized: "Country Code must be a current ISO 3166-1 alpha-3 code.")
         ))
         rules.append(MetadataValidationRule(
             id: "editorial.urgency.one-through-eight",
@@ -550,7 +550,7 @@ extension MetadataValidationProfile {
                 field: .urgency,
                 values: (1...8).map(String.init)
             ),
-            message: "Urgency must be a value from 1 (most urgent) through 8 (least urgent)."
+            message: String(localized: "Urgency must be a value from 1 (most urgent) through 8 (least urgent).")
         ))
         rules.append(MetadataValidationRule(
             id: "editorial.scene-code.iptc-newscodes",
@@ -559,7 +559,7 @@ extension MetadataValidationProfile {
                 field: .sceneCode,
                 values: IPTCSceneCode.all.map(\.code)
             ),
-            message: "Scene Code must be a current six-digit IPTC Scene NewsCode."
+            message: String(localized: "Scene Code must be a current six-digit IPTC Scene NewsCode.")
         ))
         rules.append(MetadataValidationRule(
             id: "editorial.web-statement-of-rights.http-url",
@@ -568,7 +568,7 @@ extension MetadataValidationProfile {
                 field: .webStatementOfRights,
                 expression: #"(?i)https?://[^\s]+"#
             ),
-            message: "Web Statement of Rights must be an HTTP or HTTPS URL."
+            message: String(localized: "Web Statement of Rights must be an HTTP or HTTPS URL.")
         ))
         return MetadataValidationProfile(
             id: UUID(uuidString: "605C608F-D256-4A31-A986-51EB878FA699")!,

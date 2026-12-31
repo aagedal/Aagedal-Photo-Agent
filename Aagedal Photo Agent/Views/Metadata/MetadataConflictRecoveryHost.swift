@@ -43,7 +43,11 @@ struct MetadataConflictRecoveryHost: View {
                         Text(review.photoURL.lastPathComponent).font(.headline)
                         Text(review.photoURL.path).font(.caption).textSelection(.enabled)
                         Text(review.reason).textSelection(.enabled)
-                        Text("\(review.requestCount) unsaved \(review.requestCount == 1 ? "edit" : "edits") for this photo will be included if you export a recovery file.")
+                        if review.requestCount == 1 {
+                            Text("1 unsaved edit for this photo will be included if you export a recovery file.")
+                        } else {
+                            Text("\(review.requestCount) unsaved edits for this photo will be included if you export a recovery file.")
+                        }
                         Text(configuration.exportDetailsDescription)
                         if let receipt {
                             Label("Recovery file saved and checked", systemImage: "checkmark.circle.fill")
@@ -92,7 +96,7 @@ struct MetadataConflictRecoveryHost: View {
                     Button("Export Recovery File…", action: export)
                         .keyboardShortcut(.defaultAction)
                         .accessibilityIdentifier("\(configuration.accessibilityPrefix).export")
-                    Button(receipt == nil ? "Discard Without Backup…" : "Discard These Edits", role: .destructive) {
+                    Button(receipt == nil ? String(localized: "Discard Without Backup…") : String(localized: "Discard These Edits"), role: .destructive) {
                         if receipt == nil {
                             showingDiscardWithoutBackupConfirmation = true
                         } else {
@@ -113,7 +117,7 @@ struct MetadataConflictRecoveryHost: View {
             Button("Cancel", role: .cancel) {}
             Button("Discard Edits", role: .destructive, action: discard)
         } message: {
-            Text("\(configuration.discardWithoutBackupMessagePrefix) for \(review?.photoURL.lastPathComponent ?? "this photo") will be permanently removed without saving a recovery file. Your photo, saved metadata, and unsaved edits for other photos will be kept.")
+            Text("\(configuration.discardWithoutBackupMessagePrefix) for \(review?.photoURL.lastPathComponent ?? String(localized: "this photo")) will be permanently removed without saving a recovery file. Your photo, saved metadata, and unsaved edits for other photos will be kept.")
         }
         .onAppear {
             lifetime = UUID()

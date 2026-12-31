@@ -9,8 +9,8 @@ struct KnownPeopleInterchangeBundleExporterFactory {
 
         var errorDescription: String? {
             switch self {
-            case .missing(let key): "The app bundle is missing required export metadata: \(key)."
-            case .invalid(let key): "The app bundle contains invalid export metadata: \(key)."
+            case .missing(let key): String(localized: "The app bundle is missing required export metadata: \(key).")
+            case .invalid(let key): String(localized: "The app bundle contains invalid export metadata: \(key).")
             }
         }
     }
@@ -205,7 +205,7 @@ final class KnownPeopleInterchangeProductionOperations: KnownPeopleInterchangeOp
             do {
                 if format == .zip, try await !KnownPeopleInterchangeZIPCapacity().fits(captured.snapshot.files) {
                     return .requiresDirectory(.init(.zipRequiresDirectory,
-                        detail: "ZIP32 supports at most 65,534 entries and 512 MiB. Export this library as an .aagedalpeople directory package.",
+                        detail: String(localized: "ZIP32 supports at most 65,534 entries and 512 MiB. Export this library as an .aagedalpeople directory package."),
                         identityAssignment: identity))
                 }
                 let write: KnownPeopleInterchangeCommitEvidence

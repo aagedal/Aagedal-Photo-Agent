@@ -6,7 +6,7 @@ struct TeamPickerField: View {
     let title: String
     let teams: [Team]
     @Binding var selection: UUID?
-    var placeholder = "Choose…"
+    var placeholder = String(localized: "Choose…")
     @State private var isPresented = false
 
     private var selectedTeam: Team? { teams.first { $0.id == selection } }
@@ -28,7 +28,7 @@ struct TeamPickerField: View {
         }
         .buttonStyle(.bordered)
         .accessibilityLabel(title)
-        .accessibilityValue(selectedTeam?.name ?? "None")
+        .accessibilityValue(selectedTeam?.name ?? String(localized: "None", comment: "No team selected"))
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             TeamPickerList(teams: teams, selection: selection) { id in
                 isPresented = false
@@ -50,7 +50,7 @@ private struct TeamPickerLabel: View {
                 .frame(width: 18)
                 .help(team.effectiveSport.displayName)
                 .accessibilityLabel(team.effectiveSport.displayName)
-            Text(team.name.isEmpty ? "Untitled Team" : team.name)
+            Text(team.name.isEmpty ? String(localized: "Untitled Team") : team.name)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }

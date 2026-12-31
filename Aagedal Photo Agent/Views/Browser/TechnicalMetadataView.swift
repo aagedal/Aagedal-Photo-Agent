@@ -27,66 +27,66 @@ struct TechnicalMetadataView: View {
         if let m = metadata {
             if isExpanded {
                 if let camera = m.camera {
-                    rows.append(.init(label: "Camera", value: camera))
+                    rows.append(.init(label: String(localized: "Camera"), value: camera))
                 }
                 if let sn = m.serialNumber {
-                    rows.append(.init(label: "Serial No.", value: sn))
+                    rows.append(.init(label: String(localized: "Serial No."), value: sn))
                 }
                 if let sw = m.software {
-                    rows.append(.init(label: "Firmware", value: sw))
+                    rows.append(.init(label: String(localized: "Firmware"), value: sw))
                 }
                 if let lens = m.lens {
-                    rows.append(.init(label: "Lens", value: lens))
+                    rows.append(.init(label: String(localized: "Lens"), value: lens))
                 }
                 if let lid = m.lensID {
-                    rows.append(.init(label: "Lens ID", value: lid))
+                    rows.append(.init(label: String(localized: "Lens ID"), value: lid))
                 }
                 if let date = m.captureDate {
-                    rows.append(.init(label: "Captured", value: date))
+                    rows.append(.init(label: String(localized: "Captured"), value: date))
                 }
                 if let modified = m.modifiedDate {
-                    rows.append(.init(label: "Modified", value: modified))
+                    rows.append(.init(label: String(localized: "Modified"), value: modified))
                 }
                 if let fl = m.focalLength {
-                    rows.append(.init(label: "Focal Length", value: fl))
+                    rows.append(.init(label: String(localized: "Focal Length"), value: fl))
                 }
                 if let ap = m.aperture {
-                    rows.append(.init(label: "Aperture", value: ap))
+                    rows.append(.init(label: String(localized: "Aperture"), value: ap))
                 }
                 if let ss = m.shutterSpeed {
-                    rows.append(.init(label: "Shutter Speed", value: ss))
+                    rows.append(.init(label: String(localized: "Shutter Speed"), value: ss))
                 }
                 if let iso = m.iso {
                     rows.append(.init(label: "ISO", value: iso))
                 }
                 if let wb = m.whiteBalance {
-                    rows.append(.init(label: "White Balance", value: wb))
+                    rows.append(.init(label: String(localized: "White Balance"), value: wb))
                 }
                 if let sc = m.shutterCount {
-                    rows.append(.init(label: "Shutter Count", value: sc.formatted()))
+                    rows.append(.init(label: String(localized: "Shutter Count"), value: sc.formatted()))
                 }
                 if let ct = m.cameraTemperature {
-                    rows.append(.init(label: "Camera Temp.", value: "\(ct) °C"))
+                    rows.append(.init(label: String(localized: "Camera Temp."), value: String(localized: "\(ct) °C")))
                 }
             }
 
             if let res = m.resolution(orientation: orientation) {
-                rows.append(.init(label: "Resolution", value: res))
+                rows.append(.init(label: String(localized: "Resolution"), value: res))
             }
             if let cropped = croppedResolution {
-                rows.append(.init(label: "Cropped", value: cropped))
+                rows.append(.init(label: String(localized: "Cropped"), value: cropped))
             }
             if let bd = m.bitDepth {
-                rows.append(.init(label: "Bit Depth", value: "\(bd)-bit"))
+                rows.append(.init(label: String(localized: "Bit Depth"), value: String(localized: "\(bd)-bit")))
             }
             if let cs = m.colorSpace {
-                rows.append(.init(label: "Color Space", value: cs))
+                rows.append(.init(label: String(localized: "Color Space"), value: cs))
             }
         }
 
         if isExpanded || rows.isEmpty {
             rows.append(.init(
-                label: "File Size",
+                label: String(localized: "File Size"),
                 value: ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
             ))
         }
@@ -130,13 +130,13 @@ struct TechnicalMetadataView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(isExpanded ? "Collapse to essentials" : "Show all technical metadata")
+            .help(isExpanded ? String(localized: "Collapse to essentials") : String(localized: "Show all technical metadata"))
             .accessibilityLabel("Technical Metadata")
-            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed to essentials")
+            .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed to essentials"))
             .accessibilityHint(
                 isExpanded
-                    ? "Collapse to resolution, bit depth, and color space"
-                    : "Expand all technical metadata fields"
+                    ? String(localized: "Collapse to resolution, bit depth, and color space")
+                    : String(localized: "Expand all technical metadata fields")
             )
 
             VStack(alignment: .leading, spacing: 2) {
@@ -188,7 +188,7 @@ private struct CopyableMetadataRow: View {
         .onHover { isHovering = $0 }
         .help("Copy value")
         .accessibilityLabel("\(label), \(value)")
-        .accessibilityValue(showsCopied ? "Copied" : value)
+        .accessibilityValue(showsCopied ? String(localized: "Copied") : value)
         .accessibilityHint("Copy this value to the clipboard")
     }
 

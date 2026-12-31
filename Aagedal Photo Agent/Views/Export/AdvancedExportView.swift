@@ -67,7 +67,9 @@ struct AdvancedExportView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Advanced Export")
                         .font(.title2.weight(.semibold))
-                    Text("\(session.items.count) \(session.items.count == 1 ? "image" : "images") queued")
+                    Text(session.items.count == 1
+                        ? String(localized: "1 image queued")
+                        : String(localized: "\(session.items.count) images queued"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -79,10 +81,10 @@ struct AdvancedExportView: View {
             Divider()
 
             HStack(spacing: 12) {
-                comparisonHeading("Developed")
-                comparisonHeading("Export 1")
+                comparisonHeading(String(localized: "Developed"))
+                comparisonHeading(String(localized: "Export 1"))
                 if configurations.count > 1 {
-                    comparisonHeading("Export 2")
+                    comparisonHeading(String(localized: "Export 2"))
                 }
             }
             .font(.subheadline.weight(.semibold))
@@ -110,7 +112,9 @@ struct AdvancedExportView: View {
     private var settingsInspector: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(configurations.count == 1 ? "Export 1 Settings" : "\(selectedConfigurationName) Settings")
+                Text(configurations.count == 1
+                    ? String(localized: "Export 1 Settings")
+                    : String(localized: "\(selectedConfigurationName) Settings"))
                     .font(.headline)
                 Spacer()
                 if configurations.count > 1 {
@@ -188,15 +192,17 @@ struct AdvancedExportView: View {
     }
 
     private var selectedConfigurationName: String {
-        selectedConfigurationIndex == 0 ? "Export 1" : "Export 2"
+        selectedConfigurationIndex == 0 ? String(localized: "Export 1") : String(localized: "Export 2")
     }
 
     private var exportButtonTitle: String {
         // "Export 1" alone would read as the "Export 1" settings tab, so name the unit.
         if configurations.count == 1 {
-            return "Export \(session.items.count) \(session.items.count == 1 ? "Image" : "Images")"
+            return session.items.count == 1
+                ? String(localized: "Export 1 Image")
+                : String(localized: "Export \(session.items.count) Images")
         }
-        return "Export \(session.items.count * configurations.count) Files"
+        return String(localized: "Export \(session.items.count * configurations.count) Files")
     }
 
     private var sdrSettings: some View {
@@ -214,7 +220,7 @@ struct AdvancedExportView: View {
 
                 if configuration.wrappedValue.sdrFormat.supportsQuality {
                     qualityControl(
-                        title: "Quality",
+                        title: String(localized: "Quality"),
                         value: configuration.sdrQuality
                     )
                 }
@@ -250,7 +256,7 @@ struct AdvancedExportView: View {
 
                 if configuration.wrappedValue.hdrFormat.supportsQuality {
                     qualityControl(
-                        title: "Quality",
+                        title: String(localized: "Quality"),
                         value: configuration.hdrQuality
                     )
                 }
@@ -329,7 +335,7 @@ struct AdvancedExportView: View {
 
                 if configuration.wrappedValue.locationMode == .specificFolder {
                     HStack {
-                        Text(specificFolderPath.isEmpty ? "No folder selected" : specificFolderPath)
+                        Text(specificFolderPath.isEmpty ? String(localized: "No folder selected") : specificFolderPath)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .foregroundStyle(specificFolderPath.isEmpty ? .red : .secondary)
@@ -338,7 +344,7 @@ struct AdvancedExportView: View {
                         Button("Choose…") {
                             guard let url = ExportDestinationPrompt.chooseFolder(
                                 startingAt: EditedImageRenderer.specificExportFolderURL,
-                                message: "Choose the folder all exports are saved to."
+                                message: String(localized: "Choose the folder all exports are saved to.")
                             ) else { return }
                             ExportDestinationPrompt.saveSpecificFolder(url)
                             specificFolderPath = url.path
@@ -432,7 +438,7 @@ private struct AdvancedExportComparisonRow: View {
 
             HStack(alignment: .top, spacing: 12) {
                 AdvancedExportImagePane(
-                    title: "Developed reference",
+                    title: String(localized: "Developed reference"),
                     detail: sourceSummary,
                     image: referencePreview?.referenceImage,
                     isLoading: isReferenceLoading,
@@ -520,7 +526,7 @@ private struct AdvancedExportComparisonRow: View {
 
     private func outputSummary(at index: Int) -> String {
         guard let preview = previews[index] else {
-            return isPreviewLoading(at: index) ? "Generating…" : "Unavailable"
+            return isPreviewLoading(at: index) ? String(localized: "Generating…") : String(localized: "Unavailable")
         }
         return summary(
             pixelWidth: preview.pixelWidth,
@@ -549,7 +555,7 @@ private struct AdvancedExportComparisonRow: View {
                 countStyle: .file
             ))
         }
-        return components.isEmpty ? "Unavailable" : components.joined(separator: " · ")
+        return components.isEmpty ? String(localized: "Unavailable") : components.joined(separator: " · ")
     }
 
     @MainActor
@@ -722,7 +728,7 @@ private struct AdvancedExportImagePane: View {
                     loupePoint = hoverPoint
                     isShowingLoupe = true
                 }
-                .help(isHovered ? "Click to compare this area at 100% and 300%" : "")
+                .help(isHovered ? String(localized: "Click to compare this area at 100% and 300%") : "")
                 .popover(isPresented: $isShowingLoupe, arrowEdge: .trailing) {
                     if preview != nil {
                         AdvancedExportLoupeView(
@@ -853,7 +859,7 @@ private struct AdvancedExportLoupeView: View {
     private func comparisonRow(magnification: CGFloat) -> some View {
         HStack(alignment: .top, spacing: 10) {
             loupePane(
-                title: "Developed",
+                title: String(localized: "Developed"),
                 image: referenceLoupe?.referenceImage,
                 magnification: magnification,
                 showsLoading: isReferenceLoading,
@@ -966,9 +972,11 @@ private struct AdvancedExportLoupeView: View {
 
     private var loupeDescription: String {
         guard let referenceLoupe else {
-            return "Rendering matching true-pixel crops…"
+            return String(localized: "Rendering matching true-pixel crops…")
         }
-        return "\(referenceLoupe.referenceImage.width) × \(referenceLoupe.referenceImage.height) pixel crops · no display interpolation"
+        let width = referenceLoupe.referenceImage.width
+        let height = referenceLoupe.referenceImage.height
+        return String(localized: "\(width) × \(height) pixel crops · no display interpolation")
     }
 
     private var referenceLoupe: AdvancedExportLoupe? {
@@ -992,7 +1000,7 @@ private struct AdvancedExportLoupeView: View {
     private func exportTitle(at index: Int) -> String {
         let configuration = configurations[index]
         var components = [
-            "Export \(index + 1)",
+            String(localized: "Export \(index + 1)"),
             configuration.formatName(isHDR: item.isHDR)
         ]
         if let quality = configuration.quality(isHDR: item.isHDR) {

@@ -147,11 +147,11 @@ nonisolated enum AnalysisMeasurementUnit: String, Codable, CaseIterable, Identif
 
     var displayName: String {
         switch self {
-        case .millimeters: "Millimeters"
-        case .centimeters: "Centimeters"
-        case .meters: "Meters"
-        case .inches: "Inches"
-        case .feet: "Feet"
+        case .millimeters: String(localized: "Millimeters")
+        case .centimeters: String(localized: "Centimeters")
+        case .meters: String(localized: "Meters")
+        case .inches: String(localized: "Inches")
+        case .feet: String(localized: "Feet")
         }
     }
 
@@ -328,16 +328,16 @@ nonisolated struct AnalysisAnnotation: Identifiable, Codable, Equatable, Sendabl
             return text
         }
         let kindLabel: String = switch kind {
-        case .line: "Line"
-        case .arrow: "Arrow"
-        case .distance: "Distance"
-        case .rectangle: "Rectangle"
-        case .ellipse: "Ellipse"
-        case .polygon: "Polygon"
-        case .label: "Label"
-        case .counter: "Counter"
+        case .line: String(localized: "Line", comment: "Annotation kind")
+        case .arrow: String(localized: "Arrow", comment: "Annotation kind")
+        case .distance: String(localized: "Distance", comment: "Annotation kind")
+        case .rectangle: String(localized: "Rectangle", comment: "Annotation kind")
+        case .ellipse: String(localized: "Ellipse", comment: "Annotation kind")
+        case .polygon: String(localized: "Polygon", comment: "Annotation kind")
+        case .label: String(localized: "Label", comment: "Annotation kind: a text label drawn on the image")
+        case .counter: String(localized: "Counter", comment: "Annotation kind")
         }
-        return "\(kindLabel) \(layerIndex + 1)"
+        return String(localized: "\(kindLabel) \(layerIndex + 1)", comment: "Annotation layer title: kind and number, e.g. Arrow 2")
     }
 
     /// Adds or removes one stable analyzer-finding reference.
@@ -994,12 +994,35 @@ extension AnalysisAnnotationColor {
 
     nonisolated var displayName: String {
         switch self {
-        case .palette(let color): color.rawValue.capitalized
+        case .palette(let color): color.localizedDisplayName
         case .custom(let color):
-            String(format: "Custom #%02X%02X%02X (%.0f%%)",
-                   Int(min(1, max(0, color.red)) * 255),
-                   Int(min(1, max(0, color.green)) * 255),
-                   Int(min(1, max(0, color.blue)) * 255), color.opacity * 100)
+            Self.customDisplayName(color)
+        }
+    }
+
+    private nonisolated static func customDisplayName(_ color: AnalysisAnnotationCustomColor) -> String {
+        let hex = String(format: "%02X%02X%02X",
+                         Int(min(1, max(0, color.red)) * 255),
+                         Int(min(1, max(0, color.green)) * 255),
+                         Int(min(1, max(0, color.blue)) * 255))
+        let percent = String(format: "%.0f", color.opacity * 100)
+        return String(localized: "Custom #\(hex) (\(percent)%)", comment: "Custom annotation colour: hex code and opacity")
+    }
+}
+
+extension AnalysisAnnotationPaletteColor {
+    /// Localized colour name for UI and reports (rawValue stays the persisted token).
+    nonisolated var localizedDisplayName: String {
+        switch self {
+        case .yellow: String(localized: "Yellow")
+        case .red: String(localized: "Red")
+        case .green: String(localized: "Green")
+        case .cyan: String(localized: "Cyan")
+        case .blue: String(localized: "Blue")
+        case .orange: String(localized: "Orange")
+        case .purple: String(localized: "Purple")
+        case .white: String(localized: "White")
+        case .black: String(localized: "Black")
         }
     }
 }

@@ -29,12 +29,47 @@ nonisolated struct MetadataHistoryEntry: Codable, Sendable, Identifiable, Equata
     private let newValueSummary: String?
     let valueStorage: MetadataHistoryValueStorage
 
-    var displayName: String { fieldID?.displayName ?? (fieldName == "Title" ? "Headline" : fieldName) }
+    var displayName: String { fieldID?.displayName ?? Self.legacyDisplayName(for: fieldName) }
     var displayOldValue: String? {
-        oldValueSummary ?? Self.displayValue(oldValue, for: fieldID, fieldName: fieldName)
+        oldValueSummary.map(Self.localizedSummary) ?? Self.displayValue(oldValue, for: fieldID, fieldName: fieldName)
     }
     var displayNewValue: String? {
-        newValueSummary ?? Self.displayValue(newValue, for: fieldID, fieldName: fieldName)
+        newValueSummary.map(Self.localizedSummary) ?? Self.displayValue(newValue, for: fieldID, fieldName: fieldName)
+    }
+
+    /// `fieldName` is persisted English data; only its on-screen label is localized.
+    private static func legacyDisplayName(for fieldName: String) -> String {
+        switch fieldName {
+        case "Title": String(localized: "Headline")
+        case "GPS", "GPS Coordinates": String(localized: "GPS Coordinates")
+        case "Rating": String(localized: "Rating")
+        case "Label": String(localized: "Label", comment: "Metadata history field: colour label")
+        case "Capture Date": String(localized: "Capture Date")
+        case "Orientation": String(localized: "Orientation")
+        case "Variables processed": String(localized: "Variables processed")
+        case "Localized Titles": String(localized: "Localized Titles")
+        case "Creator Contact Information": String(localized: "Creator Contact Information")
+        case "Location Created": String(localized: "Location Created")
+        case "Location Shown": String(localized: "Location Shown")
+        default: fieldName
+        }
+    }
+
+    /// Summaries are persisted in English in the sidecar; translate the known shapes for display.
+    private static func localizedSummary(_ summary: String) -> String {
+        if summary == "Present (value hidden)" {
+            return String(localized: "Present (value hidden)")
+        }
+        let parts = summary.split(separator: " ", maxSplits: 1)
+        if parts.count == 2, let count = Int(parts[0]) {
+            switch parts[1] {
+            case "value": return String(localized: "1 value")
+            case "values": return String(localized: "\(count) values")
+            case "characters": return String(localized: "\(count) characters")
+            default: break
+            }
+        }
+        return summary
     }
     var isRestorable: Bool { valueStorage == .exact }
 
@@ -60,7 +95,8 @@ nonisolated struct MetadataHistoryEntry: Codable, Sendable, Identifiable, Equata
         self.eventID = UUID().uuidString
         self.timestamp = timestamp
         self.fieldID = fieldID
-        self.fieldName = fieldID.displayName
+        // Persist the stable English label (audit/legacy data), never the localized UI text.
+        self.fieldName = fieldID.displayNameResource.key
 
         let storage = Self.storage(for: fieldID, oldValue: oldValue, newValue: newValue)
         self.valueStorage = storage
@@ -305,8 +341,8 @@ nonisolated struct MetadataHistoryEntry: Codable, Sendable, Identifiable, Equata
                 IPTCSceneCode.entry(for: $0)?.displayValue ?? $0
             }.joined(separator: ", ")
         case .urgency:
-            if value == "1" { return "1 — Most urgent" }
-            if value == "8" { return "8 — Least urgent" }
+            if value == "1" { return String(localized: "1 — Most urgent") }
+            if value == "8" { return String(localized: "8 — Least urgent") }
             return value
         case .countryCode:
             guard let country = ISO3166Country.all.first(where: { $0.alpha3 == value }) else {
@@ -424,14 +460,14 @@ nonisolated struct MetadataSidecar: Codable, Sendable {
         }
         guard decodedVersion <= Self.currentSchemaVersion else {
             throw EditorialJSONSchemaError.newerSchemaRequiresReadOnly(
-                document: "metadata sidecar",
+                document: String(localized: "metadata sidecar"),
                 found: decodedVersion,
                 supported: Self.currentSchemaVersion
             )
         }
         guard decodedVersion == 1 else {
             throw EditorialJSONSchemaError.unsupportedOlderSchema(
-                document: "metadata sidecar",
+                document: String(localized: "metadata sidecar"),
                 found: decodedVersion,
                 supported: Self.currentSchemaVersion
             )
@@ -538,7 +574,7 @@ nonisolated struct VoiceMemoTranscriptRecord: Codable, Equatable, Sendable {
         }
         guard version == Self.currentSchemaVersion else {
             throw EditorialJSONSchemaError.newerSchemaRequiresReadOnly(
-                document: "voice-memo transcript",
+                document: String(localized: "voice-memo transcript"),
                 found: version,
                 supported: Self.currentSchemaVersion
             )

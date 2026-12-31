@@ -135,7 +135,7 @@ struct MissionEditorPanelView: View {
         }
         .sheet(isPresented: $showingKeywordsQuickListEditor) {
             KeywordListEditor(
-                title: "Keywords Quick List",
+                title: String(localized: "Keywords Quick List"),
                 storeKey: .quick(.keywords)
             )
         }
@@ -157,14 +157,14 @@ struct MissionEditorPanelView: View {
                 service: .personShown,
                 supportsRelatedKeywords: false,
                 supportsTitles: true,
-                searchPrompt: "Search people, titles, categories, or alternate spellings…",
-                emptyTitle: "No Person Names file loaded",
-                emptySubtitle: "Build or import a name tree in Settings → Person Names."
+                searchPrompt: String(localized: "Search people, titles, categories, or alternate spellings…"),
+                emptyTitle: String(localized: "No Person Names file loaded"),
+                emptySubtitle: String(localized: "Build or import a name tree in Settings → Person Names.")
             )
         }
         .sheet(isPresented: $showingPersonShownQuickListEditor) {
             KeywordListEditor(
-                title: "Person Shown Quick List",
+                title: String(localized: "Person Shown Quick List"),
                 storeKey: .quick(.personShown)
             )
         }
@@ -595,7 +595,7 @@ struct MissionEditorPanelView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Text(resolved.exists ? resolved.url.path : "Folder moved or missing: \(rawPath)")
+                Text(resolved.exists ? resolved.url.path : String(localized: "Folder moved or missing: \(rawPath)"))
                     .font(.caption2)
                     .foregroundStyle(resolved.exists ? Color.secondary : Color.orange)
                     .lineLimit(1)
@@ -648,7 +648,7 @@ struct MissionEditorPanelView: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "Link Folder"
+        panel.prompt = String(localized: "Link Folder")
         if panel.runModal() == .OK, let folderURL = panel.url?.standardizedFileURL {
             linkedFolderErrorMessage = nil
             let currentMission = mission
@@ -667,7 +667,7 @@ struct MissionEditorPanelView: View {
                     }
                 } catch {
                     await MainActor.run {
-                        linkedFolderErrorMessage = "Could not link folder: \(error.localizedDescription)"
+                        linkedFolderErrorMessage = String(localized: "Could not link folder: \(error.localizedDescription)")
                     }
                 }
             }
@@ -679,7 +679,7 @@ struct MissionEditorPanelView: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "Relocate"
+        panel.prompt = String(localized: "Relocate")
         if panel.runModal() == .OK, let newURL = panel.url?.standardizedFileURL {
             linkedFolderErrorMessage = nil
             let missionID = mission.id
@@ -695,7 +695,7 @@ struct MissionEditorPanelView: View {
                     }
                 } catch {
                     await MainActor.run {
-                        linkedFolderErrorMessage = "Could not relocate folder: \(error.localizedDescription)"
+                        linkedFolderErrorMessage = String(localized: "Could not relocate folder: \(error.localizedDescription)")
                     }
                 }
             }
@@ -749,17 +749,17 @@ struct MissionEditorPanelView: View {
                             let home = missionTeam(config.homeTeamID, snapshot: config.homeTeamSnapshot)
                             let away = missionTeam(config.awayTeamID, snapshot: config.awayTeamSnapshot)
                             HStack(spacing: 8) {
-                                teamPicker(label: "Home team", selected: home, opponent: away, selection: homeTeamBinding)
+                                teamPicker(label: String(localized: "Home team"), placeholder: String(localized: "Choose home team…"), selected: home, opponent: away, selection: homeTeamBinding)
                                 Text("vs")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                teamPicker(label: "Away team", selected: away, opponent: home, selection: awayTeamBinding)
+                                teamPicker(label: String(localized: "Away team"), placeholder: String(localized: "Choose away team…"), selected: away, opponent: home, selection: awayTeamBinding)
                             }
                             Text("When accepted on ingest, writes `.face_data/match_roster.json` so jersey OCR is ready immediately.")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         } else {
-                            teamPicker(label: "Startlist",
+                            teamPicker(label: String(localized: "Startlist"), placeholder: String(localized: "Choose startlist…"),
                                        selected: missionTeam(config.homeTeamID, snapshot: config.homeTeamSnapshot),
                                        selection: homeTeamBinding)
                             Text("Bib numbers resolve directly to athlete names after ingest.")
@@ -829,7 +829,7 @@ struct MissionEditorPanelView: View {
                         ForEach(Array(mission.contacts.enumerated()), id: \.element.id) { index, entry in
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 6) {
-                                    Text(entry.isEmpty ? "Contact \(index + 1)" : entry.displaySummary)
+                                    Text(entry.isEmpty ? String(localized: "Contact \(index + 1)") : entry.displaySummary)
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
@@ -960,14 +960,14 @@ struct MissionEditorPanelView: View {
                     loadPeopleFromFile()
                 }
                 Spacer()
-                Text("\(previewCount) \(previewCount == 1 ? "person" : "people") detected")
+                Text(previewCount == 1 ? String(localized: "1 person detected") : String(localized: "\(previewCount) people detected"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Button("Cancel") { showImportPeopleSheet = false }
                     .keyboardShortcut(.cancelAction)
                 Button("Add People") {
                     let trimmedCategory = importPeopleCategory.trimmingCharacters(in: .whitespacesAndNewlines)
-                    mutatePrioritizedPeople(actionName: "Import Prioritized People") {
+                    mutatePrioritizedPeople(actionName: String(localized: "Import Prioritized People")) {
                         mission.prioritizedPeople = MissionPeopleListImporter.parse(
                             importPeopleDraft,
                             mergingInto: mission.prioritizedPeople,
@@ -1049,14 +1049,14 @@ struct MissionEditorPanelView: View {
         return teams.first { $0.id == id } ?? (snapshot?.id == id ? snapshot : nil)
     }
 
-    private func teamPicker(label: String, selected: Team?, opponent: Team? = nil, selection: Binding<UUID?>) -> some View {
+    private func teamPicker(label: String, placeholder: String, selected: Team?, opponent: Team? = nil, selection: Binding<UUID?>) -> some View {
         var available = teams
         if let selected, !available.contains(where: { $0.id == selected.id }) { available.append(selected) }
         return TeamPickerField(
             title: label,
             teams: MatchTeamFilter.options(from: available, opponent: opponent, currentID: selected?.id),
             selection: selection,
-            placeholder: "Choose \(label.lowercased())…"
+            placeholder: placeholder
         )
         .frame(maxWidth: .infinity)
     }
@@ -1108,9 +1108,9 @@ struct MissionEditorPanelView: View {
 
         VStack(alignment: .leading, spacing: 4) {
             KeywordsEditorWithDiff(
-                label: "Keywords",
+                label: String(localized: "Keywords"),
                 keywords: $mission.metadata.keywords,
-                placeholder: "Add keyword (comma or Return)…",
+                placeholder: String(localized: "Add keyword (comma or Return)…"),
                 onChange: { keywordNoticeMessage = nil },
                 showPresetSelectionIndicator: true,
                 allowsPresetToggleRemoval: true,
@@ -1128,9 +1128,10 @@ struct MissionEditorPanelView: View {
                 autoHighlightFirstSuggestion: approvedActive && approvedMode != .suggest,
                 onValidationReject: { rejected in
                     let count = rejected.count
-                    let word = count == 1 ? "keyword" : "keywords"
                     let sample = rejected.prefix(3).joined(separator: ", ")
-                    keywordNoticeMessage = "\(count) \(word) not added (not in approved list): \(sample)"
+                    keywordNoticeMessage = count == 1
+                        ? String(localized: "1 keyword not added (not in approved list): \(sample)")
+                        : String(localized: "\(count) keywords not added (not in approved list): \(sample)")
                 },
                 onShowStructuredKeywords: {
                     showingStructuredKeywords = true
@@ -1157,9 +1158,10 @@ struct MissionEditorPanelView: View {
         )
         if !validated.rejected.isEmpty {
             let count = validated.rejected.count
-            let word = count == 1 ? "keyword" : "keywords"
             let sample = validated.rejected.prefix(3).joined(separator: ", ")
-            keywordNoticeMessage = "\(count) \(word) not added (not in approved list): \(sample)"
+            keywordNoticeMessage = count == 1
+                ? String(localized: "1 keyword not added (not in approved list): \(sample)")
+                : String(localized: "\(count) keywords not added (not in approved list): \(sample)")
         } else {
             keywordNoticeMessage = nil
         }
@@ -1210,7 +1212,7 @@ struct MissionEditorPanelView: View {
 
                 if totalPeople > 0 {
                     Button(role: .destructive) {
-                        mutatePrioritizedPeople(actionName: "Clear Prioritized People") {
+                        mutatePrioritizedPeople(actionName: String(localized: "Clear Prioritized People")) {
                             mission.prioritizedPeople.removeAll()
                         }
                     } label: {
@@ -1238,12 +1240,12 @@ struct MissionEditorPanelView: View {
                         currentValues: Set(mission.prioritizedPeople.map(\.name)),
                         allowsMultiple: true,
                         allowsToggleRemoval: true,
-                        appliedBadge: "in mission",
+                        appliedBadge: String(localized: "in mission", comment: "Badge: entry is already in the mission"),
                         onPick: { name in
                             addPersonNameWithOptionalStructuredExpansion(name)
                         },
                         onRemove: { name in
-                            mutatePrioritizedPeople(actionName: "Remove \(name)") {
+                            mutatePrioritizedPeople(actionName: String(localized: "Remove \(name)")) {
                                 mission.prioritizedPeople.removeAll {
                                     $0.name.caseInsensitiveCompare(name) == .orderedSame
                                 }
@@ -1288,12 +1290,12 @@ struct MissionEditorPanelView: View {
                     collapsedCategoryKeys: $collapsedCategoryKeys,
                     expandedCategoryKeys: $expandedCategoryKeys,
                     onRemovePerson: { person in
-                        mutatePrioritizedPeople(actionName: "Remove \(person.name)") {
+                        mutatePrioritizedPeople(actionName: String(localized: "Remove \(person.name)")) {
                             mission.prioritizedPeople.removeAll { $0.id == person.id }
                         }
                     },
                     onRemoveCategory: { bucket in
-                        mutatePrioritizedPeople(actionName: "Remove \(bucket.title)") {
+                        mutatePrioritizedPeople(actionName: String(localized: "Remove \(bucket.title)")) {
                             let ids = Set(bucket.people.map(\.id))
                             mission.prioritizedPeople.removeAll { ids.contains($0.id) }
                         }
@@ -1306,7 +1308,7 @@ struct MissionEditorPanelView: View {
                     if !candidates.isEmpty {
                         TypeaheadTextField(
                             text: $newPersonInput,
-                            placeholder: "Add person or category (e.g. Party, or Name — Role)…",
+                            placeholder: String(localized: "Add person or category (e.g. Party, or Name — Role)…"),
                             isFocused: $personInputFocused,
                             focusKey: "planning.personShown",
                             onSubmit: { submitPersonInput(useHighlightedSuggestion: true) },
@@ -1465,7 +1467,7 @@ struct MissionEditorPanelView: View {
         mission.prioritizedPeople = snapshot.people
         registerPeopleUndo(
             missionID: missionID,
-            actionName: "Undo \(snapshot.label)",
+            actionName: String(localized: "Undo \(snapshot.label)"),
             previousPeople: previousPeople
         )
     }
@@ -1478,7 +1480,7 @@ struct MissionEditorPanelView: View {
         } else if let category = StructuredKeywordService.personShown.categoryActivation(forNameOrLabel: input) {
             addStructuredPersonCategory(category)
         } else {
-            mutatePrioritizedPeople(actionName: "Add \(input)") {
+            mutatePrioritizedPeople(actionName: String(localized: "Add \(input)")) {
                 mission.prioritizedPeople = MissionPeopleListImporter.parse(
                     input,
                     mergingInto: mission.prioritizedPeople
@@ -1489,7 +1491,7 @@ struct MissionEditorPanelView: View {
 
     private func addStructuredPersonCategory(_ category: StructuredKeywordCategoryActivation) {
         guard !category.entries.isEmpty else { return }
-        mutatePrioritizedPeople(actionName: "Add Category \(category.categoryName)") {
+        mutatePrioritizedPeople(actionName: String(localized: "Add Category \(category.categoryName)")) {
             var merged = mission.prioritizedPeople
             for entry in category.entries {
                 let categoryLabel = (entry.parentCategoryName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
@@ -1513,7 +1515,7 @@ struct MissionEditorPanelView: View {
         activation: StructuredKeywordActivation? = nil
     ) {
         let categoryLabel = activation?.categoryKeywords.last
-        mutatePrioritizedPeople(actionName: "Add People") {
+        mutatePrioritizedPeople(actionName: String(localized: "Add People")) {
             // Only store the people (with their category label for grouping) in prioritizedPeople;
             // category/related keywords are applied later when a person is tagged on specific photos.
             mission.prioritizedPeople = MissionPeopleListImporter.mergeStructuredNames(
@@ -1560,7 +1562,7 @@ struct MissionEditorPanelView: View {
             } catch is CancellationError {
                 return
             } catch {
-                keywordNoticeMessage = "Couldn't add to \(type.displayName) Quick List: \(error.localizedDescription)"
+                keywordNoticeMessage = String(localized: "Couldn't add to \(type.displayName) Quick List: \(error.localizedDescription)")
             }
         }
     }
@@ -1568,7 +1570,7 @@ struct MissionEditorPanelView: View {
     private func reverseGeocodeMissionLocation() {
         guard let lat = mission.metadata.latitude,
               let lon = mission.metadata.longitude else {
-            geocodingError = "No GPS coordinates available"
+            geocodingError = String(localized: "No GPS coordinates available")
             return
         }
         geocodingRequestID &+= 1
@@ -1744,7 +1746,7 @@ nonisolated enum MissionPeopleGrouping {
         if !uncategorized.isEmpty {
             result.append(MissionPeopleCategoryBucket(
                 key: "uncategorized",
-                title: "Individual",
+                title: String(localized: "Individual", comment: "Group of people without a category"),
                 isUncategorized: true,
                 people: uncategorized
             ))
@@ -1970,7 +1972,7 @@ struct FolderMissionPeopleQuickEditorPopover: View {
             HStack(spacing: 6) {
                 TypeaheadTextField(
                     text: $inputText,
-                    placeholder: "Add person or category (e.g. Party, or Name — Role)…",
+                    placeholder: String(localized: "Add person or category (e.g. Party, or Name — Role)…"),
                     isFocused: $isFocused,
                     focusKey: "folderQuickMissionPeople",
                     onSubmit: { submitInput() },
@@ -2149,7 +2151,7 @@ struct FolderMissionPeopleQuickEditorPopover: View {
                     liveContext = updated
                     onUpdated(updated)
                 } else {
-                    saveErrorMessage = "Could not save prioritized people to this folder."
+                    saveErrorMessage = String(localized: "Could not save prioritized people to this folder.")
                     people = (liveContext ?? context)?.prioritizedPeople ?? []
                     pendingSavePeople = nil
                     break

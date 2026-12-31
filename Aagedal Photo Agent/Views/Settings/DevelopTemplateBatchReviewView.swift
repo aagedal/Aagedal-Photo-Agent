@@ -35,7 +35,7 @@ final class DevelopTemplateBatchReviewPresentation {
             guard generation == request, !Task.isCancelled else { return }
             templates = result
             if !result.contains(where: { $0.id == selectedTemplateID }) { selectedTemplateID = result.first?.id }
-            if result.isEmpty { message = "No Develop templates found in the authorized local template library." }
+            if result.isEmpty { message = String(localized: "No Develop templates found in the authorized local template library.") }
         } catch {
             guard generation == request, !Task.isCancelled else { return }
             templates = []; selectedTemplateID = nil
@@ -46,7 +46,7 @@ final class DevelopTemplateBatchReviewPresentation {
     func selectPhotos(_ selected: [URL], generation expected: UUID) {
         guard generation == expected, !inputsLocked else { return }
         guard selected.count <= DevelopTemplateBatchIntent.maximumPhotos else {
-            photos = []; message = "Select at most eight photos before preparing a review."
+            photos = []; message = String(localized: "Select at most eight photos before preparing a review.")
             return
         }
         photos = selected; message = nil
@@ -59,8 +59,8 @@ final class DevelopTemplateBatchReviewPresentation {
         // Skip (and report) RAW+JPEG pairs' JPEGs instead of failing the whole batch.
         let paired = DevelopTemplateBatchCaptureService.pairedNonRawPhotos(in: photos)
         let selected = photos.filter { !paired.contains($0) }
-        message = paired.isEmpty ? nil : "Skipped "
-            + paired.map(\.lastPathComponent).joined(separator: ", ") + ". "
+        let skippedNames = paired.map(\.lastPathComponent).joined(separator: ", ")
+        message = paired.isEmpty ? nil : String(localized: "Skipped \(skippedNames).") + " "
             + DevelopTemplateBatchCaptureService.sharedRawSidecarMessage
         guard !selected.isEmpty else { return }
         await model.prepare { try await service.prepare(template: template, photos: selected) }
@@ -142,9 +142,9 @@ struct DevelopTemplateBatchReviewView: View {
             Text("\(evidence.photos.count) photos in captured order")
             ForEach(Array(evidence.photos.enumerated()), id: \.element.requestID) { index, photo in
                 DisclosureGroup {
-                    Text(verbatim: "Source: \(photo.sourceRevision)")
+                    Text("Source: \(photo.sourceRevision)")
                     Text(verbatim: "XMP: \(photo.xmpRevision)")
-                    Text(verbatim: "App metadata: \(photo.appRevision)")
+                    Text("App metadata: \(photo.appRevision)")
                     if let temperature = photo.neutralTemperature, let tint = photo.neutralTint {
                         Text("RAW as-shot neutral: \(temperature) K, tint \(tint)")
                     }
@@ -163,7 +163,7 @@ struct DevelopTemplateBatchReviewView: View {
     private func choosePhotos() {
         let request = presentation.selectionGeneration
         let panel = NSOpenPanel()
-        panel.title = "Choose Photos for Develop Review"
+        panel.title = String(localized: "Choose Photos for Develop Review")
         panel.canChooseDirectories = false; panel.canChooseFiles = true
         panel.allowsMultipleSelection = true; panel.resolvesAliases = false
         let completion: (NSApplication.ModalResponse) -> Void = { response in

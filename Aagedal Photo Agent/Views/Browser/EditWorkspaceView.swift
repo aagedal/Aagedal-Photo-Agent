@@ -40,11 +40,11 @@ private struct DevelopVersionDialogsModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert(
-                dialogs.nameAction?.title ?? "Develop Version",
+                dialogs.nameAction?.title ?? String(localized: "Develop Version"),
                 isPresented: nameActionPresented
             ) {
                 TextField("Version name", text: $dialogs.nameDraft)
-                Button(dialogs.nameAction?.actionLabel ?? "Save") {
+                Button(dialogs.nameAction?.actionLabel ?? String(localized: "Save")) {
                     performNameAction()
                 }
                 .disabled(dialogs.nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -792,7 +792,7 @@ struct EditWorkspaceView: View {
     }
 
     private var activeDevelopVersionLabel: String {
-        activeNamedDevelopVersion?.name ?? "Main Edit"
+        activeNamedDevelopVersion?.name ?? String(localized: "Main Edit")
     }
 
     private var developVersionStatusColor: Color {
@@ -837,7 +837,7 @@ struct EditWorkspaceView: View {
                 // path so it is undoable and reaches the sidecar (or active named version). The
                 // commit publishes it to the ImageFile and drops the cached edited renders —
                 // the RAW decode itself is HDR-state independent (always full EDR headroom).
-                updateCameraRaw(actionName: "HDR") { cameraRaw in
+                updateCameraRaw(actionName: String(localized: "HDR")) { cameraRaw in
                     cameraRaw.hdrEditMode = newValue ? 1 : 0
                 }
                 commitEditAdjustments()
@@ -1304,12 +1304,12 @@ struct EditWorkspaceView: View {
                 toggleHDRMode()
             case .applyDevelopTemplate(let template):
                 guard canMutateSingleImageDevelop || browserViewModel.selectedImageIDs.count == 1 else { return }
-                performWhenSelectedImageReady("Template") { applyDevelopTemplate(template) }
+                performWhenSelectedImageReady(String(localized: "Template")) { applyDevelopTemplate(template) }
             case .autoDraftSelected(let options):
                 guard canMutateSingleImageDevelop || browserViewModel.selectedImageIDs.count == 1 else { return }
                 var resolvedOptions = options
                 resolvedOptions.useFaceDetection = autoDraftUseFaceDetection
-                performWhenSelectedImageReady("Auto Draft") {
+                performWhenSelectedImageReady(String(localized: "Auto Draft")) {
                     guard canRunAutoDraft else { return }
                     runAutoDevelopDraft(options: resolvedOptions)
                 }
@@ -1431,7 +1431,7 @@ struct EditWorkspaceView: View {
                 Button("OK") { aiMaskSelection.clearError() }
             }
         } message: {
-            Text(aiMaskError ?? "The mask could not be generated.")
+            Text(aiMaskError ?? String(localized: "The mask could not be generated."))
         }
         .alert(
             "Color Transform",
@@ -1442,7 +1442,7 @@ struct EditWorkspaceView: View {
         ) {
             Button("OK") { colorLUTImport.dismissError() }
         } message: {
-            Text(colorLUTImport.errorMessage ?? "The color transform could not be loaded.")
+            Text(colorLUTImport.errorMessage ?? String(localized: "The color transform could not be loaded."))
         }
         .alert("Rename Layer", isPresented: layerRenamePresented) {
             TextField("Layer name", text: layerNameDraftBinding)
@@ -1680,7 +1680,7 @@ struct EditWorkspaceView: View {
                                             },
                                             onCommit: {
                                                 if let finalGeo = layerGeometryInteraction.consumeLinearGradientGeometry() {
-                                                    updateCameraRaw(actionName: "Move Gradient Mask") { cameraRaw in
+                                                    updateCameraRaw(actionName: String(localized: "Move Gradient Mask")) { cameraRaw in
                                                         guard let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == shapeID }) else { return }
                                                         cameraRaw.localAdjustments?[idx].linearGradient = finalGeo
                                                     }
@@ -1715,7 +1715,7 @@ struct EditWorkspaceView: View {
                                             },
                                             onCommit: {
                                                 if let finalGeo = layerGeometryInteraction.consumeMaskGeometry() {
-                                                    updateCameraRaw(actionName: "Move Mask") { cameraRaw in
+                                                    updateCameraRaw(actionName: String(localized: "Move Mask")) { cameraRaw in
                                                         guard let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == shapeID }) else { return }
                                                         cameraRaw.localAdjustments?[idx].geometry = finalGeo
                                                     }
@@ -1763,7 +1763,7 @@ struct EditWorkspaceView: View {
                                         },
                                         onCommit: {
                                             if let finalGeo = layerGeometryInteraction.consumeWatermarkGeometry() {
-                                                updateCameraRaw(actionName: "Move Watermark") { cameraRaw in
+                                                updateCameraRaw(actionName: String(localized: "Move Watermark")) { cameraRaw in
                                                     guard let idx = cameraRaw.watermarkLayers?.firstIndex(where: { $0.id == watermarkID }) else { return }
                                                     cameraRaw.watermarkLayers?[idx].geometry = finalGeo
                                                 }
@@ -1868,7 +1868,7 @@ struct EditWorkspaceView: View {
                                         },
                                         onCommit: {
                                             if let finalGeo = layerGeometryInteraction.consumeLinearGradientGeometry() {
-                                                updateCameraRaw(actionName: "Move Gradient Mask") { cameraRaw in
+                                                updateCameraRaw(actionName: String(localized: "Move Gradient Mask")) { cameraRaw in
                                                     guard let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == shapeID }) else { return }
                                                     cameraRaw.localAdjustments?[idx].linearGradient = finalGeo
                                                 }
@@ -1906,7 +1906,7 @@ struct EditWorkspaceView: View {
                                         onCommit: {
                                             // Commit final geometry to ViewModel
                                             if let finalGeo = layerGeometryInteraction.consumeMaskGeometry() {
-                                                updateCameraRaw(actionName: "Move Mask") { cameraRaw in
+                                                updateCameraRaw(actionName: String(localized: "Move Mask")) { cameraRaw in
                                                     guard let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == shapeID }) else { return }
                                                     cameraRaw.localAdjustments?[idx].geometry = finalGeo
                                                 }
@@ -1950,7 +1950,7 @@ struct EditWorkspaceView: View {
                                     },
                                     onCommit: {
                                         if let finalGeo = layerGeometryInteraction.consumeWatermarkGeometry() {
-                                            updateCameraRaw(actionName: "Move Watermark") { cameraRaw in
+                                            updateCameraRaw(actionName: String(localized: "Move Watermark")) { cameraRaw in
                                                 guard let idx = cameraRaw.watermarkLayers?.firstIndex(where: { $0.id == watermarkID }) else { return }
                                                 cameraRaw.watermarkLayers?[idx].geometry = finalGeo
                                             }
@@ -2371,7 +2371,7 @@ struct EditWorkspaceView: View {
                                 // One undoable, named-version-aware crop mutation like every
                                 // other Develop crop change.
                                 guard let embeddedCrop = metadataViewModel.embeddedCropForImport else { return }
-                                updateCameraRaw(actionName: "Import Crop") { cameraRaw in
+                                updateCameraRaw(actionName: String(localized: "Import Crop")) { cameraRaw in
                                     cameraRaw.crop = embeddedCrop
                                 }
                                 if !showCropControls {
@@ -2630,12 +2630,10 @@ struct EditWorkspaceView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .help(
-                    "Created \(activeVersion.createdAt.formatted(date: .abbreviated, time: .shortened)); "
-                        + "updated \(activeVersion.updatedAt.formatted(date: .abbreviated, time: .shortened))"
+                    "Created \(activeVersion.createdAt.formatted(date: .abbreviated, time: .shortened)); updated \(activeVersion.updatedAt.formatted(date: .abbreviated, time: .shortened))"
                 )
                 Text(
-                    "Created \(activeVersion.createdAt.formatted(date: .abbreviated, time: .omitted))"
-                        + " • Updated \(activeVersion.updatedAt.formatted(date: .abbreviated, time: .shortened))"
+                    "Created \(activeVersion.createdAt.formatted(date: .abbreviated, time: .omitted)) • Updated \(activeVersion.updatedAt.formatted(date: .abbreviated, time: .shortened))"
                 )
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
@@ -2736,8 +2734,8 @@ struct EditWorkspaceView: View {
     private func restorableDevelopBackupActions(for url: URL, backup: URL) -> some View {
         let date = (try? backup.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         return VStack(alignment: .leading, spacing: 4) {
-            Label(date.map { "A Develop edit from \($0.formatted(date: .abbreviated, time: .shortened)) wasn't saved, but a backup is kept." }
-                    ?? "An earlier Develop edit wasn't saved, but a backup is kept.",
+            Label(date.map { String(localized: "A Develop edit from \($0.formatted(date: .abbreviated, time: .shortened)) wasn't saved, but a backup is kept.") }
+                    ?? String(localized: "An earlier Develop edit wasn't saved, but a backup is kept."),
                   systemImage: "clock.arrow.circlepath")
                 .font(.caption2)
                 .foregroundStyle(.orange)
@@ -2787,7 +2785,7 @@ struct EditWorkspaceView: View {
             refreshRestorableDevelopBackup()
             return
         }
-        updateCameraRaw(actionName: "Restore Backup") { $0 = settings ?? CameraRawSettings() }
+        updateCameraRaw(actionName: String(localized: "Restore Backup")) { $0 = settings ?? CameraRawSettings() }
         restorableDevelopBackup = nil
         // Same write as Reset All: the restored record replaces the whole crs block, including
         // a JPEG's embedded one.
@@ -2832,15 +2830,15 @@ struct EditWorkspaceView: View {
         let suffix: String
         let diagnostics = developVersionDiagnostics(for: version, watermarkData: watermarkData)
         if diagnostics.contains(where: { $0.status == .missing }) {
-            suffix = " • Missing Watermark"
+            suffix = " • " + String(localized: "Missing Watermark")
         } else if diagnostics.contains(where: { $0.status == .changed }) {
-            suffix = " • Changed Watermark"
+            suffix = " • " + String(localized: "Changed Watermark")
         } else if diagnostics.contains(where: { $0.status == .unsupported }) {
-            suffix = " • Unsupported Dependency"
+            suffix = " • " + String(localized: "Unsupported Dependency")
         } else {
             suffix = ""
         }
-        return version.name + (isDefault ? " (Default)" : "") + suffix
+        return (isDefault ? String(localized: "\(version.name) (Default)") : version.name) + suffix
     }
 
     private func developVersionMenuIcon(
@@ -2864,16 +2862,16 @@ struct EditWorkspaceView: View {
         let unsupported = diagnostics.filter { $0.status == .unsupported }.count
         var parts: [String] = []
         if missing > 0 {
-            parts.append("\(missing) watermark\(missing == 1 ? " is" : "s are") missing")
+            parts.append(missing == 1 ? String(localized: "1 watermark is missing") : String(localized: "\(missing) watermarks are missing"))
         }
         if changed > 0 {
-            parts.append("\(changed) watermark\(changed == 1 ? " has" : "s have") changed")
+            parts.append(changed == 1 ? String(localized: "1 watermark has changed") : String(localized: "\(changed) watermarks have changed"))
         }
         if unsupported > 0 {
-            parts.append("\(unsupported) dependenc\(unsupported == 1 ? "y is" : "ies are") unsupported")
+            parts.append(unsupported == 1 ? String(localized: "1 dependency is unsupported") : String(localized: "\(unsupported) dependencies are unsupported"))
         }
         guard !parts.isEmpty else { return nil }
-        return parts.joined(separator: "; ") + ". Rendering may not match the saved version."
+        return parts.joined(separator: "; ") + ". " + String(localized: "Rendering may not match the saved version.")
     }
 
     private var cropInspectorControls: some View {
@@ -2943,7 +2941,7 @@ struct EditWorkspaceView: View {
                     // The slider's AppKit view consumes mouse-downs, so a SwiftUI tap gesture
                     // never sees the double-click; the slider reports it through onReset.
                     onReset: resetCropZoom,
-                    label: "Preview Zoom",
+                    label: String(localized: "Preview Zoom"),
                     valueText: { "\(Int(($0 * 100).rounded()))%" }
                 )
                 .frame(height: 20)
@@ -3000,7 +2998,7 @@ struct EditWorkspaceView: View {
                     resetCropAngle()
                     commitEditAdjustments()
                 },
-                label: "Straighten",
+                label: String(localized: "Straighten"),
                 valueText: { signedDoubleString($0, precision: 1) + "°" }
             )
             .frame(width: 130, height: 20)
@@ -3158,7 +3156,7 @@ struct EditWorkspaceView: View {
 
     private var cropRotationSliderRow: some View {
         sliderRow(
-            "Straighten",
+            String(localized: "Straighten"),
             value: cropAngleBinding,
             range: -45...45,
             step: 0.01,
@@ -3394,8 +3392,8 @@ struct EditWorkspaceView: View {
               let imageURL = selectedImageURL else { return "" }
 
         let primarySummary = primaryDevelopSettings?.hasEffectiveEdits == true
-            ? "Develop adjustments"
-            : "No adjustments"
+            ? String(localized: "Develop adjustments")
+            : String(localized: "No adjustments")
         let availableWatermarkIDs = Set(watermarkStore.allAssets().map(\.id))
         let diagnostics = version.snapshot.dependencyDiagnostics { id in
             guard availableWatermarkIDs.contains(id) else { return nil }
@@ -3404,9 +3402,11 @@ struct EditWorkspaceView: View {
         let unresolved = diagnostics.filter { $0.status != .resolved }.count
         let dependencyWarning = unresolved == 0
             ? ""
-            : " Warning: \(unresolved) external dependency \(unresolved == 1 ? "is" : "are") missing or changed."
+            : " " + (unresolved == 1
+                ? String(localized: "Warning: 1 external dependency is missing or changed.")
+                : String(localized: "Warning: \(unresolved) external dependency are missing or changed."))
 
-        return "\(version.name) (\(version.summary)) will replace the main edit (\(primarySummary)) of \(imageURL.lastPathComponent). The current main edit is kept first as a dated version, and the result is checked after saving. Other apps see only the main edit.\(dependencyWarning)"
+        return String(localized: "\(version.name) (\(version.summary)) will replace the main edit (\(primarySummary)) of \(imageURL.lastPathComponent). The current main edit is kept first as a dated version, and the result is checked after saving. Other apps see only the main edit.") + dependencyWarning
     }
 
     private func promoteDevelopVersion(id: UUID) {
@@ -3421,8 +3421,8 @@ struct EditWorkspaceView: View {
         closeDevelopComparison()
         developVersionSession.cancelSave()
 
-        let versionName = candidate.versions.first(where: { $0.id == id })?.name ?? "Named version"
-        let recoveryName = "Main edit before promotion — \(Date().formatted(date: .abbreviated, time: .shortened))"
+        let versionName = candidate.versions.first(where: { $0.id == id })?.name ?? String(localized: "Named version")
+        let recoveryName = String(localized: "Main edit before promotion — \(Date().formatted(date: .abbreviated, time: .shortened))")
         let preparation: DevelopVersionPromotionPreparation
         do {
             preparation = try candidate.preparePromotion(
@@ -3462,7 +3462,7 @@ struct EditWorkspaceView: View {
                     xmpSnapshot: result.xmpSnapshot,
                     for: imageURL
                 )
-                showCopyPasteFeedback("\(versionName) is now the main edit")
+                showCopyPasteFeedback(String(localized: "\(versionName) is now the main edit"))
             } catch is CancellationError {
                 return
             } catch {
@@ -3635,7 +3635,7 @@ struct EditWorkspaceView: View {
         schedulePrimaryMetadataCommit(mode: .writeToXMPSidecar)
         guard !metadataViewModel.hasUncapturedPrimaryDevelopEdits(mode: .writeToXMPSidecar) else {
             throw PrimaryDevelopWriteError(message: metadataViewModel.saveError
-                ?? "Couldn't hold on to your latest adjustment. Keep this photo open and try again.")
+                ?? String(localized: "Couldn't hold on to your latest adjustment. Keep this photo open and try again."))
         }
     }
 
@@ -5446,7 +5446,7 @@ struct EditWorkspaceView: View {
     ) -> (name: String, settings: CameraRawSettings?)? {
         switch target {
         case .primary:
-            return ("Main Edit", primaryDevelopSettings)
+            return (String(localized: "Main Edit"), primaryDevelopSettings)
         case let .named(id):
             guard let version = developVersionCatalog?.versions.first(where: { $0.id == id }) else {
                 return nil
@@ -5554,7 +5554,7 @@ struct EditWorkspaceView: View {
     private func commitEditAdjustments() -> Bool {
         if isMultiImageDevelopEdit {
             let patch = pendingMultiSelectPatch
-            let actionName = pendingMultiSelectActionName ?? DevelopUndoActionName.current ?? "Global Adjustment"
+            let actionName = pendingMultiSelectActionName ?? DevelopUndoActionName.current ?? String(localized: "Global Adjustment")
             pendingMultiSelectPatch = DevelopMultiSelectGlobalPatch()
             pendingMultiSelectActionName = nil
             guard !patch.isEmpty else { return false }
@@ -5736,7 +5736,7 @@ struct EditWorkspaceView: View {
             before: oldSettings,
             after: newSettings,
             editsNamedVersion: editsNamedVersion,
-            actionName: actionName ?? DevelopUndoActionName.current ?? "Adjustment",
+            actionName: actionName ?? DevelopUndoActionName.current ?? String(localized: "Adjustment"),
             coalescesWithPrevious: EditSliderDoubleClickReset.isActive
         ) { settings, restoresNamedVersion in
             metadataViewModel.editingMetadata.cameraRaw = settings
@@ -5837,7 +5837,7 @@ struct EditWorkspaceView: View {
         Binding(
             get: { activeCameraRaw?.toneCurve },
             set: { newValue in
-                updateCameraRaw(actionName: "Tone Curve") { cameraRaw in
+                updateCameraRaw(actionName: String(localized: "Tone Curve")) { cameraRaw in
                     cameraRaw.toneCurve = newValue
                 }
             }
@@ -5848,8 +5848,8 @@ struct EditWorkspaceView: View {
         Binding(
             get: { activeCameraRaw?.rawDecodeProfile },
             set: { newValue in
-                let label = newValue?.title ?? "Default (\(settingsViewModel.rawDecodeProfile.title))"
-                updateCameraRaw(actionName: "RAW Decode: \(label)") { cameraRaw in
+                let label = newValue?.title ?? String(localized: "Default (\(settingsViewModel.rawDecodeProfile.title))")
+                updateCameraRaw(actionName: String(localized: "RAW Decode: \(label)")) { cameraRaw in
                     cameraRaw.rawDecodeProfile = newValue
                 }
                 commitEditAdjustments()
@@ -5886,7 +5886,7 @@ struct EditWorkspaceView: View {
                 )
             },
             set: { newValue in
-                updateCameraRaw(actionName: "Anonymizer") { cameraRaw in
+                updateCameraRaw(actionName: String(localized: "Anonymizer")) { cameraRaw in
                     AnonymizerToggleBehavior.setEnabled(
                         newValue,
                         settings: &cameraRaw.anonymizer
@@ -5901,7 +5901,7 @@ struct EditWorkspaceView: View {
         Binding(
             get: { activeCameraRaw?.anonymizer?.blackOut ?? false },
             set: { newValue in
-                updateCameraRaw(actionName: "Black Out") { cameraRaw in
+                updateCameraRaw(actionName: String(localized: "Black Out")) { cameraRaw in
                     if newValue {
                         if cameraRaw.anonymizer == nil { cameraRaw.anonymizer = .redactDefaults() }
                         cameraRaw.anonymizer?.blackOut = true
@@ -5952,7 +5952,7 @@ struct EditWorkspaceView: View {
     @ViewBuilder
     private var kelvinTemperatureSliderRow: some View {
         EditSliderRow(
-            label: "Temperature (K)",
+            label: String(localized: "Temperature (K)"),
             value: whiteBalanceTemperatureLogBinding,
             range: 0...1,
             step: 0,
@@ -5984,7 +5984,7 @@ struct EditWorkspaceView: View {
                 commitEditAdjustments()
             },
             showReset: activeCameraRaw?.temperature != nil,
-            resetHelp: "Reset to \(Int(asShotTemperatureKelvin))K"
+            resetHelp: String(localized: "Reset to \(Int(asShotTemperatureKelvin))K")
         )
     }
 
@@ -6006,17 +6006,17 @@ struct EditWorkspaceView: View {
     /// Names the user's current Auto Draft shortcut; it is remappable, so never hard-code it.
     private var autoDraftHelp: String {
         guard let chord = KeyboardShortcutProfileRegistry.shared.selectedProfile.chord(for: .autoDraft) else {
-            return "Auto Draft — face-aware exposure, tone, white balance, and color"
+            return String(localized: "Auto Draft — face-aware exposure, tone, white balance, and color")
         }
-        return "Auto Draft (\(chord.displayName)) — face-aware exposure, tone, white balance, and color"
+        return String(localized: "Auto Draft (\(chord.displayName)) — face-aware exposure, tone, white balance, and color")
     }
 
     /// Names the user's current Toggle HDR shortcut; it is remappable, so never hard-code it.
     private var hdrToggleHelp: String {
         guard let chord = KeyboardShortcutProfileRegistry.shared.selectedProfile.chord(for: .toggleHDR) else {
-            return "Toggle HDR mode"
+            return String(localized: "Toggle HDR mode")
         }
-        return "Toggle HDR mode (\(chord.displayName))"
+        return String(localized: "Toggle HDR mode (\(chord.displayName))")
     }
 
     private func resetWhiteBalanceTemperature() {
@@ -6111,7 +6111,7 @@ struct EditWorkspaceView: View {
         if isActive && !isCropEnabled {
             // Showing controls — enable crop if not already active
             resetCropZoom()
-            updateCameraRaw(actionName: "Crop") { cameraRaw in
+            updateCameraRaw(actionName: String(localized: "Crop")) { cameraRaw in
                 _ = cropSession.enableCropIfNeeded(in: &cameraRaw)
             }
             if cropAspectRatio != .free {
@@ -6165,7 +6165,7 @@ struct EditWorkspaceView: View {
                 // stacking a second one that leaves a re-enable on the undo stack.
                 persistenceSession.undo()
             } else {
-                updateCameraRaw(actionName: "Cancel Crop") { cameraRaw in
+                updateCameraRaw(actionName: String(localized: "Cancel Crop")) { cameraRaw in
                     cameraRaw.crop = entry.crop
                 }
                 commitEditAdjustments()
@@ -6176,7 +6176,7 @@ struct EditWorkspaceView: View {
     }
 
     private func resetCrop() {
-        updateCameraRaw(actionName: "Reset Crop") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Reset Crop")) { cameraRaw in
             _ = cropSession.resetCrop(in: &cameraRaw)
         }
         commitEditAdjustments()
@@ -6212,7 +6212,7 @@ struct EditWorkspaceView: View {
     }
 
     private func updateCrop(_ crop: NormalizedCropRegion, commit: Bool) {
-        updateCameraRaw(actionName: "Crop") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Crop")) { cameraRaw in
             _ = cropSession.updateCrop(
                 crop,
                 sourceAspectRatio: sourceAspectRatio,
@@ -6230,7 +6230,7 @@ struct EditWorkspaceView: View {
     /// the crop) are applied in one mutation, so one Undo restores both.
     private func applyCropDrag(region: NormalizedCropRegion?, angle: Double?) {
         guard region != nil || angle != nil else { return }
-        updateCameraRaw(actionName: angle != nil ? "Straighten" : "Crop") { cameraRaw in
+        updateCameraRaw(actionName: angle != nil ? String(localized: "Straighten") : String(localized: "Crop")) { cameraRaw in
             if let region {
                 _ = cropSession.updateCrop(
                     region,
@@ -6253,7 +6253,7 @@ struct EditWorkspaceView: View {
     }
 
     private func updateCropAngle(_ angle: Double, commit: Bool) {
-        updateCameraRaw(actionName: "Straighten") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Straighten")) { cameraRaw in
             _ = cropSession.updateCropAngle(
                 angle,
                 sourceAspectRatio: sourceAspectRatio,
@@ -6401,7 +6401,7 @@ struct EditWorkspaceView: View {
 
             if usesIncrementalWhiteBalance {
                 sliderRow(
-                    "WB Temp",
+                    String(localized: "WB Temp"),
                     value: whiteBalanceTemperatureBinding,
                     range: DevelopWhiteBalanceSessionCoordinator.incrementalTemperatureRange,
                     step: 1,
@@ -6431,7 +6431,7 @@ struct EditWorkspaceView: View {
             }
 
             sliderRow(
-                "Tint",
+                String(localized: "Tint"),
                 value: whiteBalanceTintBinding,
                 range: -150...150,
                 step: 1,
@@ -6457,13 +6457,13 @@ struct EditWorkspaceView: View {
                     : activeCameraRaw?.tint != nil
             )
 
-            sliderRow("Saturation", value: toneSliderBinding(\.saturation), range: -100...100, step: 1, gradientColors: [.gray, .red], formatter: signedIntString, visibility: .saturation, settingsMutator: { $0.saturation = Int($1.rounded()) }, onReset: {
+            sliderRow(String(localized: "Saturation"), value: toneSliderBinding(\.saturation), range: -100...100, step: 1, gradientColors: [.gray, .red], formatter: signedIntString, visibility: .saturation, settingsMutator: { $0.saturation = Int($1.rounded()) }, onReset: {
                 toneSliderBinding(\.saturation).wrappedValue = 0
             })
-            sliderRow("Vibrance", value: toneSliderBinding(\.vibrance), range: -100...100, step: 1, gradientColors: [.gray, .orange], formatter: signedIntString, visibility: .vibrance, settingsMutator: { $0.vibrance = Int($1.rounded()) }, onReset: {
+            sliderRow(String(localized: "Vibrance"), value: toneSliderBinding(\.vibrance), range: -100...100, step: 1, gradientColors: [.gray, .orange], formatter: signedIntString, visibility: .vibrance, settingsMutator: { $0.vibrance = Int($1.rounded()) }, onReset: {
                 toneSliderBinding(\.vibrance).wrappedValue = 0
             })
-            sliderRow("Density", value: toneSliderBinding(\.globalDensity), range: -100...100, step: 1, gradientColors: [.white, .black], formatter: signedIntString, visibility: .density, settingsMutator: { $0.globalDensity = Int($1.rounded()) }, onReset: {
+            sliderRow(String(localized: "Density"), value: toneSliderBinding(\.globalDensity), range: -100...100, step: 1, gradientColors: [.white, .black], formatter: signedIntString, visibility: .density, settingsMutator: { $0.globalDensity = Int($1.rounded()) }, onReset: {
                 toneSliderBinding(\.globalDensity).wrappedValue = 0
             })
         }
@@ -6477,7 +6477,7 @@ struct EditWorkspaceView: View {
             Divider()
 
             sliderRow(
-                "Exposure",
+                String(localized: "Exposure"),
                 value: exposureBinding,
                 range: -5...5,
                 step: 0.01,
@@ -6488,23 +6488,23 @@ struct EditWorkspaceView: View {
                 }
             )
 
-            sliderRow("Contrast", value: toneSliderBinding(\.contrast2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .contrast, settingsMutator: { $0.contrast2012 = Int($1.rounded()) }, onReset: {
+            sliderRow(String(localized: "Contrast"), value: toneSliderBinding(\.contrast2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .contrast, settingsMutator: { $0.contrast2012 = Int($1.rounded()) }, onReset: {
                 toneSliderBinding(\.contrast2012).wrappedValue = 0
             })
-            sliderRow("Highlights", value: toneSliderBinding(\.highlights2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .highlights, settingsMutator: { $0.highlights2012 = Int($1.rounded()) }, onReset: {
+            sliderRow(String(localized: "Highlights"), value: toneSliderBinding(\.highlights2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .highlights, settingsMutator: { $0.highlights2012 = Int($1.rounded()) }, onReset: {
                 toneSliderBinding(\.highlights2012).wrappedValue = 0
             })
-            sliderRow("Shadows", value: toneSliderBinding(\.shadows2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .shadows, settingsMutator: { $0.shadows2012 = Int($1.rounded()) }, onReset: {
+            sliderRow(String(localized: "Shadows"), value: toneSliderBinding(\.shadows2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .shadows, settingsMutator: { $0.shadows2012 = Int($1.rounded()) }, onReset: {
                 toneSliderBinding(\.shadows2012).wrappedValue = 0
             })
-            sliderRow("Whites", value: toneSliderBinding(\.whites2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .whites, settingsMutator: { $0.whites2012 = Int($1.rounded()) }, onReset: {
+            sliderRow(String(localized: "Whites"), value: toneSliderBinding(\.whites2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .whites, settingsMutator: { $0.whites2012 = Int($1.rounded()) }, onReset: {
                 toneSliderBinding(\.whites2012).wrappedValue = 0
             })
-            sliderRow("Blacks", value: toneSliderBinding(\.blacks2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .blacks, settingsMutator: { $0.blacks2012 = Int($1.rounded()) }, onReset: {
+            sliderRow(String(localized: "Blacks"), value: toneSliderBinding(\.blacks2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .blacks, settingsMutator: { $0.blacks2012 = Int($1.rounded()) }, onReset: {
                 toneSliderBinding(\.blacks2012).wrappedValue = 0
             })
             sliderRow(
-                "Highlight Recovery",
+                String(localized: "Highlight Recovery"),
                 value: toneSliderBinding(\.highlightReconstruction),
                 range: 0...100,
                 step: 1,
@@ -6526,17 +6526,17 @@ struct EditWorkspaceView: View {
         if settingsViewModel.isDevelopSliderGroupVisible(.detail) {
             VStack(alignment: .leading, spacing: 4) {
                 // ── Detail ──
-                sectionHeader("Detail", isMuted: sectionMuteBinding(.detail), hasAdjustments: hasDetailAdjustments, onReset: resetDetailAdjustments)
+                sectionHeader(String(localized: "Detail"), isMuted: sectionMuteBinding(.detail), hasAdjustments: hasDetailAdjustments, onReset: resetDetailAdjustments)
                     .padding(.top, 2)
                 Divider()
 
-                sliderRow("Sharpness", value: toneSliderBinding(\.sharpness), range: 0...150, step: 1, formatter: { "\(Int($0.rounded()))" }, visibility: .sharpness, settingsMutator: { $0.sharpness = Int($1.rounded()) }, onReset: {
+                sliderRow(String(localized: "Sharpness"), value: toneSliderBinding(\.sharpness), range: 0...150, step: 1, formatter: { "\(Int($0.rounded()))" }, visibility: .sharpness, settingsMutator: { $0.sharpness = Int($1.rounded()) }, onReset: {
                     toneSliderBinding(\.sharpness).wrappedValue = 0
                 })
-                sliderRow("Clarity", value: toneSliderBinding(\.clarity2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .clarity, settingsMutator: { $0.clarity2012 = Int($1.rounded()) }, onReset: {
+                sliderRow(String(localized: "Clarity"), value: toneSliderBinding(\.clarity2012), range: -100...100, step: 1, formatter: signedIntString, visibility: .clarity, settingsMutator: { $0.clarity2012 = Int($1.rounded()) }, onReset: {
                     toneSliderBinding(\.clarity2012).wrappedValue = 0
                 })
-                sliderRow("Dehaze", value: toneSliderBinding(\.dehaze), range: -100...100, step: 1, formatter: signedIntString, visibility: .dehaze, settingsMutator: { $0.dehaze = Int($1.rounded()) }, onReset: {
+                sliderRow(String(localized: "Dehaze"), value: toneSliderBinding(\.dehaze), range: -100...100, step: 1, formatter: signedIntString, visibility: .dehaze, settingsMutator: { $0.dehaze = Int($1.rounded()) }, onReset: {
                     toneSliderBinding(\.dehaze).wrappedValue = 0
                 })
             }
@@ -6580,7 +6580,7 @@ struct EditWorkspaceView: View {
         if settingsViewModel.isDevelopSliderVisible(.hsl) {
             VStack(alignment: .leading, spacing: 4) {
                 // ── Hue / Saturation / Density ──
-                sectionHeader("Hue / Saturation / Density", isMuted: sectionMuteBinding(.hsl), hasAdjustments: hasHSLAdjustments, onReset: resetHSLAdjustments)
+                sectionHeader(String(localized: "Hue / Saturation / Density"), isMuted: sectionMuteBinding(.hsl), hasAdjustments: hasHSLAdjustments, onReset: resetHSLAdjustments)
                     .padding(.top, 2)
                 Divider()
 
@@ -6614,7 +6614,7 @@ struct EditWorkspaceView: View {
             VStack(alignment: .leading, spacing: 4) {
                 // ── Film Emulation ──
                 sectionHeader(
-                    "Film Emulation",
+                    String(localized: "Film Emulation"),
                     isMuted: sectionMuteBinding(.film),
                     hasAdjustments: hasFilmAdjustments,
                     onReset: resetFilmAdjustments
@@ -6623,7 +6623,7 @@ struct EditWorkspaceView: View {
                 Divider()
 
                 sliderRow(
-                    "Film Grain",
+                    String(localized: "Film Grain"),
                     value: filmSliderBinding(\.grain),
                     range: 0...100,
                     step: 1,
@@ -6633,7 +6633,7 @@ struct EditWorkspaceView: View {
                     onReset: { filmSliderBinding(\.grain).wrappedValue = 0 }
                 )
                 sliderRow(
-                    "Grain Size",
+                    String(localized: "Grain Size"),
                     value: filmGrainCoarsenessBinding,
                     range: 0...100,
                     step: 1,
@@ -6645,7 +6645,7 @@ struct EditWorkspaceView: View {
                 )
                 .disabled((activeCameraRaw?.filmEmulation?.grain ?? 0) <= 0)
                 sliderRow(
-                    "Halation",
+                    String(localized: "Halation"),
                     value: filmSliderBinding(\.halation),
                     range: 0...100,
                     step: 1,
@@ -6655,7 +6655,7 @@ struct EditWorkspaceView: View {
                     onReset: { filmSliderBinding(\.halation).wrappedValue = 0 }
                 )
                 sliderRow(
-                    "Bloom",
+                    String(localized: "Bloom"),
                     value: filmSliderBinding(\.bloom),
                     range: 0...100,
                     step: 1,
@@ -6665,7 +6665,7 @@ struct EditWorkspaceView: View {
                     onReset: { filmSliderBinding(\.bloom).wrappedValue = 0 }
                 )
                 sliderRow(
-                    "Vignette",
+                    String(localized: "Vignette"),
                     value: filmSliderBinding(\.vignette, range: -100...100),
                     range: -100...100,
                     step: 1,
@@ -6675,7 +6675,7 @@ struct EditWorkspaceView: View {
                     onReset: { filmSliderBinding(\.vignette, range: -100...100).wrappedValue = 0 }
                 )
                 sliderRow(
-                    "Edge Blur",
+                    String(localized: "Edge Blur"),
                     value: filmSliderBinding(\.edgeBlur),
                     range: 0...100,
                     step: 1,
@@ -6761,7 +6761,7 @@ struct EditWorkspaceView: View {
         Binding(
             get: { redactParameters(access).blurAfterMosaic },
             set: { newValue in
-                updateCameraRaw(actionName: "Blur After Mosaic") { cameraRaw in
+                updateCameraRaw(actionName: String(localized: "Blur After Mosaic")) { cameraRaw in
                     access.updateParameters(in: &cameraRaw) { p in
                         p.blurAfterMosaic = newValue
                         p.blurRadius = RedactDefaults.blurRadiusForOrderChange(
@@ -6787,7 +6787,7 @@ struct EditWorkspaceView: View {
                     green: Double(rgb.greenComponent),
                     blue: Double(rgb.blueComponent)
                 )
-                updateCameraRaw(actionName: "Frost Colour") { cameraRaw in
+                updateCameraRaw(actionName: String(localized: "Frost Colour")) { cameraRaw in
                     access.updateParameters(in: &cameraRaw) { $0.frostColor = color }
                 }
                 commitEditAdjustments()
@@ -6836,13 +6836,13 @@ struct EditWorkspaceView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Toggle("Distortion", isOn: redactBinding(
-                access, \.distortionEnabled, actionName: "Distortion Layer", commit: true
+                access, \.distortionEnabled, actionName: String(localized: "Distortion Layer"), commit: true
             ))
             Toggle("Blur", isOn: redactBinding(
-                access, \.blurEnabled, actionName: "Blur Layer", commit: true
+                access, \.blurEnabled, actionName: String(localized: "Blur Layer"), commit: true
             ))
             Toggle("Mosaic", isOn: redactBinding(
-                access, \.mosaicEnabled, actionName: "Mosaic Layer", commit: true
+                access, \.mosaicEnabled, actionName: String(localized: "Mosaic Layer"), commit: true
             ))
         }
         .toggleStyle(.checkbox)
@@ -6857,19 +6857,19 @@ struct EditWorkspaceView: View {
 
         if parameters.distortionEnabled {
             redactSlider(
-                "Distortion", access, \.distortionAmount,
+                String(localized: "Distortion"), access, \.distortionAmount,
                 range: RedactDefaults.distortionAmountRange, step: 1,
                 defaultValue: RedactDefaults.distortionAmount
             )
             redactSlider(
-                "Distortion Scale", access, \.distortionScale,
+                String(localized: "Distortion Scale"), access, \.distortionScale,
                 range: RedactDefaults.distortionScaleRange, step: 1,
                 defaultValue: RedactDefaults.distortionScale
             )
         }
         if parameters.blurEnabled {
             redactSlider(
-                "Blur Radius", access, \.blurRadius,
+                String(localized: "Blur Radius"), access, \.blurRadius,
                 range: RedactDefaults.blurRadiusRange, step: 1,
                 defaultValue: parameters.blurAfterMosaic
                     ? RedactDefaults.blurAfterMosaicRadius : RedactDefaults.blurRadius
@@ -6877,12 +6877,12 @@ struct EditWorkspaceView: View {
         }
         if parameters.mosaicEnabled {
             redactSlider(
-                "Mosaic Size", access, \.mosaicSize,
+                String(localized: "Mosaic Size"), access, \.mosaicSize,
                 range: RedactDefaults.mosaicSizeRange, step: 1,
                 defaultValue: RedactDefaults.mosaicSize
             )
             Picker("Shape", selection: redactBinding(
-                access, \.mosaicShape, actionName: "Mosaic Shape", commit: true
+                access, \.mosaicShape, actionName: String(localized: "Mosaic Shape"), commit: true
             )) {
                 Text("Square").tag(AnonymizerMosaicShape.square)
                 Text("Triangle").tag(AnonymizerMosaicShape.triangle)
@@ -6891,20 +6891,20 @@ struct EditWorkspaceView: View {
             .pickerStyle(.segmented)
             .controlSize(.small)
             redactSlider(
-                "Cell Noise", access, \.cellNoise,
+                String(localized: "Cell Noise"), access, \.cellNoise,
                 range: RedactDefaults.noiseRange, step: 0.5,
                 defaultValue: RedactDefaults.cellNoise, unit: "%"
             )
             .help("Random brightness offset per mosaic cell, so cells no longer match the source averages")
             redactSlider(
-                "Colour Noise", access, \.colorNoise,
+                String(localized: "Colour Noise"), access, \.colorNoise,
                 range: RedactDefaults.noiseRange, step: 0.5,
                 defaultValue: RedactDefaults.colorNoise, unit: "%"
             )
             .help("Random hue shift per mosaic cell")
         }
         redactSlider(
-            "Desaturate", access, \.desaturate,
+            String(localized: "Desaturate"), access, \.desaturate,
             range: RedactDefaults.percentRange, step: 1,
             defaultValue: RedactDefaults.desaturate, unit: "%"
         )
@@ -6915,14 +6915,14 @@ struct EditWorkspaceView: View {
             .controlSize(.small)
             .help("Distort, then mosaic, then blur: softens the cell edges")
         Toggle("Frosted glass", isOn: redactBinding(
-            access, \.frostedGlass, actionName: "Frosted Glass", commit: true
+            access, \.frostedGlass, actionName: String(localized: "Frosted Glass"), commit: true
         ))
         .toggleStyle(.checkbox)
         .controlSize(.small)
         .help("Finishes the result as frosted glass: extra blur, a lift toward the frost colour and a still grain")
         if parameters.frostedGlass {
             redactSlider(
-                "Frost Amount", access, \.frostAmount,
+                String(localized: "Frost Amount"), access, \.frostAmount,
                 range: RedactDefaults.percentRange, step: 1,
                 defaultValue: RedactDefaults.frostAmount, unit: "%"
             )
@@ -6937,7 +6937,7 @@ struct EditWorkspaceView: View {
             Spacer()
             Button("Randomize") {
                 let seed = RedactDefaults.randomSeed()
-                updateCameraRaw(actionName: "Randomize Seed") { cameraRaw in
+                updateCameraRaw(actionName: String(localized: "Randomize Seed")) { cameraRaw in
                     access.updateParameters(in: &cameraRaw) { $0.seed = seed }
                 }
                 commitEditAdjustments()
@@ -6997,7 +6997,7 @@ struct EditWorkspaceView: View {
         }
     }
 
-    /// Color section header — like `sectionHeader("Color", …)` but with the white-balance
+    /// Color section header — like `sectionHeader(String(localized: "Color"), …)` but with the white-balance
     /// eyedropper toggle next to the title (Camera Raw places the WB tool atop the panel).
     private var colorSectionHeader: some View {
         HStack(spacing: 6) {
@@ -7123,7 +7123,7 @@ struct EditWorkspaceView: View {
 
     private func applyPickedWhiteBalance(temperatureKelvin: Double, tint: Double) {
         var persistenceIntent = DevelopWhiteBalancePersistenceIntent.previewOnly
-        updateCameraRaw(actionName: "White Balance") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "White Balance")) { cameraRaw in
             persistenceIntent = whiteBalanceSession.applyPickedWhiteBalance(
                 temperatureKelvin: temperatureKelvin,
                 tint: tint,
@@ -7202,7 +7202,7 @@ struct EditWorkspaceView: View {
             isRunningAutoDraft = false
 
             guard let result else {
-                workspaceSession.showNotice("Could not compute auto draft")
+                workspaceSession.showNotice(String(localized: "Could not compute auto draft"))
                 return
             }
 
@@ -7524,7 +7524,7 @@ struct EditWorkspaceView: View {
                let index = masks.firstIndex(where: { $0.id == shapeID }),
                let aiMask = masks[index].aiMask {
                 sliderRow(
-                    "Black point",
+                    String(localized: "Black point"),
                     value: aiMaskBlackPointBinding(index),
                     range: 0...100,
                     step: 1,
@@ -7538,7 +7538,7 @@ struct EditWorkspaceView: View {
                 )
 
                 sliderRow(
-                    "White point",
+                    String(localized: "White point"),
                     value: aiMaskWhitePointBinding(index),
                     range: 0...100,
                     step: 1,
@@ -7553,7 +7553,7 @@ struct EditWorkspaceView: View {
                 )
 
                 sliderRow(
-                    "Blur",
+                    String(localized: "Blur"),
                     value: aiMaskBlurBinding(index),
                     range: 0...2,
                     step: 0.05,
@@ -7611,16 +7611,16 @@ struct EditWorkspaceView: View {
         switch target {
         case .subject:
             return aiMaskModels.isInstalled(.subject)
-                ? "Select the main subject in one click (BiRefNet Lite 1024)"
-                : "Select the main subject in one click (Apple Vision)"
+                ? String(localized: "Select the main subject in one click (BiRefNet Lite 1024)")
+                : String(localized: "Select the main subject in one click (Apple Vision)")
         case .background:
             return aiMaskModels.isInstalled(.subject)
-                ? "Select the background in one click (BiRefNet Lite 1024)"
-                : "Select the background in one click (Apple Vision)"
+                ? String(localized: "Select the background in one click (BiRefNet Lite 1024)")
+                : String(localized: "Select the background in one click (Apple Vision)")
         case .sky:
             return aiMaskModels.isInstalled(.sky)
-                ? "Select the sky in one click (SkySeg + Guided Filter)"
-                : "Click to download the Sky model and enable one-click Sky masking"
+                ? String(localized: "Select the sky in one click (SkySeg + Guided Filter)")
+                : String(localized: "Click to download the Sky model and enable one-click Sky masking")
         default:
             return target.title
         }
@@ -7629,25 +7629,25 @@ struct EditWorkspaceView: View {
     private var aiMaskModelStatusCaption: String {
         if let downloadableKind = aiMaskDownloadableModelKindForActiveTarget,
            case .downloading = aiMaskModels.state(for: downloadableKind) {
-            return "Downloading \(downloadableKind.modelTitle)…"
+            return String(localized: "Downloading \(downloadableKind.modelTitle)…")
         }
         switch aiMaskTarget {
         case .subject, .background:
             return aiMaskModels.isInstalled(.subject)
-                ? "Using BiRefNet Lite 1024 for high-resolution subject and hair edges."
-                : "Using Apple Vision. Download BiRefNet Lite for finer hair and edges."
+                ? String(localized: "Using BiRefNet Lite 1024 for high-resolution subject and hair edges.")
+                : String(localized: "Using Apple Vision. Download BiRefNet Lite for finer hair and edges.")
         case .sky:
             return aiMaskModels.isInstalled(.sky)
-                ? "Using SkySeg with Oklab color-guided edge refinement."
-                : "Download SkySeg to enable one-click Sky masking."
+                ? String(localized: "Using SkySeg with Oklab color-guided edge refinement.")
+                : String(localized: "Download SkySeg to enable one-click Sky masking.")
         case .object, .automatic:
             return aiMaskModels.isInstalled(.object)
-                ? "Using SAM 2.1 Large with color-guided edges. Click or drag a box around any object."
-                : "Using Apple Vision. Download SAM 2.1 Large for click and drag-box object selection."
+                ? String(localized: "Using SAM 2.1 Large with color-guided edges. Click or drag a box around any object.")
+                : String(localized: "Using Apple Vision. Download SAM 2.1 Large for click and drag-box object selection.")
         case .person:
-            return "Using Apple Vision's dedicated person-instance model."
+            return String(localized: "Using Apple Vision's dedicated person-instance model.")
         case .face:
-            return "Using Vision face detection to isolate the clicked face."
+            return String(localized: "Using Vision face detection to isolate the clicked face.")
         }
     }
 
@@ -7805,9 +7805,9 @@ struct EditWorkspaceView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .help("Switch between Add and Erase brush mode (shortcut: X)")
-            brushSlider("Size", value: $maskInteraction.brushRadius, range: DevelopMaskInteractionCoordinator.brushRadiusRange)
-            brushSlider("Hardness", value: $maskInteraction.brushHardness, range: 0...1)
-            brushSlider("Flow", value: $maskInteraction.brushFlow, range: 0.05...1)
+            brushSlider(String(localized: "Size", comment: "Brush setting"), value: $maskInteraction.brushRadius, range: DevelopMaskInteractionCoordinator.brushRadiusRange)
+            brushSlider(String(localized: "Hardness", comment: "Brush setting"), value: $maskInteraction.brushHardness, range: 0...1)
+            brushSlider(String(localized: "Flow", comment: "Brush setting"), value: $maskInteraction.brushFlow, range: 0.05...1)
             if let shape = selectedMaskResolvedShape, shape.brush?.strokes.isEmpty == false {
                 HStack {
                     Spacer()
@@ -7920,7 +7920,7 @@ struct EditWorkspaceView: View {
                     if isActive {
                         maskMattePreviewIcon(systemName: "circle.lefthalf.filled", maskID: masks[index].id)
                         Button("Reset") {
-                            updateCameraRaw(actionName: "Reset Luminance Range") { cameraRaw in
+                            updateCameraRaw(actionName: String(localized: "Reset Luminance Range")) { cameraRaw in
                                 cameraRaw.localAdjustments?[index].luminanceRange = nil
                             }
                             commitEditAdjustments()
@@ -7932,11 +7932,11 @@ struct EditWorkspaceView: View {
                 }
                 if luminanceRangeExpanded {
                     sliderRow(
-                        "Shadows",
+                        String(localized: "Shadows"),
                         value: Binding(
                             get: { current.minLuminance * 100 },
                             set: { value in
-                                updateCameraRaw(actionName: "Luminance Range") { cameraRaw in
+                                updateCameraRaw(actionName: String(localized: "Luminance Range")) { cameraRaw in
                                     var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
                                     range.minLuminance = min(max(value / 100, 0), range.maxLuminance)
                                     cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
@@ -7952,7 +7952,7 @@ struct EditWorkspaceView: View {
                             settings.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
                         },
                         onReset: {
-                            updateCameraRaw(actionName: "Reset Luminance Min") { cameraRaw in
+                            updateCameraRaw(actionName: String(localized: "Reset Luminance Min")) { cameraRaw in
                                 var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
                                 range.minLuminance = 0
                                 cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
@@ -7962,11 +7962,11 @@ struct EditWorkspaceView: View {
                         showReset: current.minLuminance > 0.005
                     )
                     sliderRow(
-                        "Highlights",
+                        String(localized: "Highlights"),
                         value: Binding(
                             get: { current.maxLuminance * 100 },
                             set: { value in
-                                updateCameraRaw(actionName: "Luminance Range") { cameraRaw in
+                                updateCameraRaw(actionName: String(localized: "Luminance Range")) { cameraRaw in
                                     var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
                                     range.maxLuminance = max(min(value / 100, 1), range.minLuminance)
                                     cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
@@ -7982,7 +7982,7 @@ struct EditWorkspaceView: View {
                             settings.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
                         },
                         onReset: {
-                            updateCameraRaw(actionName: "Reset Luminance Max") { cameraRaw in
+                            updateCameraRaw(actionName: String(localized: "Reset Luminance Max")) { cameraRaw in
                                 var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
                                 range.maxLuminance = 1
                                 cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
@@ -7993,11 +7993,11 @@ struct EditWorkspaceView: View {
                     )
                     Group {
                         sliderRow(
-                            "Smoothness",
+                            String(localized: "Smoothness"),
                             value: Binding(
                                 get: { ((current.featherLow + current.featherHigh) * 0.5) * 200 },
                                 set: { value in
-                                    updateCameraRaw(actionName: "Luminance Feather") { cameraRaw in
+                                    updateCameraRaw(actionName: String(localized: "Luminance Feather")) { cameraRaw in
                                         var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
                                         let f = min(max(value / 200, 0), 0.5)
                                         range.featherLow = f
@@ -8017,7 +8017,7 @@ struct EditWorkspaceView: View {
                                 settings.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
                             },
                             onReset: {
-                                updateCameraRaw(actionName: "Reset Luminance Smoothness") { cameraRaw in
+                                updateCameraRaw(actionName: String(localized: "Reset Luminance Smoothness")) { cameraRaw in
                                     var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
                                     range.featherLow = 0.1
                                     range.featherHigh = 0.1
@@ -8028,11 +8028,11 @@ struct EditWorkspaceView: View {
                             showReset: isActive && abs(((current.featherLow + current.featherHigh) * 0.5) - 0.1) > 0.005
                         )
                         sliderRow(
-                            "Feather",
+                            String(localized: "Feather"),
                             value: Binding(
                                 get: { current.spatialFeather * 100 },
                                 set: { value in
-                                    updateCameraRaw(actionName: "Luminance Spatial Feather") { cameraRaw in
+                                    updateCameraRaw(actionName: String(localized: "Luminance Spatial Feather")) { cameraRaw in
                                         var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
                                         range.spatialFeather = min(max(value / 100, 0), 1)
                                         cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
@@ -8048,7 +8048,7 @@ struct EditWorkspaceView: View {
                                 settings.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
                             },
                             onReset: {
-                                updateCameraRaw(actionName: "Reset Luminance Feather") { cameraRaw in
+                                updateCameraRaw(actionName: String(localized: "Reset Luminance Feather")) { cameraRaw in
                                     var range = cameraRaw.localAdjustments?[index].luminanceRange ?? LuminanceRangeMask()
                                     range.spatialFeather = 0
                                     cameraRaw.localAdjustments?[index].luminanceRange = range.isFullRange ? nil : range.clamped()
@@ -8078,7 +8078,7 @@ struct EditWorkspaceView: View {
         } ?? index
         let geometry = shape?.geometry ?? EllipseMaskGeometry()
         let kind: LayerKind = geometry.isStandardEllipse ? .ellipseMask : .rectangleMask
-        let title = geometry.isStandardEllipse ? "Ellipse Mask" : "Rectangle Mask"
+        let title = geometry.isStandardEllipse ? String(localized: "Ellipse Mask") : String(localized: "Rectangle Mask")
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
@@ -8088,7 +8088,7 @@ struct EditWorkspaceView: View {
             }
 
             sliderRow(
-                "Corner radius",
+                String(localized: "Corner radius"),
                 value: maskCornerRadiusBinding(shapeIndex),
                 range: 0...100,
                 step: 1,
@@ -8117,7 +8117,7 @@ struct EditWorkspaceView: View {
             )
 
             sliderRow(
-                "Feather",
+                String(localized: "Feather"),
                 value: maskGeometryBinding(shapeIndex, \.feather),
                 range: 0...100,
                 step: 1,
@@ -8205,30 +8205,30 @@ struct EditWorkspaceView: View {
         let atLimit = !canAddMaskLayer
         return Grid(horizontalSpacing: 4, verticalSpacing: 4) {
             GridRow {
-                addLayerTile(kind: .ellipseMask, tint: .blue, help: "Add ellipse mask (J)", atMaskLimit: atLimit) {
+                addLayerTile(kind: .ellipseMask, tint: .blue, help: String(localized: "Add ellipse mask (J)"), atMaskLimit: atLimit) {
                     addNewMask()
                 }
-                addLayerTile(kind: .linearGradient, tint: .blue, help: "Add linear gradient mask (G)", atMaskLimit: atLimit) {
+                addLayerTile(kind: .linearGradient, tint: .blue, help: String(localized: "Add linear gradient mask (G)"), atMaskLimit: atLimit) {
                     addNewLinearGradientMask()
                 }
-                addLayerTile(kind: .brushMask, tint: .blue, help: "Add brush mask (B)", atMaskLimit: atLimit) {
+                addLayerTile(kind: .brushMask, tint: .blue, help: String(localized: "Add brush mask (B)"), atMaskLimit: atLimit) {
                     guard addNewBrushMask() != nil else { return }
                     maskInteraction.beginBrushPainting()
                     whiteBalanceSession.deactivatePicker()
                     syncMaskOverlayTarget()
                 }
                 addLayerTile(
-                    kind: .aiMask, tint: .blue, help: "Select a person or object with AI", atMaskLimit: atLimit
+                    kind: .aiMask, tint: .blue, help: String(localized: "Select a person or object with AI"), atMaskLimit: atLimit
                 ) {
                     startAIMaskSelection()
                 }
             }
             GridRow {
                 addGlobalLayerTile(atMaskLimit: atLimit)
-                addLayerTile(kind: .colorTransform, tint: .green, help: "Add LUT or CST layer", atMaskLimit: atLimit) {
+                addLayerTile(kind: .colorTransform, tint: .green, help: String(localized: "Add LUT or CST layer"), atMaskLimit: atLimit) {
                     addNewColorTransformLayer()
                 }
-                addLayerTile(kind: .watermark, tint: .yellow, help: "Add watermark layer",
+                addLayerTile(kind: .watermark, tint: .yellow, help: String(localized: "Add watermark layer"),
                              atMaskLimit: !canAddWatermarkLayer,
                              limitMessage: DevelopLayerLimits.watermarkLimitReachedMessage) {
                     addNewWatermarkLayer()
@@ -8298,7 +8298,7 @@ struct EditWorkspaceView: View {
         .buttonStyle(.plain)
         .disabled(atMaskLimit)
         .onHover { hoveredAddLayerKind = $0 ? .secondaryGlobal : nil }
-        .help(atMaskLimit ? DevelopLayerLimits.limitReachedMessage : "Add Global adjustment layer")
+        .help(atMaskLimit ? DevelopLayerLimits.limitReachedMessage : String(localized: "Add Global adjustment layer"))
         .accessibilityLabel("Add Global adjustment layer")
     }
 
@@ -8581,7 +8581,7 @@ struct EditWorkspaceView: View {
         // One selectable button per layer for VoiceOver (tap selects; the context menu holds
         // rename/mute/invert/delete).
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(layerName(ref, mask: mask) + (muted ? ", muted" : ""))
+        .accessibilityLabel(muted ? String(localized: "\(layerName(ref, mask: mask)), muted") : layerName(ref, mask: mask))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { selectedLayer = ref }
     }
@@ -8719,9 +8719,9 @@ struct EditWorkspaceView: View {
 
     private func layerName(_ ref: LayerRef, mask: MaskAdjustment?) -> String {
         switch ref {
-        case .global:    return "Global"
-        case .mask:      return mask?.name ?? "Mask"
-        case .watermark: return watermarkFor(ref)?.name ?? "Watermark"
+        case .global:    return String(localized: "Global", comment: "The global (whole-image) adjustment layer")
+        case .mask:      return mask?.name ?? String(localized: "Mask")
+        case .watermark: return watermarkFor(ref)?.name ?? String(localized: "Watermark")
         }
     }
 
@@ -8739,7 +8739,7 @@ struct EditWorkspaceView: View {
             return
         }
         guard layerSession.commitRename(in: &settings) == .commit else { return }
-        updateCameraRaw(actionName: "Rename Layer") { $0 = settings }
+        updateCameraRaw(actionName: String(localized: "Rename Layer")) { $0 = settings }
         commitEditAdjustments()
     }
 
@@ -8754,12 +8754,12 @@ struct EditWorkspaceView: View {
               layerSession.reorder(dragged, onto: target, in: &settings) == .commit else {
             return
         }
-        updateCameraRaw(actionName: "Reorder Layers") { $0 = settings }
+        updateCameraRaw(actionName: String(localized: "Reorder Layers")) { $0 = settings }
         commitEditAdjustments()
     }
 
     private func toggleMaskInverted(_ id: UUID) {
-        updateCameraRaw(actionName: "Invert Mask") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Invert Mask")) { cameraRaw in
             guard let i = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == id }) else { return }
             cameraRaw.localAdjustments?[i].inverted.toggle()
         }
@@ -8767,7 +8767,7 @@ struct EditWorkspaceView: View {
     }
 
     private func toggleMaskEnabled(_ id: UUID) {
-        updateCameraRaw(actionName: "Toggle Layer") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Toggle Layer")) { cameraRaw in
             guard let i = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == id }) else { return }
             cameraRaw.localAdjustments?[i].enabled.toggle()
         }
@@ -8796,7 +8796,7 @@ struct EditWorkspaceView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "cube.transparent")
                         .foregroundStyle(transform.hasLUT ? Color.accentColor : Color.secondary)
-                    Text(transform.lutName ?? "No LUT selected")
+                    Text(transform.lutName ?? String(localized: "No LUT selected"))
                         .font(.system(size: 10))
                         .foregroundStyle(transform.hasLUT ? Color.primary : Color.secondary)
                         .lineLimit(1)
@@ -8823,7 +8823,7 @@ struct EditWorkspaceView: View {
                 HStack {
                     Spacer()
                     Button {
-                        updateCameraRaw(actionName: "Color Transform") { cameraRaw in
+                        updateCameraRaw(actionName: String(localized: "Color Transform")) { cameraRaw in
                             guard let transform = cameraRaw.localAdjustments?[idx].colorTransform
                             else { return }
                             cameraRaw.localAdjustments?[idx].colorTransform?.inputSpace =
@@ -8843,7 +8843,7 @@ struct EditWorkspaceView: View {
             }
 
             sliderRow(
-                "Opacity",
+                String(localized: "Opacity"),
                 value: maskAmountBinding(idx),
                 range: 0...100,
                 step: 1,
@@ -8864,7 +8864,7 @@ struct EditWorkspaceView: View {
                     .colorTransform?.mode ?? .lut
             },
             set: { mode in
-                updateCameraRaw(actionName: "Color Transform Mode") { cameraRaw in
+                updateCameraRaw(actionName: String(localized: "Color Transform Mode")) { cameraRaw in
                     cameraRaw.localAdjustments?[index].colorTransform?.mode = mode
                 }
                 commitEditAdjustments()
@@ -8883,7 +8883,7 @@ struct EditWorkspaceView: View {
                 return transform[keyPath: keyPath]
             },
             set: { space in
-                updateCameraRaw(actionName: "Color Space") { cameraRaw in
+                updateCameraRaw(actionName: String(localized: "Color Space")) { cameraRaw in
                     guard var transform = cameraRaw.localAdjustments?[index].colorTransform
                     else { return }
                     transform[keyPath: keyPath] = space
@@ -8908,7 +8908,7 @@ struct EditWorkspaceView: View {
             // Per-mask opacity (the mask's overall strength). Only mask layers have this — the
             // Global layer is always fully applied.
             sliderRow(
-                "Opacity",
+                String(localized: "Opacity"),
                 value: maskAmountBinding(idx),
                 range: 0...100,
                 step: 1,
@@ -8922,7 +8922,7 @@ struct EditWorkspaceView: View {
             )
 
             sliderRow(
-                "Temperature",
+                String(localized: "Temperature"),
                 value: maskDoubleBinding(idx, \.temperature),
                 range: -100...100,
                 step: 1,
@@ -8937,7 +8937,7 @@ struct EditWorkspaceView: View {
                 }
             )
             sliderRow(
-                "Tint",
+                String(localized: "Tint"),
                 value: maskDoubleBinding(idx, \.tint),
                 range: -100...100,
                 step: 1,
@@ -8953,7 +8953,7 @@ struct EditWorkspaceView: View {
             )
 
             sliderRow(
-                "Exposure",
+                String(localized: "Exposure"),
                 value: maskDoubleBinding(idx, \.exposure),
                 range: -6...6,
                 step: 0.01,
@@ -8966,7 +8966,7 @@ struct EditWorkspaceView: View {
                 }
             )
             sliderRow(
-                "Contrast",
+                String(localized: "Contrast"),
                 value: maskIntBinding(idx, \.contrast),
                 range: -100...100,
                 step: 1,
@@ -8980,7 +8980,7 @@ struct EditWorkspaceView: View {
                 }
             )
             sliderRow(
-                "Highlights",
+                String(localized: "Highlights"),
                 value: maskIntBinding(idx, \.highlights),
                 range: -100...100,
                 step: 1,
@@ -8994,7 +8994,7 @@ struct EditWorkspaceView: View {
                 }
             )
             sliderRow(
-                "Shadows",
+                String(localized: "Shadows"),
                 value: maskIntBinding(idx, \.shadows),
                 range: -100...100,
                 step: 1,
@@ -9008,7 +9008,7 @@ struct EditWorkspaceView: View {
                 }
             )
             sliderRow(
-                "Whites",
+                String(localized: "Whites"),
                 value: maskIntBinding(idx, \.whites),
                 range: -100...100,
                 step: 1,
@@ -9022,7 +9022,7 @@ struct EditWorkspaceView: View {
                 }
             )
             sliderRow(
-                "Blacks",
+                String(localized: "Blacks"),
                 value: maskIntBinding(idx, \.blacks),
                 range: -100...100,
                 step: 1,
@@ -9036,7 +9036,7 @@ struct EditWorkspaceView: View {
                 }
             )
             sliderRow(
-                "Saturation",
+                String(localized: "Saturation"),
                 value: maskIntBinding(idx, \.saturation),
                 range: -100...100,
                 step: 1,
@@ -9051,7 +9051,7 @@ struct EditWorkspaceView: View {
                 }
             )
             sliderRow(
-                "Vibrance",
+                String(localized: "Vibrance"),
                 value: maskIntBinding(idx, \.vibrance),
                 range: -100...100,
                 step: 1,
@@ -9066,7 +9066,7 @@ struct EditWorkspaceView: View {
                 }
             )
             sliderRow(
-                "Dehaze",
+                String(localized: "Dehaze"),
                 value: maskIntBinding(idx, \.dehaze),
                 range: -100...100,
                 step: 1,
@@ -9178,7 +9178,7 @@ struct EditWorkspaceView: View {
             let assetAspectValue = assetAspect(forWatermarkAssetID: layers[idx].libraryAssetID)
             let sizeIsPercent = watermarkSizeUnitBinding(idx).wrappedValue == .percent
             sliderRow(
-                "Size",
+                String(localized: "Size"),
                 value: watermarkSizeValueBinding(idx),
                 range: WatermarkGeometry.sizeRange(for: sizeIsPercent ? .percent : .pixel),
                 step: 1,
@@ -9225,7 +9225,7 @@ struct EditWorkspaceView: View {
 
             let marginIsPercent = watermarkMarginUnitBinding(idx).wrappedValue == .percent
             sliderRow(
-                "Margin",
+                String(localized: "Margin"),
                 value: watermarkMarginValueBinding(idx),
                 range: WatermarkGeometry.marginRange(for: marginIsPercent ? .percent : .pixel),
                 step: 1,
@@ -9258,7 +9258,7 @@ struct EditWorkspaceView: View {
             Divider()
 
             sliderRow(
-                "Opacity",
+                String(localized: "Opacity"),
                 value: watermarkOpacityBinding(idx),
                 range: 0...100,
                 step: 1,
@@ -9511,7 +9511,7 @@ struct EditWorkspaceView: View {
             },
             set: { newValue in
                 guard let newValue else { return }
-                updateCameraRaw(actionName: "Watermark Image") { cameraRaw in
+                updateCameraRaw(actionName: String(localized: "Watermark Image")) { cameraRaw in
                     guard let layers = cameraRaw.watermarkLayers, index < layers.count else { return }
                     cameraRaw.watermarkLayers?[index].libraryAssetID = newValue
                 }
@@ -9579,7 +9579,7 @@ struct EditWorkspaceView: View {
                 return AnonymizerToggleBehavior.isEnabled(masks[maskIndex].anonymizer)
             },
             set: { newValue in
-                updateCameraRaw(actionName: "Anonymizer") { cameraRaw in
+                updateCameraRaw(actionName: String(localized: "Anonymizer")) { cameraRaw in
                     guard let masks = cameraRaw.localAdjustments, maskIndex < masks.count else { return }
                     var anonymizer = masks[maskIndex].anonymizer
                     AnonymizerToggleBehavior.setEnabled(newValue, settings: &anonymizer)
@@ -9603,7 +9603,7 @@ struct EditWorkspaceView: View {
                 return masks[maskIndex].anonymizer?.blackOut ?? false
             },
             set: { newValue in
-                updateCameraRaw(actionName: "Black Out") { cameraRaw in
+                updateCameraRaw(actionName: String(localized: "Black Out")) { cameraRaw in
                     guard let masks = cameraRaw.localAdjustments, maskIndex < masks.count else { return }
                     if newValue {
                         if cameraRaw.localAdjustments?[maskIndex].anonymizer == nil {
@@ -9663,9 +9663,9 @@ struct EditWorkspaceView: View {
         }
         // The default geometry is authored in the display frame; storage is sensor-frame.
         geo = maskGeometryForSensor(geo)
-        let baseName = geo.isStandardEllipse ? "Mask" : "Rectangle"
+        let baseName = geo.isStandardEllipse ? String(localized: "Mask") : String(localized: "Rectangle", comment: "Default name for a rectangle mask")
         let newMask = MaskAdjustment(name: nextUniqueMaskName(base: baseName), geometry: geo)
-        updateCameraRaw(actionName: "Add Mask") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Add Mask")) { cameraRaw in
             if cameraRaw.localAdjustments == nil {
                 cameraRaw.localAdjustments = []
             }
@@ -9685,10 +9685,10 @@ struct EditWorkspaceView: View {
         let displayGradient = LinearGradientMaskGeometry(startX: 0.5, startY: 0.2, endX: 0.5, endY: 0.65)
         let sensorGradient = linearGradientGeometryForSensor(displayGradient)
         let newMask = MaskAdjustment(
-            name: nextUniqueMaskName(base: "Gradient"),
+            name: nextUniqueMaskName(base: String(localized: "Gradient", comment: "Default name for a linear gradient mask")),
             linearGradient: sensorGradient
         )
-        updateCameraRaw(actionName: "Add Linear Gradient") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Add Linear Gradient")) { cameraRaw in
             if cameraRaw.localAdjustments == nil { cameraRaw.localAdjustments = [] }
             cameraRaw.localAdjustments?.append(newMask)
             if cameraRaw.layerOrder != nil {
@@ -9700,7 +9700,7 @@ struct EditWorkspaceView: View {
     }
 
     private func flipLinearGradient(_ maskID: UUID) {
-        updateCameraRaw(actionName: "Flip Gradient") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Flip Gradient")) { cameraRaw in
             guard let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == maskID }),
                   let grad = cameraRaw.localAdjustments?[idx].linearGradient else { return }
             cameraRaw.localAdjustments?[idx].linearGradient = LinearGradientMaskGeometry(
@@ -9720,11 +9720,11 @@ struct EditWorkspaceView: View {
         if invert {
             copy.inverted.toggle()
             copy.resetAdjustments()
-            copy.name = nextUniqueMaskName(base: "\(source.name) Inverted")
+            copy.name = nextUniqueMaskName(base: String(localized: "\(source.name) Inverted"))
         } else {
-            copy.name = nextUniqueMaskName(base: "\(source.name) Copy")
+            copy.name = nextUniqueMaskName(base: String(localized: "\(source.name) Copy"))
         }
-        updateCameraRaw(actionName: invert ? "Duplicate & Invert Mask" : "Duplicate Mask") { cameraRaw in
+        updateCameraRaw(actionName: invert ? String(localized: "Duplicate & Invert Mask") : String(localized: "Duplicate Mask")) { cameraRaw in
             cameraRaw.localAdjustments?.append(copy)
             if var order = cameraRaw.layerOrder {
                 if let sourcePos = order.firstIndex(of: .mask(id)) {
@@ -9746,12 +9746,12 @@ struct EditWorkspaceView: View {
               !source.isFullFrame else { return }
         let rootSource = source.resolvedMaskShape(in: masks)
         var linked = MaskAdjustment(
-            name: nextUniqueMaskName(base: invert ? "\(rootSource.name) Inv Link" : "\(rootSource.name) Link"),
+            name: nextUniqueMaskName(base: invert ? String(localized: "\(rootSource.name) Inv Link") : String(localized: "\(rootSource.name) Link")),
             inverted: invert ? !source.inverted : source.inverted,
             linkedMaskID: rootSource.id
         )
         linked.enabled = true
-        updateCameraRaw(actionName: invert ? "Link & Invert Mask" : "Link Mask") { cameraRaw in
+        updateCameraRaw(actionName: invert ? String(localized: "Link & Invert Mask") : String(localized: "Link Mask")) { cameraRaw in
             cameraRaw.localAdjustments?.append(linked)
             if var order = cameraRaw.layerOrder {
                 if let sourcePos = order.firstIndex(of: .mask(sourceID)) {
@@ -9768,7 +9768,7 @@ struct EditWorkspaceView: View {
 
     private func setLinkedMask(_ maskID: UUID, targetID: UUID) {
         guard maskID != targetID else { return }
-        updateCameraRaw(actionName: "Link Mask") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Link Mask")) { cameraRaw in
             guard let masks = cameraRaw.localAdjustments,
                   let idx = masks.firstIndex(where: { $0.id == maskID }),
                   let target = masks.first(where: { $0.id == targetID }),
@@ -9781,7 +9781,7 @@ struct EditWorkspaceView: View {
     }
 
     private func unlinkMask(_ maskID: UUID) {
-        updateCameraRaw(actionName: "Unlink Mask") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Unlink Mask")) { cameraRaw in
             guard let masks = cameraRaw.localAdjustments,
                   let idx = masks.firstIndex(where: { $0.id == maskID }) else { return }
             let resolved = masks[idx].resolvedMaskShape(in: masks)
@@ -9795,7 +9795,7 @@ struct EditWorkspaceView: View {
     }
 
     private func resetMaskAdjustments(_ maskID: UUID) {
-        updateCameraRaw(actionName: "Reset Mask Adjustments") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Reset Mask Adjustments")) { cameraRaw in
             guard let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == maskID }) else { return }
             cameraRaw.localAdjustments?[idx].resetAdjustments()
         }
@@ -9803,7 +9803,7 @@ struct EditWorkspaceView: View {
     }
 
     private func clearMaskBrushStrokes(_ maskID: UUID) {
-        updateCameraRaw(actionName: "Clear Brush Strokes") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Clear Brush Strokes")) { cameraRaw in
             guard let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == maskID }) else { return }
             if cameraRaw.localAdjustments?[idx].aiMask != nil {
                 cameraRaw.localAdjustments?[idx].brush = nil
@@ -9828,11 +9828,11 @@ struct EditWorkspaceView: View {
         fallbackGeometry.radiusY = 2
         fallbackGeometry.feather = 0
         let newLayer = MaskAdjustment(
-            name: "Global \(existingCount + 2)",
+            name: String(localized: "Global \(existingCount + 2)", comment: "Default name for an extra global adjustment layer"),
             geometry: fallbackGeometry,
             fullFrame: true
         )
-        updateCameraRaw(actionName: "Add Global Layer") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Add Global Layer")) { cameraRaw in
             if cameraRaw.localAdjustments == nil {
                 cameraRaw.localAdjustments = []
             }
@@ -9856,12 +9856,12 @@ struct EditWorkspaceView: View {
         fallbackGeometry.radiusY = 2
         fallbackGeometry.feather = 0
         let newLayer = MaskAdjustment(
-            name: "Color Transform \(existingCount + 1)",
+            name: String(localized: "Color Transform \(existingCount + 1)"),
             geometry: fallbackGeometry,
             fullFrame: true,
             colorTransform: ColorTransformSettings()
         )
-        updateCameraRaw(actionName: "Add Color Transform") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Add Color Transform")) { cameraRaw in
             if cameraRaw.localAdjustments == nil {
                 cameraRaw.localAdjustments = []
             }
@@ -9889,7 +9889,7 @@ struct EditWorkspaceView: View {
             },
             parse: { try await CubeLUTParser.parseOffMain($0) }
         ) { intent in
-            updateCameraRaw(actionName: "Import LUT") { cameraRaw in
+            updateCameraRaw(actionName: String(localized: "Import LUT")) { cameraRaw in
                 guard let index = cameraRaw.localAdjustments?
                     .firstIndex(where: { $0.id == intent.layerID }),
                       var transform = cameraRaw.localAdjustments?[index].colorTransform
@@ -9939,7 +9939,7 @@ struct EditWorkspaceView: View {
         maskInteraction.beginExclusiveSelection()
         whiteBalanceSession.deactivatePicker()
         syncMaskOverlayTarget()
-        let actionName = "Select \(target.title) Mask"
+        let actionName = String(localized: "Select \(target.title) Mask")
         aiMaskSelection.generateOneClick(
             target: target,
             replacing: maskID,
@@ -10162,7 +10162,7 @@ struct EditWorkspaceView: View {
         }
         guard prompt.points.count <= AIMaskPromptPoint.maximumCount else {
             aiMaskSelection.clearPreview()
-            aiMaskError = "This mask has reached the limit of \(AIMaskPromptPoint.maximumCount) points."
+            aiMaskError = String(localized: "This mask has reached the limit of \(AIMaskPromptPoint.maximumCount) points.")
             return
         }
 
@@ -10179,7 +10179,7 @@ struct EditWorkspaceView: View {
                 installGeneratedAIMask(
                     generated,
                     replacing: replacementID,
-                    actionName: isPositive ? "Add to AI Mask" : "Subtract from AI Mask"
+                    actionName: isPositive ? String(localized: "Add to AI Mask") : String(localized: "Subtract from AI Mask")
                 )
             } else {
                 installGeneratedAIMask(generated, replacing: replacementID)
@@ -10207,26 +10207,26 @@ struct EditWorkspaceView: View {
             sourceOrientation: selectedImageOrientation,
             imageURL: imageURL
         ) { generated, replacementID in
-            installGeneratedAIMask(generated, replacing: replacementID, actionName: "Change AI Mask Size")
+            installGeneratedAIMask(generated, replacing: replacementID, actionName: String(localized: "Change AI Mask Size"))
         }
     }
 
     private func defaultMaskName(for target: AIMaskTarget) -> String {
         switch target {
-        case .subject: return "Subject Mask"
-        case .background: return "Background Mask"
-        case .sky: return "Sky Mask"
-        case .person: return "Person Mask"
-        case .object: return "Object Mask"
-        case .face: return "Face Mask"
-        case .automatic: return "AI Mask"
+        case .subject: return String(localized: "Subject Mask")
+        case .background: return String(localized: "Background Mask")
+        case .sky: return String(localized: "Sky Mask")
+        case .person: return String(localized: "Person Mask")
+        case .object: return String(localized: "Object Mask")
+        case .face: return String(localized: "Face Mask")
+        case .automatic: return String(localized: "AI Mask")
         }
     }
 
     private func installGeneratedAIMask(
         _ generated: GeneratedAIMask,
         replacing replacementID: UUID?,
-        actionName: String = "Add AI Mask"
+        actionName: String = String(localized: "Add AI Mask")
     ) {
         let targetID: UUID
         if let replacementID,
@@ -10242,10 +10242,10 @@ struct EditWorkspaceView: View {
                 replacement.blurRadius = previousRefinements?.blurRadius
                 // Preserve brush refinements on Add/Subtract/Size tweaks; clear them only on a
                 // full replacement.
-                let isInPlaceRefinement = actionName == "Add to AI Mask"
-                    || actionName == "Subtract from AI Mask"
-                    || actionName == "Change AI Mask Size"
-                    || actionName == "Remove AI Mask Point"
+                let isInPlaceRefinement = actionName == String(localized: "Add to AI Mask")
+                    || actionName == String(localized: "Subtract from AI Mask")
+                    || actionName == String(localized: "Change AI Mask Size")
+                    || actionName == String(localized: "Remove AI Mask Point")
                 if !isInPlaceRefinement {
                     cameraRaw.localAdjustments?[index].brush = nil
                 }
@@ -10318,8 +10318,8 @@ struct EditWorkspaceView: View {
             geo = geo.clamped(assetAspect: defaultAsset.aspectRatio, imageWidth: size.width, imageHeight: size.height)
         }
         geo = watermarkGeometryForSensor(geo)
-        let newLayer = WatermarkLayer(name: "Watermark \(existingCount + 1)", libraryAssetID: defaultAsset.id, geometry: geo)
-        updateCameraRaw(actionName: "Add Watermark") { cameraRaw in
+        let newLayer = WatermarkLayer(name: String(localized: "Watermark \(existingCount + 1)"), libraryAssetID: defaultAsset.id, geometry: geo)
+        updateCameraRaw(actionName: String(localized: "Add Watermark")) { cameraRaw in
             if cameraRaw.watermarkLayers == nil { cameraRaw.watermarkLayers = [] }
             cameraRaw.watermarkLayers?.append(newLayer)
             if cameraRaw.layerOrder != nil {
@@ -10344,12 +10344,12 @@ struct EditWorkspaceView: View {
         guard case .watermark = selectedLayer,
               var settings = metadataViewModel.editingMetadata.cameraRaw,
               layerSession.deleteSelectedLayer(in: &settings) == .commit else { return }
-        updateCameraRaw(actionName: "Delete Watermark") { $0 = settings }
+        updateCameraRaw(actionName: String(localized: "Delete Watermark")) { $0 = settings }
         commitEditAdjustments()
     }
 
     private func toggleWatermarkEnabled(_ id: UUID) {
-        updateCameraRaw(actionName: "Toggle Watermark") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Toggle Watermark")) { cameraRaw in
             guard let i = cameraRaw.watermarkLayers?.firstIndex(where: { $0.id == id }) else { return }
             cameraRaw.watermarkLayers?[i].enabled.toggle()
         }
@@ -10400,8 +10400,8 @@ struct EditWorkspaceView: View {
     /// first paint gesture when no brush mask is selected (like `addNewMask` for ellipses).
     private func addNewBrushMask() -> UUID? {
         guard ensureCanAddMaskLayer() else { return nil }
-        let newMask = MaskAdjustment(name: nextUniqueMaskName(base: "Brush"), brush: BrushMaskGeometry(strokes: []))
-        updateCameraRaw(actionName: "Add Mask") { cameraRaw in
+        let newMask = MaskAdjustment(name: nextUniqueMaskName(base: String(localized: "Brush", comment: "Default name for a brush mask")), brush: BrushMaskGeometry(strokes: []))
+        updateCameraRaw(actionName: String(localized: "Add Mask")) { cameraRaw in
             if cameraRaw.localAdjustments == nil { cameraRaw.localAdjustments = [] }
             cameraRaw.localAdjustments?.append(newMask)
             if cameraRaw.layerOrder != nil {
@@ -10467,7 +10467,7 @@ struct EditWorkspaceView: View {
             }
             let needsEnableTarget = masks.first(where: { $0.id == targetID })?.enabled == false ? targetID : nil
             if needsEnableSelected != nil || needsEnableTarget != nil {
-                updateCameraRaw(actionName: "Enable Mask") { cameraRaw in
+                updateCameraRaw(actionName: String(localized: "Enable Mask")) { cameraRaw in
                     if let sid = needsEnableSelected,
                        let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == sid }) {
                         cameraRaw.localAdjustments?[idx].enabled = true
@@ -10548,7 +10548,7 @@ struct EditWorkspaceView: View {
         metalPipeline?.endLiveBrushStroke()
         guard let id = resolveActiveBrushShapeMaskID() ?? selectedMaskID else { return }
         let sensorStroke = brushStrokeForSensor(stroke)
-        updateCameraRaw(actionName: "Brush Stroke") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Brush Stroke")) { cameraRaw in
             guard let idx = cameraRaw.localAdjustments?.firstIndex(where: { $0.id == id }) else { return }
             if cameraRaw.localAdjustments?[idx].brush == nil {
                 cameraRaw.localAdjustments?[idx].brush = BrushMaskGeometry(strokes: [])
@@ -10764,7 +10764,7 @@ struct EditWorkspaceView: View {
             }
             .overlay(alignment: .top) {
                 Label(
-                    isGeneratingAIMask ? "Finding selection…" : aiMaskSelectionPrompt,
+                    isGeneratingAIMask ? String(localized: "Finding selection…") : aiMaskSelectionPrompt,
                     systemImage: isGeneratingAIMask ? "sparkles" : "viewfinder"
                 )
                 .font(.system(size: 11, weight: .medium))
@@ -10797,15 +10797,15 @@ struct EditWorkspaceView: View {
             && aiMaskTarget != .person && aiMaskTarget != .face
         guard aiMaskSelection.isRefining else {
             if aiMaskTarget == .person {
-                return "Click a person to select"
+                return String(localized: "Click a person to select")
             }
             return supportsBox
-                ? "Click or drag a box around an object"
-                : "Click a person or object"
+                ? String(localized: "Click or drag a box around an object")
+                : String(localized: "Click a person or object")
         }
         return aiMaskSelection.pointMode == .add
-            ? "Click to add to the mask · Option-click to subtract"
-            : "Click to subtract from the mask · Shift-click to add"
+            ? String(localized: "Click to add to the mask · Option-click to subtract")
+            : String(localized: "Click to subtract from the mask · Shift-click to add")
     }
 
     /// Where a top-left normalized point of the (unstraightened) source lands in the pane.
@@ -10927,7 +10927,7 @@ struct EditWorkspaceView: View {
             sourceOrientation: selectedImageOrientation,
             imageURL: imageURL
         ) { generated, replacementID in
-            installGeneratedAIMask(generated, replacing: replacementID, actionName: "Remove AI Mask Point")
+            installGeneratedAIMask(generated, replacing: replacementID, actionName: String(localized: "Remove AI Mask Point"))
         }
     }
 
@@ -10935,7 +10935,7 @@ struct EditWorkspaceView: View {
         guard case .mask = selectedLayer,
               var settings = metadataViewModel.editingMetadata.cameraRaw,
               layerSession.deleteSelectedLayer(in: &settings) == .commit else { return }
-        updateCameraRaw(actionName: "Delete Mask") { $0 = settings }
+        updateCameraRaw(actionName: String(localized: "Delete Mask")) { $0 = settings }
         commitEditAdjustments()
     }
 
@@ -10945,9 +10945,9 @@ struct EditWorkspaceView: View {
         case .global:
             return
         case .mask:
-            actionName = "Delete Mask"
+            actionName = String(localized: "Delete Mask")
         case .watermark:
-            actionName = "Delete Watermark"
+            actionName = String(localized: "Delete Watermark")
         }
         guard var settings = metadataViewModel.editingMetadata.cameraRaw,
               layerSession.deleteLayer(ref, in: &settings) == .commit else { return }
@@ -10971,20 +10971,20 @@ struct EditWorkspaceView: View {
 
     private func resetGlobalLayerAdjustments() {
         guard let current = metadataViewModel.editingMetadata.cameraRaw else {
-            showCopyPasteFeedback("Global layer is already reset")
+            showCopyPasteFeedback(String(localized: "Global layer is already reset"))
             return
         }
         var reset = current
         GlobalLayerResetBehavior.reset(&reset, isRaw: isSelectedImageRaw)
         guard reset != current else {
-            showCopyPasteFeedback("Global layer is already reset")
+            showCopyPasteFeedback(String(localized: "Global layer is already reset"))
             return
         }
-        updateCameraRaw(actionName: "Reset Global") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Reset Global")) { cameraRaw in
             GlobalLayerResetBehavior.reset(&cameraRaw, isRaw: isSelectedImageRaw)
         }
         commitEditAdjustments()
-        showCopyPasteFeedback("Global layer reset")
+        showCopyPasteFeedback(String(localized: "Global layer reset"))
     }
 
     private var isSelectedImageRaw: Bool {
@@ -11071,10 +11071,10 @@ struct EditWorkspaceView: View {
 
     private func resetColorAdjustments() {
         if isMultiImageDevelopEdit {
-            applyMultiSelectGlobalPatch(.resetColor, actionName: "Reset Color")
+            applyMultiSelectGlobalPatch(.resetColor, actionName: String(localized: "Reset Color"))
             return
         }
-        updateCameraRaw(actionName: "Reset Color") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Reset Color")) { cameraRaw in
             cameraRaw.whiteBalance = isSelectedImageRaw ? "As Shot" : nil
             cameraRaw.temperature = nil
             cameraRaw.tint = nil
@@ -11089,10 +11089,10 @@ struct EditWorkspaceView: View {
 
     private func resetExposureAdjustments() {
         if isMultiImageDevelopEdit {
-            applyMultiSelectGlobalPatch(.resetExposure, actionName: "Reset Exposure")
+            applyMultiSelectGlobalPatch(.resetExposure, actionName: String(localized: "Reset Exposure"))
             return
         }
-        updateCameraRaw(actionName: "Reset Exposure") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Reset Exposure")) { cameraRaw in
             cameraRaw.exposure2012 = nil
             cameraRaw.contrast2012 = nil
             cameraRaw.highlights2012 = nil
@@ -11106,10 +11106,10 @@ struct EditWorkspaceView: View {
 
     private func resetDetailAdjustments() {
         if isMultiImageDevelopEdit {
-            applyMultiSelectGlobalPatch(.resetDetail, actionName: "Reset Detail")
+            applyMultiSelectGlobalPatch(.resetDetail, actionName: String(localized: "Reset Detail"))
             return
         }
-        updateCameraRaw(actionName: "Reset Detail") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Reset Detail")) { cameraRaw in
             cameraRaw.sharpness = nil
             cameraRaw.clarity2012 = nil
             cameraRaw.dehaze = nil
@@ -11119,10 +11119,10 @@ struct EditWorkspaceView: View {
 
     private func resetHSLAdjustments() {
         if isMultiImageDevelopEdit {
-            applyMultiSelectGlobalPatch(.resetHSL, actionName: "Reset HSL")
+            applyMultiSelectGlobalPatch(.resetHSL, actionName: String(localized: "Reset HSL"))
             return
         }
-        updateCameraRaw(actionName: "Reset HSL") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Reset HSL")) { cameraRaw in
             cameraRaw.hslAdjustments = nil
         }
         commitEditAdjustments()
@@ -11130,10 +11130,10 @@ struct EditWorkspaceView: View {
 
     private func resetAnonymizerAdjustments() {
         if isMultiImageDevelopEdit {
-            applyMultiSelectGlobalPatch(.resetAnonymizer, actionName: "Reset Anonymizer")
+            applyMultiSelectGlobalPatch(.resetAnonymizer, actionName: String(localized: "Reset Anonymizer"))
             return
         }
-        updateCameraRaw(actionName: "Reset Anonymizer") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Reset Anonymizer")) { cameraRaw in
             cameraRaw.anonymizer = nil
         }
         commitEditAdjustments()
@@ -11141,10 +11141,10 @@ struct EditWorkspaceView: View {
 
     private func resetFilmAdjustments() {
         if isMultiImageDevelopEdit {
-            applyMultiSelectGlobalPatch(.resetFilm, actionName: "Reset Film")
+            applyMultiSelectGlobalPatch(.resetFilm, actionName: String(localized: "Reset Film"))
             return
         }
-        updateCameraRaw(actionName: "Reset Film") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Reset Film")) { cameraRaw in
             cameraRaw.filmEmulation = nil
         }
         commitEditAdjustments()
@@ -11171,7 +11171,7 @@ struct EditWorkspaceView: View {
                 .controlSize(.mini)
                 .help("Compare selected photos side by side and click any photo to adjust it individually")
                 Button("Reset Global") {
-                    applyMultiSelectGlobalPatch(.globalReset, actionName: "Reset Global")
+                    applyMultiSelectGlobalPatch(.globalReset, actionName: String(localized: "Reset Global"))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
@@ -11294,19 +11294,19 @@ struct EditWorkspaceView: View {
                 restoreMultiSelectSnapshots(
                     snapshots,
                     restoreBefore: true,
-                    actionName: "Undid \(actionName)"
+                    actionName: String(localized: "Undid \(actionName)")
                 )
             },
             redo: { [self] in
                 restoreMultiSelectSnapshots(
                     snapshots,
                     restoreBefore: false,
-                    actionName: "Redid \(actionName)"
+                    actionName: String(localized: "Redid \(actionName)")
                 )
             }
         )
 
-        showCopyPasteFeedback("\(actionName) (\(targets.count) photos)")
+        showCopyPasteFeedback(String(localized: "\(actionName) (\(targets.count) photos)"))
 
         let readService = SwiftExifReadService()
         let writeEngine = browserViewModel.writeEngine
@@ -11371,7 +11371,7 @@ struct EditWorkspaceView: View {
             multiSelectAnchorSettings = optimisticTargetByURL[anchorURL] ?? nil
         }
 
-        showCopyPasteFeedback("\(actionName) (\(targetURLs.count) photos)")
+        showCopyPasteFeedback(String(localized: "\(actionName) (\(targetURLs.count) photos)"))
 
         let readService = SwiftExifReadService()
         let writeEngine = browserViewModel.writeEngine
@@ -11509,13 +11509,13 @@ struct EditWorkspaceView: View {
                 }
             }
             let failedNames = failedURLs.map(\.lastPathComponent).sorted().joined(separator: ", ")
-            showCopyPasteFeedback("\(actionName): failed on \(failedURLs.count) photo(s) (\(failedNames))")
+            showCopyPasteFeedback(String(localized: "\(actionName): failed on \(failedURLs.count) photo(s) (\(failedNames))"))
         }
         onPendingStatusChanged?()
     }
 
     private func resetDevelopAdjustmentsKeepingCrop() {
-        updateCameraRaw(actionName: "Reset") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Reset")) { cameraRaw in
             DevelopAdjustmentsResetBehavior.reset(&cameraRaw, isRaw: isSelectedImageRaw)
         }
         selectedLayer = .global
@@ -11527,12 +11527,12 @@ struct EditWorkspaceView: View {
         let formatName: String
         if isHDREnabled {
             let format = ExportFormatHDR(rawValue: AppDefaults.store.string(forKey: UserDefaultsKeys.exportFormatHDR) ?? "") ?? .jxl
-            formatName = "HDR \(format.displayName)"
+            formatName = String(localized: "HDR \(format.displayName)")
         } else {
             let format = ExportFormatSDR(rawValue: AppDefaults.store.string(forKey: UserDefaultsKeys.exportFormatSDR) ?? "") ?? .jpeg
             formatName = format.displayName
         }
-        return exportSession.isExporting ? "Saving \(formatName)..." : "Save \(formatName)"
+        return exportSession.isExporting ? String(localized: "Saving \(formatName)...") : String(localized: "Save \(formatName)")
     }
 
     private func saveCurrentRenderedImage() {
@@ -11552,7 +11552,7 @@ struct EditWorkspaceView: View {
         }
         let folderURL = metadataViewModel.currentFolderURL ?? selectedImageURL.deletingLastPathComponent()
         let askedFolder = askForDevelopExportFolder(
-            startingAt: folderURL, message: "Choose a destination folder for the exported file"
+            startingAt: folderURL, message: String(localized: "Choose a destination folder for the exported file")
         )
         guard !askedFolder.cancelled else { return }
         // A named version's file is told apart from the Main Edit's, as in Export All Versions.
@@ -11615,11 +11615,12 @@ struct EditWorkspaceView: View {
         } onPersisted: { result in
             let url = result.outputURL
             // Same warning the batch export paths surface (BatchOperationResult).
+            let savedNotice = String(localized: "Saved \(url.lastPathComponent) to \(url.deletingLastPathComponent().lastPathComponent)")
             let watermarkWarning = result.watermarkWasMissing
-                ? " — watermark image missing (saved without it)"
+                ? " — " + String(localized: "watermark image missing (saved without it)")
                 : ""
             workspaceSession.showNotice(
-                "Saved \(url.lastPathComponent) to \(url.deletingLastPathComponent().lastPathComponent)\(watermarkWarning)",
+                savedNotice + watermarkWarning,
                 revealURL: url
             )
         }
@@ -11645,7 +11646,7 @@ struct EditWorkspaceView: View {
               !catalog.versions.isEmpty else { return }
         let folderURL = metadataViewModel.currentFolderURL ?? selectedImageURL.deletingLastPathComponent()
         let askedFolder = askForDevelopExportFolder(
-            startingAt: folderURL, message: "Choose a destination folder for the exported versions"
+            startingAt: folderURL, message: String(localized: "Choose a destination folder for the exported versions")
         )
         guard !askedFolder.cancelled else { return }
         let activeVersionID = catalog.activeVersionID
@@ -11667,7 +11668,7 @@ struct EditWorkspaceView: View {
 
             struct Variant { let name: String; let suffix: String; let settings: CameraRawSettings? }
             var variants = [Variant(
-                name: "Main Edit", suffix: "",
+                name: String(localized: "Main Edit"), suffix: "",
                 settings: activeVersionID == nil ? liveSettings : saved.persisted
             )]
             for version in versions {
@@ -11734,13 +11735,16 @@ struct EditWorkspaceView: View {
             )
         } onPersisted: { result in
             let url = result.outputURL
-            var notice = "Saved \(result.savedCount) version\(result.savedCount == 1 ? "" : "s") of "
-                + "\(selectedImageURL.lastPathComponent) to \(url.deletingLastPathComponent().lastPathComponent)"
+            let fileName = selectedImageURL.lastPathComponent
+            let folderName = url.deletingLastPathComponent().lastPathComponent
+            var notice = result.savedCount == 1
+                ? String(localized: "Saved 1 version of \(fileName) to \(folderName)")
+                : String(localized: "Saved \(result.savedCount) versions of \(fileName) to \(folderName)")
             if result.watermarkWasMissing {
-                notice += " — a watermark image is missing (saved without it)"
+                notice += " — " + String(localized: "a watermark image is missing (saved without it)")
             }
             if !result.failures.isEmpty {
-                notice += " — not saved: " + result.failures.joined(separator: "; ")
+                notice += " — " + String(localized: "not saved: \(result.failures.joined(separator: "; "))")
             }
             workspaceSession.showNotice(notice, revealURL: url)
         }
@@ -11773,11 +11777,11 @@ struct EditWorkspaceView: View {
 
     private func copyFilmstripSettings(from image: ImageFile) {
         guard let settings = filmstripSettings(for: image) else {
-            showCopyPasteFeedback("No develop settings")
+            showCopyPasteFeedback(String(localized: "No develop settings"))
             return
         }
         browserViewModel.copiedCameraRawSettings = settings
-        showCopyPasteFeedback("Copied from \(image.filename)")
+        showCopyPasteFeedback(String(localized: "Copied from \(image.filename)"))
     }
 
     /// Apply the shared settings clipboard to explicit targets without changing which thumbnails
@@ -11786,8 +11790,8 @@ struct EditWorkspaceView: View {
     private func pasteCopiedSettings(to urls: Set<URL>) {
         guard let settings = browserViewModel.copiedCameraRawSettings, !urls.isEmpty else { return }
         if urls.count == 1, urls.first == selectedImageURL {
-            performWhenSelectedImageReady("Paste") {
-                pasteCameraRawSettings(settings, includeCrop: false, feedback: "Pasted to 1 image")
+            performWhenSelectedImageReady(String(localized: "Paste")) {
+                pasteCameraRawSettings(settings, includeCrop: false, feedback: String(localized: "Pasted to 1 image"))
             }
         } else {
             // Feedback with the real counts comes from the write's completion.
@@ -11813,7 +11817,7 @@ struct EditWorkspaceView: View {
         Task { @MainActor in
             await metadataViewModel.waitForMetadataLoad()
             guard selectedImageURL == image.url, canMutateSingleImageDevelop else {
-                showCopyPasteFeedback("\(actionName) not applied: the selection changed")
+                showCopyPasteFeedback(String(localized: "\(actionName) not applied: the selection changed"))
                 return
             }
             action()
@@ -11824,7 +11828,7 @@ struct EditWorkspaceView: View {
     /// the destination. Crop stays opt-in, matching every other ordinary settings paste.
     private func applyFilmstripSettingsFromImageToCurrentSelection(_ image: ImageFile) {
         guard let settings = filmstripSettings(for: image) else {
-            showCopyPasteFeedback("No develop settings")
+            showCopyPasteFeedback(String(localized: "No develop settings"))
             return
         }
         let targets = browserViewModel.selectedImageIDs
@@ -11841,7 +11845,7 @@ struct EditWorkspaceView: View {
             source, onto: metadataViewModel.editingMetadata.cameraRaw, includeCrop: includeCrop,
             targetUsesIncrementalWhiteBalance: usesIncrementalWhiteBalance
         )
-        updateCameraRaw(actionName: "Paste Settings") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Paste Settings")) { cameraRaw in
             cameraRaw = result.settings
         }
         commitEditAdjustments()
@@ -11856,7 +11860,7 @@ struct EditWorkspaceView: View {
         resetCropZoom()
         selectedLayer = .global
         maskInteraction.stopBrushPainting()
-        updateCameraRaw(actionName: "Apply Template") { cameraRaw in
+        updateCameraRaw(actionName: String(localized: "Apply Template")) { cameraRaw in
             cameraRaw = result.settings
         }
 
@@ -11865,7 +11869,7 @@ struct EditWorkspaceView: View {
         } else {
             commitEditAdjustments()
         }
-        showCopyPasteFeedback(["Applied \(template.name)", result.skippedLayersMessage]
+        showCopyPasteFeedback([String(localized: "Applied \(template.name)"), result.skippedLayersMessage]
             .compactMap { $0 }.joined(separator: ". "))
     }
 
@@ -12060,7 +12064,6 @@ struct EditWorkspaceView: View {
         }
 
         let total = urls.count
-        let cropSuffix = includeCrop ? " (with crop)" : ""
         persistenceSession.scheduleBatchPersistence {
             do {
                 try await pasteWrites()
@@ -12072,16 +12075,28 @@ struct EditWorkspaceView: View {
             }
             restorePreviousState(of: failures.keys)
             let pastedCount = total - failures.count
-            var feedback = failures.isEmpty
-                ? "Pasted to \(total) image\(total == 1 ? "" : "s")\(cropSuffix)"
-                : "Pasted to \(pastedCount) of \(total) images\(cropSuffix); \(failures.count) failed: "
-                    + failures.keys.map(\.lastPathComponent).sorted().joined(separator: ", ")
+            var feedback: String
+            if failures.isEmpty {
+                switch (total == 1, includeCrop) {
+                case (true, false): feedback = String(localized: "Pasted to 1 image")
+                case (true, true): feedback = String(localized: "Pasted to 1 image (with crop)")
+                case (false, false): feedback = String(localized: "Pasted to \(total) images")
+                case (false, true): feedback = String(localized: "Pasted to \(total) images (with crop)")
+                }
+            } else {
+                let failedNames = failures.keys.map(\.lastPathComponent).sorted().joined(separator: ", ")
+                feedback = includeCrop
+                    ? String(localized: "Pasted to \(pastedCount) of \(total) images (with crop); \(failures.count) failed: \(failedNames)")
+                    : String(localized: "Pasted to \(pastedCount) of \(total) images; \(failures.count) failed: \(failedNames)")
+            }
             if !sidecarOnly.isEmpty {
-                feedback += ". Pasted to the XMP sidecar only (embedded copy not updated): "
-                    + sidecarOnly.keys.map(\.lastPathComponent).sorted().joined(separator: ", ")
+                let sidecarNames = sidecarOnly.keys.map(\.lastPathComponent).sorted().joined(separator: ", ")
+                feedback += ". " + String(localized: "Pasted to the XMP sidecar only (embedded copy not updated): \(sidecarNames)")
             }
             if skippedLayers > 0 {
-                feedback += ". \(skippedLayers) layer\(skippedLayers == 1 ? "" : "s") skipped (layer limit)"
+                feedback += ". " + (skippedLayers == 1
+                    ? String(localized: "1 layer skipped (layer limit)")
+                    : String(localized: "\(skippedLayers) layers skipped (layer limit)"))
             }
             showCopyPasteFeedback(feedback)
             if let reloadedURL, workspaceSession.isWorkspaceActive, selectedImageURL == reloadedURL {
@@ -12697,11 +12712,11 @@ struct EditWorkspaceView: View {
             // An unedited photo has nothing to copy; keep the previous clipboard, like the
             // filmstrip's Copy Settings, instead of silently emptying it.
             guard let settings = metadataViewModel.editingMetadata.cameraRaw else {
-                showCopyPasteFeedback("No develop settings")
+                showCopyPasteFeedback(String(localized: "No develop settings"))
                 return nil
             }
             browserViewModel.copiedCameraRawSettings = settings
-            showCopyPasteFeedback("Copied")
+            showCopyPasteFeedback(String(localized: "Copied"))
             return nil
         }
 
@@ -12763,9 +12778,9 @@ struct EditWorkspaceView: View {
 
             if selectedURLs.count == 1 {
                 // The selected photo's saved settings must be loaded before they are merged.
-                performWhenSelectedImageReady("Paste") {
+                performWhenSelectedImageReady(String(localized: "Paste")) {
                     pasteCameraRawSettings(copied, includeCrop: withCrop,
-                                           feedback: withCrop ? "Pasted (with crop)" : "Pasted")
+                                           feedback: withCrop ? String(localized: "Pasted (with crop)") : String(localized: "Pasted"))
                 }
             } else {
                 // Feedback with the real counts comes from the write's completion.
@@ -12783,8 +12798,8 @@ struct EditWorkspaceView: View {
             guard let (copied, selectedURLs) = Self.developPaste(from: browserViewModel) else { return event }
 
             if selectedURLs.count == 1 {
-                performWhenSelectedImageReady("Paste") {
-                    pasteCameraRawSettings(copied, includeCrop: true, feedback: "Pasted (with crop)")
+                performWhenSelectedImageReady(String(localized: "Paste")) {
+                    pasteCameraRawSettings(copied, includeCrop: true, feedback: String(localized: "Pasted (with crop)"))
                 }
             } else {
                 pasteToMultipleImages(copied, urls: selectedURLs, includeCrop: true)
@@ -12827,7 +12842,7 @@ private struct EditWorkspaceExportFailureAlertModifier: ViewModifier {
         )) {
             Button("OK", role: .cancel) { exportSession.dismissError() }
         } message: {
-            Text(exportSession.errorMessage ?? "The export could not be completed.")
+            Text(exportSession.errorMessage ?? String(localized: "The export could not be completed."))
         }
     }
 }
@@ -12844,7 +12859,7 @@ private struct DevelopPrimaryPersistenceFailureAlertModifier: ViewModifier {
                 persistenceSession.dismissPrimaryPersistenceResult()
             }
         } message: {
-            Text(persistenceSession.primaryPersistenceErrorMessage ?? "The Develop edits could not be saved.")
+            Text(persistenceSession.primaryPersistenceErrorMessage ?? String(localized: "The Develop edits could not be saved."))
         }
     }
 }
@@ -12861,7 +12876,7 @@ private struct DevelopBatchPersistenceFailureAlertModifier: ViewModifier {
                 persistenceSession.dismissBatchPersistenceResult()
             }
         } message: {
-            Text(persistenceSession.batchPersistenceErrorMessage ?? "The settings could not be written.")
+            Text(persistenceSession.batchPersistenceErrorMessage ?? String(localized: "The settings could not be written."))
         }
     }
 }

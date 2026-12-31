@@ -44,15 +44,15 @@ nonisolated enum KeywordListKey: Hashable, CustomStringConvertible, Sendable {
     var displayName: String {
         switch self {
         case .quick(let type):
-            return "\(type.displayName) Quick List"
+            return String(localized: "\(type.displayName) Quick List")
         case .approved(let field):
-            return "Approved \(field.displayName)"
+            return String(localized: "Approved \(field.displayName)")
         case .structured:
-            return "Structured Keywords"
+            return String(localized: "Structured Keywords")
         case .structuredLibrary:
-            return "Structured Keyword Lists and Selection"
+            return String(localized: "Structured Keyword Lists and Selection")
         case .structuredPersonShown:
-            return "Person Names"
+            return String(localized: "Person Names")
         }
     }
 }

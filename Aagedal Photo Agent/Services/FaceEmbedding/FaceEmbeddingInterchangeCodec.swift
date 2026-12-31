@@ -11,17 +11,17 @@ nonisolated enum FaceEmbeddingInterchangeError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidByteCount(let actual):
-            return "The face embedding has \(actual) bytes; FEM2-512 requires exactly 2,056."
+            return String(localized: "The face embedding has \(actual) bytes; FEM2-512 requires exactly 2,056.")
         case .invalidMagic:
-            return "The face embedding does not have the FEM2 header."
+            return String(localized: "The face embedding does not have the FEM2 header.")
         case .invalidDimension(let actual):
-            return "The face embedding has dimension \(actual); this library requires 512."
+            return String(localized: "The face embedding has dimension \(actual); this library requires 512.")
         case .nonFiniteValue(let index):
-            return "The face embedding contains a non-finite value at index \(index)."
+            return String(localized: "The face embedding contains a non-finite value at index \(index).")
         case .zeroVector:
-            return "The face embedding is a zero vector."
+            return String(localized: "The face embedding is a zero vector.")
         case .notL2Normalized(let norm):
-            return "The face embedding has L2 norm \(norm); this library requires a normalized vector."
+            return String(localized: "The face embedding has L2 norm \(norm); this library requires a normalized vector.")
         }
     }
 }

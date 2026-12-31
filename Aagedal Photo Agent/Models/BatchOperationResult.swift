@@ -66,37 +66,47 @@ struct BatchOperationResult: Identifiable, Sendable {
     var summaryLine: String {
         switch outcome {
         case .cancelled:
-            return "\(title) cancelled. \(successCount) of \(totalCount) completed."
+            return String(localized: "\(title) cancelled. \(successCount) of \(totalCount) completed.")
         case .success:
-            return "\(title): \(successCount) of \(totalCount) completed."
+            return String(localized: "\(title): \(successCount) of \(totalCount) completed.")
         case .partial:
             var parts: [String] = []
             if !failedFilenames.isEmpty {
                 let n = failedFilenames.count
-                parts.append("\(n) \(n == 1 ? "failure" : "failures")")
+                parts.append(n == 1 ? String(localized: "1 failure") : String(localized: "\(n) failures"))
             }
             if !copyFailureFilenames.isEmpty {
                 let n = copyFailureFilenames.count
-                parts.append("metadata copy failed for \(n) \(n == 1 ? "image" : "images")")
+                parts.append(n == 1
+                    ? String(localized: "metadata copy failed for 1 image")
+                    : String(localized: "metadata copy failed for \(n) images"))
             }
             if !overlayFailureFilenames.isEmpty {
                 let n = overlayFailureFilenames.count
-                parts.append("IPTC overlay failed for \(n) \(n == 1 ? "image" : "images")")
+                parts.append(n == 1
+                    ? String(localized: "IPTC overlay failed for 1 image")
+                    : String(localized: "IPTC overlay failed for \(n) images"))
             }
             if !cleanupFailurePaths.isEmpty {
                 let n = cleanupFailurePaths.count
-                parts.append("\(n) private \(n == 1 ? "staging folder needs" : "staging folders need") cleanup")
+                parts.append(n == 1
+                    ? String(localized: "1 private staging folder needs cleanup")
+                    : String(localized: "\(n) private staging folders need cleanup"))
             }
             if !staleSidecarFilenames.isEmpty {
                 let n = staleSidecarFilenames.count
-                parts.append("\(n) \(n == 1 ? "image" : "images") used embedded metadata (.xmp sidecar looked stale)")
+                parts.append(n == 1
+                    ? String(localized: "1 image used embedded metadata (.xmp sidecar looked stale)")
+                    : String(localized: "\(n) images used embedded metadata (.xmp sidecar looked stale)"))
             }
             if !missingWatermarkFilenames.isEmpty {
                 let n = missingWatermarkFilenames.count
-                parts.append("watermark image missing for \(n) \(n == 1 ? "image" : "images") (exported without it)")
+                parts.append(n == 1
+                    ? String(localized: "watermark image missing for 1 image (exported without it)")
+                    : String(localized: "watermark image missing for \(n) images (exported without it)"))
             }
             let warning = parts.isEmpty ? "" : ": \(parts.joined(separator: "; "))"
-            return "\(title): \(successCount) of \(totalCount)\(warning)."
+            return String(localized: "\(title): \(successCount) of \(totalCount)\(warning).")
         }
     }
 }

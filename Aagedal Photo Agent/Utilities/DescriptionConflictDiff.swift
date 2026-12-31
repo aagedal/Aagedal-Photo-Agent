@@ -84,7 +84,7 @@ nonisolated struct DescriptionConflictDiff: Sendable, Equatable {
     }
 
     var summary: String {
-        guard diffBlockCount > 0 else { return "No differences" }
+        guard diffBlockCount > 0 else { return String(localized: "No differences") }
 
         let base: String
         if isWhitespaceOnlyDifference {
@@ -94,24 +94,26 @@ nonisolated struct DescriptionConflictDiff: Sendable, Equatable {
                 }
             }
             if hasLineEndingDifference && hasHorizontalWhitespace {
-                base = "Differs only in whitespace and line breaks"
+                base = String(localized: "Differs only in whitespace and line breaks")
             } else if hasLineEndingDifference {
-                base = "Differs only in line breaks"
+                base = String(localized: "Differs only in line breaks")
             } else {
-                base = "Differs only in whitespace"
+                base = String(localized: "Differs only in whitespace")
             }
         } else {
-            base = diffBlockCount == 1 ? "1 difference" : "\(diffBlockCount) differences"
+            base = diffBlockCount == 1 ? String(localized: "1 difference") : String(localized: "\(diffBlockCount) differences")
         }
 
         let delta = xmpDescription.count - iptcCaptionAbstract.count
         if delta > 0 {
-            let unit = delta == 1 ? "char" : "chars"
-            return "\(base) · XMP +\(delta) \(unit)"
+            return delta == 1
+                ? String(localized: "\(base) · XMP +1 char")
+                : String(localized: "\(base) · XMP +\(delta) chars")
         } else if delta < 0 {
             let absDelta = -delta
-            let unit = absDelta == 1 ? "char" : "chars"
-            return "\(base) · IPTC +\(absDelta) \(unit)"
+            return absDelta == 1
+                ? String(localized: "\(base) · IPTC +1 char")
+                : String(localized: "\(base) · IPTC +\(absDelta) chars")
         }
         return base
     }

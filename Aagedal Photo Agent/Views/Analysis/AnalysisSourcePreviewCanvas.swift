@@ -473,7 +473,7 @@ struct AnalysisSourceThumbnail: View {
                     if let compMode = comparisonPixelMode {
                         AnalysisComparisonLoupeLayer(
                             inspection: inspection,
-                            primaryTitle: comparisonImageFile != nil ? (url?.lastPathComponent ?? "Primary") : nil,
+                            primaryTitle: comparisonImageFile != nil ? (url?.lastPathComponent ?? String(localized: "Primary", comment: "The primary image in an image comparison")) : nil,
                             primarySourceImage: loupeViewImage,
                             primaryIsUnavailable: (loupeLoadFailedIdentity != nil
                                 && loupeLoadFailedIdentity == loupeLoadIdentity)
@@ -1784,7 +1784,7 @@ struct AnalysisSourceThumbnail: View {
                 .interpolation(useNearestNeighborScaling ? .none : .high)
                 .scaledToFit()
                 .accessibilityLabel(
-                    "\(label): \(url?.lastPathComponent ?? "analyzed image")"
+                    "\(label): \(url?.lastPathComponent ?? String(localized: "analyzed image"))"
                 )
 
             if showsLabel {
@@ -2315,7 +2315,7 @@ struct AnalysisSourceThumbnail: View {
                 }
                 if annotationEditSession.isGroupMove {
                     if annotationEditSession.updated != annotationEditSession.originals {
-                        saveAnnotations(annotationEditSession.updated, actionName: "Move Annotations", for: sessionPane)
+                        saveAnnotations(annotationEditSession.updated, actionName: String(localized: "Move Annotations"), for: sessionPane)
                     }
                 } else {
                     setSelectedIDs([annotationEditSession.primaryOriginal.id], for: sessionPane)
@@ -2858,7 +2858,7 @@ private struct AnalysisComparisonLoupe: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             loupeColumn(
-                title: primaryTitle ?? "Primary",
+                title: primaryTitle ?? String(localized: "Primary", comment: "The primary image in an image comparison"),
                 viewLabel: primaryViewLabel,
                 pixelCoords: "x \(primarySourcePixel.x), y \(primarySourcePixel.y)",
                 crop: primaryCrop,
@@ -2870,7 +2870,7 @@ private struct AnalysisComparisonLoupe: View {
             Divider()
 
             loupeColumn(
-                title: comparisonTitle ?? "Comparison",
+                title: comparisonTitle ?? String(localized: "Comparison", comment: "The comparison image in an image comparison"),
                 viewLabel: comparisonViewLabel,
                 pixelCoords: comparisonTitle != nil
                     ? comparisonPixelCoordinate
@@ -2924,14 +2924,14 @@ private struct AnalysisComparisonLoupe: View {
             .frame(width: displaySize)
 
             loupeSquare(
-                title: isBoundedPreview ? "100% preview" : "100%",
+                title: isBoundedPreview ? String(localized: "100% preview") : "100%",
                 crop: crop,
                 isUnavailable: isUnavailable,
                 magnification: 1 * resolutionScale
             )
 
             loupeSquare(
-                title: isBoundedPreview ? "400% preview" : "400%",
+                title: isBoundedPreview ? String(localized: "400% preview") : "400%",
                 crop: crop,
                 isUnavailable: isUnavailable,
                 magnification: 4 * resolutionScale
@@ -3074,8 +3074,8 @@ private struct AnalysisTruePixelLoupe: View {
             }
 
             HStack(alignment: .top, spacing: 8) {
-                loupePane(title: isBoundedPreview ? "100% preview" : "100%", magnification: 1)
-                loupePane(title: isBoundedPreview ? "400% preview" : "400%", magnification: 4)
+                loupePane(title: isBoundedPreview ? String(localized: "100% preview") : "100%", magnification: 1)
+                loupePane(title: isBoundedPreview ? String(localized: "400% preview") : "400%", magnification: 4)
             }
 
             Text(viewLabel)
@@ -3170,11 +3170,11 @@ private struct AnalysisTruePixelLoupe: View {
     private var caption: String {
         guard let crop else {
             if isUnavailable {
-                return "Selected pixel view could not be loaded"
+                return String(localized: "Selected pixel view could not be loaded")
             }
-            return "Loading \(viewLabel.lowercased()) pixels…"
+            return String(localized: "Loading \(viewLabel.lowercased()) pixels…")
         }
-        return "\(Int(crop.pixelRect.width)) × \(Int(crop.pixelRect.height)) px · nearest-neighbor magnification"
+        return String(localized: "\(Int(crop.pixelRect.width)) × \(Int(crop.pixelRect.height)) px · nearest-neighbor magnification")
     }
 }
 
@@ -3287,22 +3287,13 @@ struct PixelInspectionReadout: View {
                                     .foregroundStyle(.secondary)
                                     .help("Values come from the downsampled preview; turn on the Loupe or zoom in to read full-resolution values")
                             }
-                            Text(
-                                "sRGB 16-bit  R: \(rgba.red)  |  G: \(rgba.green)  |  "
-                                    + "B: \(rgba.blue)  |  A: \(rgba.alpha)"
-                            )
+                            Text("sRGB 16-bit  R: \(rgba.red)  |  G: \(rgba.green)  |  B: \(rgba.blue)  |  A: \(rgba.alpha)")
                             .monospacedDigit()
                             .textSelection(.enabled)
                             .help("Values are converted to 16-bit sRGB, so wide-gamut and HDR files read differently from their stored numbers")
                         }
                         Spacer()
-                        Text(
-                            String(
-                                format: "Display %.2f%%, %.2f%%",
-                                sample.normalizedDisplayPoint.x * 100,
-                                sample.normalizedDisplayPoint.y * 100
-                            )
-                        )
+                        Text("Display \(Double(sample.normalizedDisplayPoint.x * 100), specifier: "%.2f")%, \(Double(sample.normalizedDisplayPoint.y * 100), specifier: "%.2f")%")
                         .monospacedDigit()
                         .foregroundStyle(.tertiary)
                     } else {
@@ -3321,15 +3312,16 @@ struct PixelInspectionReadout: View {
 
     private var accessibilityLabel: String {
         guard let sample else {
-            return "Pixel inspector. Hover over the image to inspect a source pixel."
+            return String(localized: "Pixel inspector. Hover over the image to inspect a source pixel.")
         }
+        let x = sample.sourcePixel.x
+        let y = sample.sourcePixel.y
         if let rgba = sample.rgba16 {
-            let origin = sample.rgbaSource == .preview ? "Preview pixel " : ""
-            return "Source pixel x \(sample.sourcePixel.x), y \(sample.sourcePixel.y). "
-                + "\(origin)16-bit sRGB red \(rgba.red), green \(rgba.green), "
-                + "blue \(rgba.blue), alpha \(rgba.alpha)"
+            return sample.rgbaSource == .preview
+                ? String(localized: "Source pixel x \(x), y \(y). Preview pixel 16-bit sRGB red \(rgba.red), green \(rgba.green), blue \(rgba.blue), alpha \(rgba.alpha)")
+                : String(localized: "Source pixel x \(x), y \(y). 16-bit sRGB red \(rgba.red), green \(rgba.green), blue \(rgba.blue), alpha \(rgba.alpha)")
         }
-        return "Source pixel x \(sample.sourcePixel.x), y \(sample.sourcePixel.y)"
+        return String(localized: "Source pixel x \(x), y \(y)")
     }
 }
 
@@ -3395,8 +3387,8 @@ enum AnalysisCaseItemDeletion: Equatable {
 
     var title: String {
         switch self {
-        case .note: "Delete this note?"
-        case .timedObservation: "Delete this timed observation?"
+        case .note: String(localized: "Delete this note?")
+        case .timedObservation: String(localized: "Delete this timed observation?")
         }
     }
 }

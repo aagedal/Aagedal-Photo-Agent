@@ -23,15 +23,15 @@ actor FFmpegWhisperArtifactAdmissionService {
         var errorDescription: String? {
             switch self {
             case .invalidArtifact, .unsafePath:
-                return "The transcription files couldn't be opened. Remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible."
+                return String(localized: "The transcription files couldn't be opened. Remove and download the model again in Settings → Transcription. If you chose custom files, check that they're compatible.")
             case .artifactChanged, .configurationMismatch:
-                return "The transcription files changed since transcription was turned on. Turn it on again in Settings → Transcription."
+                return String(localized: "The transcription files changed since transcription was turned on. Turn it on again in Settings → Transcription.")
             case .revoked:
-                return "Transcription was turned off. Turn it on again in Settings → Transcription."
+                return String(localized: "Transcription was turned off. Turn it on again in Settings → Transcription.")
             case .capacityExceeded:
-                return "Transcription can't set up more files until the app restarts. Quit and reopen the app, then try again."
+                return String(localized: "Transcription can't set up more files until the app restarts. Quit and reopen the app, then try again.")
             case .pinMismatch:
-                return "The transcription files don't match the expected download. Remove and download the model again in Settings → Transcription, or reinstall the app."
+                return String(localized: "The transcription files don't match the expected download. Remove and download the model again in Settings → Transcription, or reinstall the app.")
             }
         }
     }

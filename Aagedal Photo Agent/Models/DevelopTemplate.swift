@@ -42,7 +42,7 @@ nonisolated struct DevelopTemplate: Codable, Identifiable, Sendable, Equatable {
         }
         guard version <= Self.currentSchemaVersion else {
             throw EditorialJSONSchemaError.newerSchemaRequiresReadOnly(
-                document: "Develop template", found: version, supported: Self.currentSchemaVersion
+                document: String(localized: "Develop template"), found: version, supported: Self.currentSchemaVersion
             )
         }
         id = try container.decode(UUID.self, forKey: .id)
@@ -67,15 +67,19 @@ nonisolated struct DevelopTemplate: Codable, Identifiable, Sendable, Equatable {
     /// A compact description used by the selector and Settings list.
     var summary: String {
         var parts: [String] = []
-        if settings.hasTemplateGlobalAdjustments { parts.append("Global") }
-        if includesCrop, settings.crop?.isEffectiveCrop == true { parts.append("Crop") }
+        if settings.hasTemplateGlobalAdjustments {
+            parts.append(String(localized: "Global", comment: "Develop template summary: includes global adjustments"))
+        }
+        if includesCrop, settings.crop?.isEffectiveCrop == true {
+            parts.append(String(localized: "Crop", comment: "Develop template summary: includes a crop"))
+        }
         if let count = settings.localAdjustments?.count, count > 0 {
-            parts.append("\(count) mask\(count == 1 ? "" : "s")")
+            parts.append(count == 1 ? String(localized: "1 mask") : String(localized: "\(count) masks"))
         }
         if let count = settings.watermarkLayers?.count, count > 0 {
-            parts.append("\(count) watermark\(count == 1 ? "" : "s")")
+            parts.append(count == 1 ? String(localized: "1 watermark") : String(localized: "\(count) watermarks"))
         }
-        return parts.isEmpty ? "No adjustments" : parts.joined(separator: " • ")
+        return parts.isEmpty ? String(localized: "No adjustments") : parts.joined(separator: " • ")
     }
 
     /// Returns a copy suitable for a different image (see `applicationResult(preserving:)`).

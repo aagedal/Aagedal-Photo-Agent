@@ -20,11 +20,11 @@ nonisolated struct CaptionDraftPersistence: Sendable {
                 throw CaptionWorkspaceFlushError.replayConflict(failure.message)
             }
             throw CaptionWorkspaceFlushError.persistenceFailed(
-                persistence.failure?.message ?? "The captured Caption draft did not finish saving."
+                persistence.failure?.message ?? String(localized: "The captured Caption draft did not finish saving.")
             )
         }
         guard let installed = persistence.installedSidecar else {
-            throw CaptionWorkspaceFlushError.persistenceFailed("The captured metadata draft has no verified save receipt.")
+            throw CaptionWorkspaceFlushError.persistenceFailed(String(localized: "The captured metadata draft has no verified save receipt."))
         }
         return installed
     }
@@ -67,10 +67,10 @@ nonisolated enum CaptionConflictRecoveryError: LocalizedError, Sendable {
     case obsoleteReview, reviewInProgress, unsafeExport, exportVerificationFailed
     var errorDescription: String? {
         switch self {
-        case .obsoleteReview: return "The queued requests changed. Review and export the current conflict again."
-        case .reviewInProgress: return "Queued edits for this photo are being reviewed. Finish or cancel the review first."
-        case .unsafeExport: return "Choose a separate recovery JSON file outside the photo metadata folder. Existing photo and sidecar files must be preserved."
-        case .exportVerificationFailed: return "The recovery export could not be verified. All queued edits were retained. Export again before discarding."
+        case .obsoleteReview: return String(localized: "The queued requests changed. Review and export the current conflict again.")
+        case .reviewInProgress: return String(localized: "Queued edits for this photo are being reviewed. Finish or cancel the review first.")
+        case .unsafeExport: return String(localized: "Choose a separate recovery JSON file outside the photo metadata folder. Existing photo and sidecar files must be preserved.")
+        case .exportVerificationFailed: return String(localized: "The recovery export could not be verified. All queued edits were retained. Export again before discarding.")
         }
     }
 }
@@ -744,7 +744,7 @@ nonisolated enum CaptionSessionError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .transitionInProgress:
-            return "Another caption action is already committing edits."
+            return String(localized: "Another caption action is already committing edits.")
         }
     }
 }
@@ -1073,9 +1073,9 @@ nonisolated enum CaptionWorkspaceFlushError: LocalizedError, Equatable, Sendable
     var errorDescription: String? {
         switch self {
         case .handlerUnavailable:
-            return "The caption editor is not ready to commit changes."
+            return String(localized: "The caption editor is not ready to commit changes.")
         case .sidecarUnavailable:
-            return "The current folder is unavailable, so caption changes could not be saved."
+            return String(localized: "The current folder is unavailable, so caption changes could not be saved.")
         case let .persistenceFailed(message), let .replayConflict(message):
             return message
         }
@@ -1109,16 +1109,16 @@ nonisolated enum MetadataReviewDraftCapture {
             guard baselineSidecar.sourceFile == imageURL.lastPathComponent,
                   try editorialBytes(baselineSidecar.metadata) == editorialBytes(previous) else {
                 throw CaptionWorkspaceFlushError.persistenceFailed(
-                    "The Metadata Review baseline changed. The visible edit was retained; reload the saved metadata before capturing it again.")
+                    String(localized: "The Metadata Review baseline changed. The visible edit was retained; reload the saved metadata before capturing it again."))
             }
         }
         guard try editorialBytes(previous) != editorialBytes(edited) else { return nil }
         if baselineSidecar == nil, creationEvidence == nil {
-            throw CaptionWorkspaceFlushError.persistenceFailed("The first Metadata Review draft requires a verified photo and XMP baseline.")
+            throw CaptionWorkspaceFlushError.persistenceFailed(String(localized: "The first Metadata Review draft requires a verified photo and XMP baseline."))
         }
         let changes = MetadataHistoryEntry.changes(from: previous, to: edited, timestamp: timestamp)
         guard !changes.isEmpty else {
-            throw CaptionWorkspaceFlushError.persistenceFailed("This Metadata Review change cannot be represented as an editorial draft.")
+            throw CaptionWorkspaceFlushError.persistenceFailed(String(localized: "This Metadata Review change cannot be represented as an editorial draft."))
         }
         let baselineHistory = baselineSidecar?.history ?? []
         var history = baselineHistory + changes

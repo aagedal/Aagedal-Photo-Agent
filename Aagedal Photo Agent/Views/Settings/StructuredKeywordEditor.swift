@@ -25,7 +25,7 @@ struct StructuredKeywordEditor: View {
     var initialTree: [StructuredKeyword]? = nil
     var saveHandler: (([StructuredKeyword]) async throws -> Bool)? = nil
     /// Title shown in the editor header.
-    var title: String = "Structured Keywords"
+    var title: String = String(localized: "Structured Keywords")
     /// Capitalized noun for a leaf node, used in buttons/menus ("Add \(leafNoun)").
     var leafNoun: String = "Keyword"
     /// Default filename offered when exporting the tree.
@@ -45,7 +45,37 @@ struct StructuredKeywordEditor: View {
     /// Called once `navigationRequest` has been handled so it is not replayed on reload.
     var onConsumeNavigationRequest: (() -> Void)? = nil
 
-    private var leafNounLower: String { leafNoun.lowercased() }
+    /// `leafNoun` is an English token ("Keyword" or "Name") chosen by the host. Every
+    /// sentence that mentions it is a whole localized string per noun, so translators never
+    /// have to inflect a spliced-in word. Unknown tokens fall back to the keyword wording.
+    private var leafIsName: Bool { leafNoun == "Name" }
+
+    private static var emptyNamePlaceholder: String {
+        String(localized: "(empty)", comment: "Placeholder shown for a keyword row with no name")
+    }
+
+    private static var savedFeedback: String {
+        String(localized: "Saved", comment: "Footer feedback after the list was saved")
+    }
+
+    private func leafCountText(_ count: Int) -> String {
+        if leafIsName {
+            return count == 1 ? String(localized: "1 name") : String(localized: "\(count) names")
+        }
+        return count == 1 ? String(localized: "1 keyword") : String(localized: "\(count) keywords")
+    }
+
+    private var addLeafTitle: String {
+        leafIsName ? String(localized: "Add Name") : String(localized: "Add Keyword")
+    }
+
+    private var addChildLeafTitle: String {
+        leafIsName ? String(localized: "Add Child Name") : String(localized: "Add Child Keyword")
+    }
+
+    private var convertToLeafTitle: String {
+        leafIsName ? String(localized: "Convert to Name") : String(localized: "Convert to Keyword")
+    }
 
     private struct MoveSheetRequest: Identifiable {
         let id: UUID
@@ -187,7 +217,7 @@ struct StructuredKeywordEditor: View {
         .sheet(item: $moveRequest) { request in
             if let node = findNode(id: request.id, in: root) {
                 MoveToCategorySheet(
-                    rowName: node.name.isEmpty ? "(empty)" : node.name,
+                    rowName: node.name.isEmpty ? Self.emptyNamePlaceholder : node.name,
                     movesChildren: node.hasChildren,
                     destinations: root.moveDestinations(for: node),
                     onMove: { performMove(node, to: $0) },
@@ -222,7 +252,7 @@ struct StructuredKeywordEditor: View {
                     .background(Color.accentColor.opacity(0.14), in: Capsule())
             }
             Spacer()
-            Text("\(cachedKeywordCount) \(cachedKeywordCount == 1 ? leafNounLower : leafNounLower + "s")")
+            Text(leafCountText(cachedKeywordCount))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -248,9 +278,9 @@ struct StructuredKeywordEditor: View {
             Button {
                 addTopLevel(kind: .keyword)
             } label: {
-                Label("Add \(leafNoun)", systemImage: "tag")
+                Label(addLeafTitle, systemImage: "tag")
             }
-            .help("Add a top-level \(leafNounLower) (⌘N)")
+            .help(leafIsName ? String(localized: "Add a top-level name (⌘N)") : String(localized: "Add a top-level keyword (⌘N)"))
             .keyboardShortcut("n", modifiers: .command)
             Button {
                 addTopLevel(kind: .container)
@@ -283,7 +313,11 @@ struct StructuredKeywordEditor: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 TextField(
-                    supportsTitles ? "Search names, titles, or synonyms…" : "Search \(leafNounLower)s or synonyms…",
+                    supportsTitles
+                        ? String(localized: "Search names, titles, or synonyms…")
+                        : (leafIsName
+                            ? String(localized: "Search names or synonyms…")
+                            : String(localized: "Search keywords or synonyms…")),
                     text: $searchText
                 )
                 .textFieldStyle(.plain)
@@ -381,7 +415,7 @@ struct StructuredKeywordEditor: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 28))
                 .foregroundStyle(.secondary)
-            Text("No matching \(leafNounLower)s")
+            Text(leafIsName ? String(localized: "No matching names") : String(localized: "No matching keywords"))
                 .font(.headline)
             Text("“\(trimmedSearch)” isn’t in this list yet.")
                 .font(.caption)
@@ -402,9 +436,15 @@ struct StructuredKeywordEditor: View {
             Image(systemName: "list.bullet.indent")
                 .font(.system(size: 36))
                 .foregroundStyle(.secondary)
-            Text("No \(leafNounLower)s yet")
+            Text(leafIsName ? String(localized: "No names yet") : String(localized: "No keywords yet"))
                 .font(.headline)
-            Text("Click **Add \(leafNoun)** above (or press ⌘N) to start building your tree. Use Tab to indent a row as a child of the row above it.")
+            Group {
+                if leafIsName {
+                    Text("Click **Add Name** above (or press ⌘N) to start building your tree. Use Tab to indent a row as a child of the row above it.")
+                } else {
+                    Text("Click **Add Keyword** above (or press ⌘N) to start building your tree. Use Tab to indent a row as a child of the row above it.")
+                }
+            }
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -429,7 +469,7 @@ struct StructuredKeywordEditor: View {
             if isEmbedded {
                 Button("Revert") { requestCancel() }
                     .disabled(!hasUnsavedChanges || isLoading || isSaving)
-                Button(isSaving ? "Saving…" : "Save") { save() }
+                Button(isSaving ? String(localized: "Saving…") : String(localized: "Save")) { save() }
                     .disabled(
                         !hasUnsavedChanges
                             || isLoading
@@ -441,7 +481,7 @@ struct StructuredKeywordEditor: View {
             } else {
                 Button("Cancel") { requestCancel() }
                     .keyboardShortcut(.cancelAction)
-                Button(isSaving ? "Saving…" : "Save") { save() }
+                Button(isSaving ? String(localized: "Saving…") : String(localized: "Save")) { save() }
                     .disabled(isLoading || isSaving || (initialTree == nil && service.hasReadFailure))
                     .keyboardShortcut("s", modifiers: .command)
                     .buttonStyle(.borderedProminent)
@@ -511,9 +551,9 @@ struct StructuredKeywordEditor: View {
                         .frame(width: 12)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(item.isExpanded ? "Collapse \(node.name)" : "Expand \(node.name)")
-                .accessibilityValue(item.isExpanded ? "Expanded" : "Collapsed")
-                .help(item.isExpanded ? "Collapse \(node.name)" : "Expand \(node.name)")
+                .accessibilityLabel(item.isExpanded ? String(localized: "Collapse \(node.name)") : String(localized: "Expand \(node.name)"))
+                .accessibilityValue(item.isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
+                .help(item.isExpanded ? String(localized: "Collapse \(node.name)") : String(localized: "Expand \(node.name)"))
             } else {
                 Spacer().frame(width: 12)
             }
@@ -532,8 +572,10 @@ struct StructuredKeywordEditor: View {
                     .frame(width: 14)
             }
             .buttonStyle(.plain)
-            .help(node.isContainer ? "Category (won't be applied as a keyword). Click to make it a keyword." : "Keyword. Click to make it a category.")
-            .accessibilityLabel(node.isContainer ? "Make \(node.name) a keyword" : "Make \(node.name) a category")
+            .help(node.isContainer
+                ? String(localized: "Category (won't be applied as a keyword). Click to make it a keyword.")
+                : String(localized: "Keyword. Click to make it a category."))
+            .accessibilityLabel(node.isContainer ? String(localized: "Make \(node.name) a keyword") : String(localized: "Make \(node.name) a category"))
 
             // Name
             if isRenaming {
@@ -554,7 +596,7 @@ struct StructuredKeywordEditor: View {
                 .onSubmit { renamingID = nil }
                 .onExitCommand { cancelRename(node) }
             } else {
-                Text(node.name.isEmpty ? "(empty)" : node.name)
+                Text(node.name.isEmpty ? Self.emptyNamePlaceholder : node.name)
                     .foregroundStyle(node.name.isEmpty ? .secondary : (node.isContainer ? .secondary : .primary))
                     .italic(node.isContainer)
                     .onTapGesture(count: 2) { startRename(node) }
@@ -662,7 +704,7 @@ struct StructuredKeywordEditor: View {
         .modifier(ConditionalNodeDraggable(
             enabled: !isRenaming,
             payload: item.id.uuidString,
-            label: node.name.isEmpty ? "(empty)" : node.name,
+            label: node.name.isEmpty ? Self.emptyNamePlaceholder : node.name,
             systemImage: node.isContainer ? "folder" : "tag"
         ))
         .dropDestination(for: String.self) { items, _ in
@@ -704,7 +746,7 @@ struct StructuredKeywordEditor: View {
     private func rowMenu(for node: EditableStructuredKeyword) -> some View {
         Button("Rename") { startRename(node) }
         if supportsTitles, !node.isContainer {
-            Button(node.title == nil ? "Set Title…" : "Edit Title…") {
+            Button(node.title == nil ? String(localized: "Set Title…") : String(localized: "Edit Title…")) {
                 activePopover = .title(node.id)
             }
         }
@@ -713,7 +755,7 @@ struct StructuredKeywordEditor: View {
             Button("Add Related Keyword…") { activePopover = .relatedKeywords(node.id) }
         }
         Divider()
-        Button("Add Child \(leafNoun)") { addChild(under: node, kind: .keyword) }
+        Button(addChildLeafTitle) { addChild(under: node, kind: .keyword) }
         Button("Add Child Category") { addChild(under: node, kind: .container) }
         Button("Add Sibling Below") { addSibling(below: node) }
         Divider()
@@ -727,7 +769,7 @@ struct StructuredKeywordEditor: View {
             .disabled(!canMoveDown(node))
         Button("Move to Category…") { presentMoveSheet(for: node) }
         Divider()
-        Button(node.isContainer ? "Convert to \(leafNoun)" : "Convert to Category") {
+        Button(node.isContainer ? convertToLeafTitle : String(localized: "Convert to Category")) {
             let becomingContainer = node.isKeyword
             node.kind = becomingContainer ? .container : .keyword
             if becomingContainer {
@@ -867,7 +909,7 @@ struct StructuredKeywordEditor: View {
             expandAncestors(of: existing)
             focusedID = existing.id
             scrollRequestID &+= 1
-            feedback = "\"\(trimmed)\" is already in this list."
+            feedback = String(localized: "\"\(trimmed)\" is already in this list.")
             return
         }
         let added = EditableStructuredKeyword(name: trimmed, kind: .keyword, parent: root)
@@ -878,7 +920,7 @@ struct StructuredKeywordEditor: View {
         focusedID = added.id
         scrollRequestID &+= 1
         markMutated()
-        feedback = "Added \"\(trimmed)\" — review and Save to commit."
+        feedback = String(localized: "Added \"\(trimmed)\" — review and Save to commit.")
     }
 
     private var keywordCount: Int {
@@ -895,7 +937,7 @@ struct StructuredKeywordEditor: View {
 
     private func markMutated(structureChanged: Bool = true) {
         guard !isLoading else { return }
-        if feedback == "Saved" {
+        if feedback == Self.savedFeedback {
             feedback = nil
         }
         if !hasUnsavedChanges {
@@ -986,8 +1028,11 @@ struct StructuredKeywordEditor: View {
         focusedID = dragged.id
         scrollRequestID &+= 1
         markMutated()
-        let destinationName = targetParent === root ? "top level" : "“\(targetParent.name)”"
-        feedback = "Moved “\(dragged.name)” into \(destinationName)."
+        if targetParent === root {
+            feedback = String(localized: "Moved “\(dragged.name)” into top level.")
+        } else {
+            feedback = String(localized: "Moved “\(dragged.name)” into “\(targetParent.name)”.")
+        }
         return true
     }
 
@@ -1014,10 +1059,12 @@ struct StructuredKeywordEditor: View {
         focusedID = node.id
         scrollRequestID &+= 1
         markMutated()
-        let place = destination.isTopLevel
-            ? "the top level"
-            : "“\(destination.fullPath.joined(separator: " › "))”"
-        feedback = "Moved “\(node.name)” to \(place)."
+        if destination.isTopLevel {
+            feedback = String(localized: "Moved “\(node.name)” to the top level.")
+        } else {
+            let path = destination.fullPath.joined(separator: " › ")
+            feedback = String(localized: "Moved “\(node.name)” to “\(path)”.")
+        }
     }
 
     /// Creates a new top-level category and moves the row into it.
@@ -1301,7 +1348,7 @@ struct StructuredKeywordEditor: View {
                 focusedID = match.id
                 scrollRequestID &+= 1
             } else {
-                feedback = "\"\(name)\" was not found in this list."
+                feedback = String(localized: "\"\(name)\" was not found in this list.")
             }
         case .add(let name):
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1311,7 +1358,7 @@ struct StructuredKeywordEditor: View {
                 renamingID = nil
                 focusedID = existing.id
                 scrollRequestID &+= 1
-                feedback = "\"\(trimmed)\" is already in this list."
+                feedback = String(localized: "\"\(trimmed)\" is already in this list.")
             } else {
                 let added = EditableStructuredKeyword(name: trimmed, kind: .keyword, parent: root)
                 root.children.append(added)
@@ -1319,7 +1366,7 @@ struct StructuredKeywordEditor: View {
                 focusedID = added.id
                 scrollRequestID &+= 1
                 markMutated()
-                feedback = "Added \"\(trimmed)\" — review and Save to commit."
+                feedback = String(localized: "Added \"\(trimmed)\" — review and Save to commit.")
             }
         }
     }
@@ -1375,7 +1422,7 @@ struct StructuredKeywordEditor: View {
                         savedText = serialized
                         hasUnsavedChanges = false
                         baselineText = initialTree == nil ? service.loadedText : nil
-                        feedback = "Saved"
+                        feedback = Self.savedFeedback
                     } else {
                         dismiss()
                     }
@@ -1385,7 +1432,7 @@ struct StructuredKeywordEditor: View {
                 showingSaveConflict = true
             } catch {
                 guard !Task.isCancelled else { return }
-                feedback = "Save failed: \(error.localizedDescription)"
+                feedback = String(localized: "Save failed: \(error.localizedDescription)")
             }
         }
     }
@@ -1419,14 +1466,14 @@ struct StructuredKeywordEditor: View {
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.plainText]
         panel.message = supportsTitles
-            ? "Choose a Person Names file (.txt)"
-            : "Choose a PhotoMechanic structured keywords file (.txt)"
+            ? String(localized: "Choose a Person Names file (.txt)")
+            : String(localized: "Choose a PhotoMechanic structured keywords file (.txt)")
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         importTask?.cancel()
         let requestID = UUID()
         importRequestID = requestID
-        feedback = "Importing \(url.lastPathComponent)…"
+        feedback = String(localized: "Importing \(url.lastPathComponent)…")
         importTask = Task {
             do {
                 let result = try await TextFileImportService.shared.loadText(
@@ -1449,7 +1496,7 @@ struct StructuredKeywordEditor: View {
                     focusedID = root.children.first?.id
                     rebuildRowCache(recountKeywords: true)
                     recomputeHasUnsavedChanges()
-                    feedback = "Imported \(parsed.count) top-level entries — review and Save to commit."
+                    feedback = String(localized: "Imported \(parsed.count) top-level entries — review and Save to commit.")
                 case .cancelledBeforeRead, .cancelledAfterRead:
                     break
                 }
@@ -1457,7 +1504,7 @@ struct StructuredKeywordEditor: View {
                 guard importRequestID == requestID else { return }
                 importTask = nil
                 importRequestID = nil
-                feedback = "Import failed: \(error.localizedDescription)"
+                feedback = String(localized: "Import failed: \(error.localizedDescription)")
             }
         }
     }
@@ -1466,14 +1513,14 @@ struct StructuredKeywordEditor: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
         panel.nameFieldStringValue = exportFilename
-        panel.message = supportsTitles ? "Export Person Names" : "Export the structured tree"
+        panel.message = supportsTitles ? String(localized: "Export Person Names") : String(localized: "Export the structured tree")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let snapshot = root.snapshotChildren().flatMap { strip($0) }
         let text = StructuredKeywordSerializer.serialize(snapshot)
         exportTask?.cancel()
         let requestID = UUID()
         exportRequestID = requestID
-        feedback = "Exporting \(url.lastPathComponent)…"
+        feedback = String(localized: "Exporting \(url.lastPathComponent)…")
         exportTask = Task {
             do {
                 let result = try await TextFileExportService.shared.writeText(
@@ -1486,15 +1533,15 @@ struct StructuredKeywordEditor: View {
                 exportRequestID = nil
                 switch result {
                 case .committed:
-                    feedback = "Exported to \(url.lastPathComponent)"
+                    feedback = String(localized: "Exported to \(url.lastPathComponent)")
                 case .cancelledBeforeWrite:
-                    feedback = "Export cancelled"
+                    feedback = String(localized: "Export cancelled")
                 }
             } catch {
                 guard exportRequestID == requestID else { return }
                 exportTask = nil
                 exportRequestID = nil
-                feedback = "Export failed: \(error.localizedDescription)"
+                feedback = String(localized: "Export failed: \(error.localizedDescription)")
             }
         }
     }
@@ -1558,7 +1605,7 @@ private struct MoveToCategorySheet: View {
         var contains: [EditableStructuredKeywordMoveDestination] = []
         var pathOnly: [EditableStructuredKeywordMoveDestination] = []
         for destination in destinations {
-            let name = StructuredKeywordEditor.normalizedSearch(destination.isTopLevel ? "Top Level" : destination.name)
+            let name = StructuredKeywordEditor.normalizedSearch(destination.isTopLevel ? String(localized: "Top Level") : destination.name)
             if name == needle {
                 exact.append(destination)
             } else if name.hasPrefix(needle) {
@@ -1595,7 +1642,7 @@ private struct MoveToCategorySheet: View {
                     .font(.headline)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(movesChildren ? "Everything under it moves too." : "Choose where it should go.")
+                Text(movesChildren ? String(localized: "Everything under it moves too.") : String(localized: "Choose where it should go."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -1638,7 +1685,7 @@ private struct MoveToCategorySheet: View {
                 })
                 .overlay {
                     if choices.isEmpty {
-                        Text(destinations.isEmpty ? "There are no other categories yet." : "No matching categories")
+                        Text(destinations.isEmpty ? String(localized: "There are no other categories yet.") : String(localized: "No matching categories"))
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
@@ -1675,7 +1722,7 @@ private struct MoveToCategorySheet: View {
                 Image(systemName: destination.node.isContainer ? "folder" : "tag")
                     .foregroundStyle(.secondary)
                     .frame(width: 16)
-                Text(destination.name.isEmpty ? "(empty)" : destination.name)
+                Text(destination.name.isEmpty ? String(localized: "(empty)", comment: "Placeholder shown for a keyword row with no name") : destination.name)
                     .lineLimit(1)
                 if !destination.path.isEmpty {
                     Text(destination.path.joined(separator: " › "))
@@ -1731,7 +1778,7 @@ private struct TitleEditorPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Title for \"\(node.name.isEmpty ? "(unnamed)" : node.name)\"")
+            Text("Title for \"\(node.name.isEmpty ? String(localized: "(unnamed)") : node.name)\"")
                 .font(.headline)
             Text("Optional role or job title used by {persons:title}, {persons:titleFirst}, and {persons:titleAfter}.")
                 .font(.caption)
@@ -1793,7 +1840,7 @@ private struct SynonymEditorPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Synonyms for \"\(node.name.isEmpty ? "(unnamed)" : node.name)\"")
+            Text("Synonyms for \"\(node.name.isEmpty ? String(localized: "(unnamed)") : node.name)\"")
                 .font(.headline)
             Text("Synonyms travel with the parent keyword when added to an image.")
                 .font(.caption)
@@ -1856,7 +1903,7 @@ private struct RelatedKeywordsEditorPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Related keywords for \"\(node.name.isEmpty ? "(unnamed)" : node.name)\"")
+            Text("Related keywords for \"\(node.name.isEmpty ? String(localized: "(unnamed)") : node.name)\"")
                 .font(.headline)
             Text("These are added to Keywords when this row is picked.")
                 .font(.caption)

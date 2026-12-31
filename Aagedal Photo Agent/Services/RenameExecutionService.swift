@@ -258,7 +258,7 @@ nonisolated struct RenameExecutionService: Sendable {
             }
             do {
                 guard !fileSystem.itemExists(at: action.temporaryURL) else {
-                    throw ExecutionError("Another file appeared with the temporary name used while renaming.")
+                    throw ExecutionError(String(localized: "Another file appeared with the temporary name used while renaming."))
                 }
                 // A source shared with an image outside the rename (RAW+JPEG partner left
                 // behind) is copied, so the partner keeps its sidecar.
@@ -351,7 +351,7 @@ nonisolated struct RenameExecutionService: Sendable {
             }
             do {
                 guard !fileSystem.itemExists(at: action.artifact.destinationURL) else {
-                    throw ExecutionError("A file with that name appeared while renaming.")
+                    throw ExecutionError(String(localized: "A file with that name appeared while renaming."))
                 }
                 try fileSystem.moveItem(at: action.temporaryURL, to: action.artifact.destinationURL)
                 states[index].location = .destination
@@ -407,8 +407,7 @@ nonisolated struct RenameExecutionService: Sendable {
                 postCommitIssues.append(Self.issue(
                     .pairedDevelopDetachFailed,
                     action: action,
-                    detail: "The RAW's edits couldn't be removed from the XMP file left with its JPEG. "
-                        + UserFacingErrorCause.sentence(for: error)
+                    detail: String(localized: "The RAW's edits couldn't be removed from the XMP file left with its JPEG. \(UserFacingErrorCause.sentence(for: error))")
                 ))
             }
         }
@@ -432,7 +431,7 @@ nonisolated struct RenameExecutionService: Sendable {
                 artifactIdentifier: nil,
                 sourceURL: nil,
                 destinationURL: nil,
-                detail: "Some files in the preview have problems. Fix them and try again."
+                detail: String(localized: "Some files in the preview have problems. Fix them and try again.")
             )]))
         }
 
@@ -443,7 +442,7 @@ nonisolated struct RenameExecutionService: Sendable {
                 .planNotExecutable,
                 entry: entry,
                 artifact: nil,
-                detail: "This file is blocked from renaming. Fix it in the preview and try again."
+                detail: String(localized: "This file is blocked from renaming. Fix it in the preview and try again.")
             ))
         }
         for entry in plan.entries where entry.disposition == .rename {
@@ -455,7 +454,7 @@ nonisolated struct RenameExecutionService: Sendable {
                     .malformedPlan,
                     entry: entry,
                     artifact: imageActions.first,
-                    detail: "The rename preview doesn't match this photo. Refresh the preview and try again."
+                    detail: String(localized: "The rename preview doesn't match this photo. Refresh the preview and try again.")
                 ))
             }
             for artifact in entry.plannedArtifactActions where artifact.changesPath {
@@ -466,7 +465,7 @@ nonisolated struct RenameExecutionService: Sendable {
                         .malformedPlan,
                         entry: entry,
                         artifact: artifact,
-                        detail: "Renaming can't move files to another folder."
+                        detail: String(localized: "Renaming can't move files to another folder.")
                     ))
                 }
                 if !reservedPaths.contains(Self.path(artifact.destinationURL)) {
@@ -474,7 +473,7 @@ nonisolated struct RenameExecutionService: Sendable {
                         .destinationNotReserved,
                         entry: entry,
                         artifact: artifact,
-                        detail: "The new name wasn't checked in the preview. Refresh the preview and try again."
+                        detail: String(localized: "The new name wasn't checked in the preview. Refresh the preview and try again.")
                     ))
                 }
             }
@@ -487,7 +486,7 @@ nonisolated struct RenameExecutionService: Sendable {
                     .sourceMissing,
                     entry: candidate.entry,
                     artifact: candidate.artifact,
-                    detail: "The file is no longer there."
+                    detail: String(localized: "The file is no longer there.")
                 ))
                 continue
             }
@@ -499,7 +498,7 @@ nonisolated struct RenameExecutionService: Sendable {
                             .duplicateSource,
                             entry: candidate.entry,
                             artifact: candidate.artifact,
-                            detail: "This file appears twice in the rename."
+                            detail: String(localized: "This file appears twice in the rename.")
                         ))
                     }
                 } catch {
@@ -507,7 +506,7 @@ nonisolated struct RenameExecutionService: Sendable {
                         .malformedPlan,
                         entry: candidate.entry,
                         artifact: candidate.artifact,
-                        detail: "Couldn't check the files. \(UserFacingErrorCause.sentence(for: error))"
+                        detail: String(localized: "Couldn't check the files. \(UserFacingErrorCause.sentence(for: error))")
                     ))
                 }
                 if Self.path(candidate.artifact.destinationURL) == Self.path(other.artifact.destinationURL) {
@@ -515,7 +514,7 @@ nonisolated struct RenameExecutionService: Sendable {
                         .duplicateDestination,
                         entry: candidate.entry,
                         artifact: candidate.artifact,
-                        detail: "Two files would get the same name."
+                        detail: String(localized: "Two files would get the same name.")
                     ))
                 }
             }
@@ -534,7 +533,7 @@ nonisolated struct RenameExecutionService: Sendable {
                         .malformedPlan,
                         entry: candidate.entry,
                         artifact: candidate.artifact,
-                        detail: "Couldn't check the existing file with that name. \(UserFacingErrorCause.sentence(for: error))"
+                        detail: String(localized: "Couldn't check the existing file with that name. \(UserFacingErrorCause.sentence(for: error))")
                     ))
                 }
             }
@@ -543,7 +542,7 @@ nonisolated struct RenameExecutionService: Sendable {
                     .destinationOccupied,
                     entry: candidate.entry,
                     artifact: candidate.artifact,
-                    detail: "A file with that name already exists."
+                    detail: String(localized: "A file with that name already exists.")
                 ))
             }
         }
@@ -559,7 +558,7 @@ nonisolated struct RenameExecutionService: Sendable {
                 artifactIdentifier: nil,
                 sourceURL: directory,
                 destinationURL: nil,
-                detail: "The folder is read-only or access was denied."
+                detail: String(localized: "The folder is read-only or access was denied.")
             ))
         }
 
@@ -578,7 +577,7 @@ nonisolated struct RenameExecutionService: Sendable {
                     .temporaryPathUnavailable,
                     entry: candidate.entry,
                     artifact: candidate.artifact,
-                    detail: "Couldn't find a free temporary name in the folder. Try again."
+                    detail: String(localized: "Couldn't find a free temporary name in the folder. Try again.")
                 ))
                 continue
             }
@@ -678,7 +677,7 @@ nonisolated struct RenameExecutionService: Sendable {
             let expectedStorage: RenameOriginalFilenameMetadataMutation.Storage =
                 artifact.role == .image ? .embeddedImageXMP : .xmpSidecar
             guard mutation.storage == expectedStorage else {
-                throw ExecutionError("The planned metadata change doesn't match this file. Refresh the preview and try again.")
+                throw ExecutionError(String(localized: "The planned metadata change doesn't match this file. Refresh the preview and try again."))
             }
             let original = try fileSystem.data(at: artifact.sourceURL)
             return (
@@ -690,12 +689,12 @@ nonisolated struct RenameExecutionService: Sendable {
         guard artifact.identifier == "photo-metadata-current"
                 || artifact.identifier == "photo-metadata-legacy" else { return nil }
         guard let destinationImageURL = entry.plannedDestinationImageURL else {
-            throw ExecutionError("Its saved metadata has no photo to follow. Refresh the preview and try again.")
+            throw ExecutionError(String(localized: "Its saved metadata has no photo to follow. Refresh the preview and try again."))
         }
         let original = try fileSystem.data(at: artifact.sourceURL)
         guard var object = try JSONSerialization.jsonObject(with: original) as? [String: Any],
               let currentOwner = object["sourceFile"] as? String else {
-            throw ExecutionError("Its saved metadata file couldn't be read.")
+            throw ExecutionError(String(localized: "Its saved metadata file couldn't be read."))
         }
         // A stem-named legacy record is shared by a RAW+JPEG pair but owned by one of them.
         // When both are renamed it moves once; keep it pointing at its actual owner.
@@ -763,7 +762,7 @@ nonisolated struct RenameExecutionService: Sendable {
             let action = states[index].action
             do {
                 guard !fileSystem.itemExists(at: action.temporaryURL) else {
-                    throw ExecutionError("Another file is using the temporary name needed to put it back.")
+                    throw ExecutionError(String(localized: "Another file is using the temporary name needed to put it back."))
                 }
                 try fileSystem.moveItem(at: action.artifact.destinationURL, to: action.temporaryURL)
                 states[index].location = .temporary
@@ -813,7 +812,7 @@ nonisolated struct RenameExecutionService: Sendable {
             let action = states[index].action
             do {
                 guard !fileSystem.itemExists(at: action.artifact.sourceURL) else {
-                    throw ExecutionError("A file with the original name already exists.")
+                    throw ExecutionError(String(localized: "A file with the original name already exists."))
                 }
                 try fileSystem.moveItem(at: action.temporaryURL, to: action.artifact.sourceURL)
                 states[index].location = .source
@@ -903,7 +902,7 @@ nonisolated struct RenameExecutionService: Sendable {
             artifactIdentifier: nil,
             sourceURL: nil,
             destinationURL: nil,
-            detail: "The rename was cancelled before it finished."
+            detail: String(localized: "The rename was cancelled before it finished.")
         )
     }
 
@@ -943,12 +942,12 @@ nonisolated struct RenameExecutionService: Sendable {
         if error is ExecutionError { return UserFacingErrorCause.sentence(for: error) }
         let ns = error as NSError
         if ns.domain == NSCocoaErrorDomain, ns.code == NSPropertyListReadCorruptError {
-            return "Its saved metadata file is damaged."
+            return String(localized: "Its saved metadata file is damaged.")
         }
         if ns.domain == NSCocoaErrorDomain || ns.domain == NSPOSIXErrorDomain {
-            return "Its saved metadata couldn't be read. \(UserFacingErrorCause.sentence(for: error))"
+            return String(localized: "Its saved metadata couldn't be read. \(UserFacingErrorCause.sentence(for: error))")
         }
-        return "Its saved metadata couldn't be read."
+        return String(localized: "Its saved metadata couldn't be read.")
     }
 
     private static func path(_ url: URL) -> String {

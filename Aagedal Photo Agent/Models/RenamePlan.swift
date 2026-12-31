@@ -171,6 +171,18 @@ nonisolated struct RenameArtifactRegistry: Codable, Equatable, Sendable {
         ),
     ])
 
+    /// `displayName` on the rules is Codable data (kept English); translate the standard
+    /// artifacts by identifier for display. Unknown identifiers fall back to the stored name.
+    static func localizedDisplayName(identifier: String, fallback: String) -> String {
+        switch identifier {
+        case "image": String(localized: "Image", comment: "Batch rename artifact: the photo file itself")
+        case "xmp": String(localized: "XMP sidecar")
+        case "photo-metadata-current": String(localized: "Photo metadata sidecar")
+        case "photo-metadata-legacy": String(localized: "Legacy photo metadata sidecar")
+        default: fallback
+        }
+    }
+
     /// Returns a new registry. Re-registering an identifier replaces it at the new position.
     func registering(_ rule: RenameArtifactRule) -> Self {
         Self(rules: rules.filter { $0.identifier != rule.identifier } + [rule])

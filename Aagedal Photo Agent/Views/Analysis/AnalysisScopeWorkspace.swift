@@ -202,7 +202,7 @@ struct AnalysisScopeWorkspace: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(mode.fullDisplayName) scope")
-                .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+                .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
                 .accessibilityAddTraits(isExpanded ? .isSelected : [])
 
                 Spacer(minLength: 4)

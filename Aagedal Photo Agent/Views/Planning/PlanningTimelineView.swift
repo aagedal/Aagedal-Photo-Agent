@@ -33,9 +33,9 @@ enum PlanningSnapInterval: Int, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .fifteenMinutes: return "15 min"
-        case .thirtyMinutes: return "30 min"
-        case .sixtyMinutes: return "1 hr"
+        case .fifteenMinutes: return String(localized: "15 min")
+        case .thirtyMinutes: return String(localized: "30 min")
+        case .sixtyMinutes: return String(localized: "1 hr")
         }
     }
 }
@@ -597,13 +597,13 @@ struct PlanningTimelineView: View {
 
     private static let dayHeaderFormatter: DateFormatter = {
         let fmt = DateFormatter()
-        fmt.dateFormat = "EEE d"
+        fmt.setLocalizedDateFormatFromTemplate("EEEd")
         return fmt
     }()
 
     private static let rangeEndFormatter: DateFormatter = {
         let fmt = DateFormatter()
-        fmt.dateFormat = "EEE d MMM yyyy"
+        fmt.setLocalizedDateFormatFromTemplate("EEEdMMMyyyy")
         return fmt
     }()
 
@@ -804,7 +804,7 @@ struct PlanningTimelineView: View {
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(Color.accentColor)
                 } else {
-                    Text(dayMissions.isEmpty ? "Open" : "\(dayMissions.count) planned")
+                    Text(dayMissions.isEmpty ? String(localized: "Open") : String(localized: "\(dayMissions.count) planned"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -1115,31 +1115,44 @@ struct PlanningTimelineView: View {
         }
 
         if !dayMissions.isEmpty {
-            let countLabel = dayMissions.count == 1 ? "Mission" : "\(dayMissions.count) Missions"
+            let missionCount = dayMissions.count
+            let single = missionCount == 1
+            let copyNextTitle = single
+                ? String(localized: "Copy Mission to Next Day")
+                : String(localized: "Copy \(missionCount) Missions to Next Day")
+            let copyPreviousTitle = single
+                ? String(localized: "Copy Mission to Previous Day")
+                : String(localized: "Copy \(missionCount) Missions to Previous Day")
+            let moveNextTitle = single
+                ? String(localized: "Move Mission to Next Day")
+                : String(localized: "Move \(missionCount) Missions to Next Day")
+            let movePreviousTitle = single
+                ? String(localized: "Move Mission to Previous Day")
+                : String(localized: "Move \(missionCount) Missions to Previous Day")
             Divider()
 
             Button {
                 onCopyDayMissions(day, 1)
             } label: {
-                Label("Copy \(countLabel) to Next Day", systemImage: "plus.square.on.square")
+                Label(copyNextTitle, systemImage: "plus.square.on.square")
             }
 
             Button {
                 onCopyDayMissions(day, -1)
             } label: {
-                Label("Copy \(countLabel) to Previous Day", systemImage: "plus.square.on.square")
+                Label(copyPreviousTitle, systemImage: "plus.square.on.square")
             }
 
             Button {
                 onShiftDayMissions(day, 1)
             } label: {
-                Label("Move \(countLabel) to Next Day", systemImage: "chevron.right")
+                Label(moveNextTitle, systemImage: "chevron.right")
             }
 
             Button {
                 onShiftDayMissions(day, -1)
             } label: {
-                Label("Move \(countLabel) to Previous Day", systemImage: "chevron.left")
+                Label(movePreviousTitle, systemImage: "chevron.left")
             }
         }
     }
@@ -1177,8 +1190,8 @@ struct PlanningTimelineView: View {
         HStack {
             if let draft = pendingCreation {
                 Text(draft.isSpaceRepositioning
-                     ? "Moving clip in time · Release Space to adjust duration · Release mouse to create"
-                     : "Dragging new clip · Hold Space to move clip in time · Release mouse to create")
+                     ? String(localized: "Moving clip in time · Release Space to adjust duration · Release mouse to create")
+                     : String(localized: "Dragging new clip · Hold Space to move clip in time · Release mouse to create"))
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(draft.isSpaceRepositioning ? Color.accentColor : .secondary)
             } else {
@@ -1187,7 +1200,9 @@ struct PlanningTimelineView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Text("\(store.missions.count) \(store.missions.count == 1 ? "mission" : "missions") planned")
+            Text(store.missions.count == 1
+                 ? String(localized: "1 mission planned")
+                 : String(localized: "\(store.missions.count) missions planned"))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -1329,9 +1344,9 @@ struct PlanningTimelineView: View {
     private func formatDuration(_ minutes: Int) -> String {
         let h = minutes / 60
         let m = minutes % 60
-        if h > 0 && m > 0 { return "\(h)h \(m)m" }
-        if h > 0 { return "\(h)h" }
-        return "\(m)m"
+        if h > 0 && m > 0 { return String(localized: "\(h)h \(m)m") }
+        if h > 0 { return String(localized: "\(h)h") }
+        return String(localized: "\(m)m")
     }
 
     @ViewBuilder
@@ -1662,8 +1677,8 @@ private struct RollingSeamHandleView: View {
             }
         }
         .help(seam.isOverlapping
-              ? "Drag to resolve overlap — adjusts left out-point and right in-point together"
-              : "Rolling edit — drag to adjust left out-point and right in-point together")
+              ? String(localized: "Drag to resolve overlap — adjusts left out-point and right in-point together")
+              : String(localized: "Rolling edit — drag to adjust left out-point and right in-point together"))
         .highPriorityGesture(
             // Measure drag translation in the stationary global coordinate space so updating
             // `.offset(x:)` during the drag never feeds back into `translation.width`.
@@ -1802,10 +1817,10 @@ private struct TimelineMissionClipView: View {
                 if width >= 96 {
                     HStack(spacing: 4) {
                         if !placed.mission.prioritizedPeople.isEmpty {
-                            clipBadge("\(placed.mission.prioritizedPeople.count) ppl")
+                            clipBadge(String(localized: "\(placed.mission.prioritizedPeople.count) ppl"))
                         }
                         if let match = placed.mission.matchConfiguration, match.isConfigured {
-                            clipBadge(match.mode == .team ? "Match" : "Bibs")
+                            clipBadge(match.mode == .team ? String(localized: "Match") : String(localized: "Bibs"))
                         }
                         if placed.mission.includeGPS,
                            placed.mission.metadata.latitude != nil,
@@ -1813,7 +1828,7 @@ private struct TimelineMissionClipView: View {
                             clipBadge("GPS")
                         }
                         if placed.mission.isIngested {
-                            clipBadge("✓ Ingested")
+                            clipBadge(String(localized: "✓ Ingested"))
                         }
                     }
                 }
@@ -2085,7 +2100,7 @@ private struct ClipEdgeResizeHandle: View {
                 cursorPushed = false
             }
         }
-        .help(isLeft ? "Drag to adjust start time" : "Drag to adjust end time")
+        .help(isLeft ? String(localized: "Drag to adjust start time") : String(localized: "Drag to adjust end time"))
         .highPriorityGesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .updating($isDragging) { _, state, _ in

@@ -19,19 +19,19 @@ nonisolated enum RedactionKnowledge: Sendable, Equatable {
 /// pipeline (`ExportCameraRawSourcePolicy`); these paths never render, so they warn or refuse.
 enum RedactionPrivacyGuard {
     static let dragBlockedMessage =
-        "Photos with face blurs can't be dragged out as originals. Use Export or Save As to share a blurred copy."
+        String(localized: "Photos with face blurs can't be dragged out as originals. Use Export or Save As to share a blurred copy.")
     static let dragPendingMessage =
-        "Photos can't be dragged out of the app until their develop settings have loaded. Try again in a moment."
+        String(localized: "Photos can't be dragged out of the app until their develop settings have loaded. Try again in a moment.")
     static let pairedRawMessage =
-        "The RAW version of this photo has face blurs, but this JPEG doesn't."
+        String(localized: "The RAW version of this photo has face blurs, but this JPEG doesn't.")
     static let pairedRawDragMessage =
-        pairedRawMessage + " Export the RAW to share a blurred copy."
+        String(localized: "The RAW version of this photo has face blurs, but this JPEG doesn't. Export the RAW to share a blurred copy.")
     static let externalEditorMessage =
-        "The external editor will show the unblurred original — face blurs are app-only settings."
+        String(localized: "The external editor will show the unblurred original — face blurs are app-only settings.")
     static let defaultAppMessage =
-        "The default app will show the unblurred original — face blurs are app-only settings."
+        String(localized: "The default app will show the unblurred original — face blurs are app-only settings.")
     static let analysisExportMessage =
-        "This export contains the unblurred original image."
+        String(localized: "This export contains the unblurred original image.")
 
     /// Redaction state from the Browser's in-memory copy (built with the full parser).
     static func knowledge(for image: ImageFile) -> RedactionKnowledge {
@@ -135,7 +135,7 @@ enum RedactionPrivacyPrompt {
         alert.informativeText = informativeText
         alert.alertStyle = .warning
         alert.addButton(withTitle: confirmTitle)
-        let cancel = alert.addButton(withTitle: "Cancel")
+        let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
         cancel.keyEquivalent = "\u{1b}"
         return alert.runModal() == .alertFirstButtonReturn
     }
@@ -144,9 +144,10 @@ enum RedactionPrivacyPrompt {
     static func confirmExternalEditor(for images: [ImageFile]) -> Bool {
         guard images.contains(where: { RedactionPrivacyGuard.redactsIncludingSidecar($0) }) else { return true }
         return confirm(
-            messageText: images.count == 1 ? "This Photo Has Face Blurs" : "Some Photos Have Face Blurs",
+            messageText: images.count == 1
+                ? String(localized: "This Photo Has Face Blurs") : String(localized: "Some Photos Have Face Blurs"),
             informativeText: RedactionPrivacyGuard.externalEditorMessage,
-            confirmTitle: "Open Anyway"
+            confirmTitle: String(localized: "Open Anyway")
         )
     }
 
@@ -154,9 +155,10 @@ enum RedactionPrivacyPrompt {
     static func confirmDefaultApp(for images: [ImageFile]) -> Bool {
         guard images.contains(where: { RedactionPrivacyGuard.redactsIncludingSidecar($0) }) else { return true }
         return confirm(
-            messageText: images.count == 1 ? "This Photo Has Face Blurs" : "Some Photos Have Face Blurs",
+            messageText: images.count == 1
+                ? String(localized: "This Photo Has Face Blurs") : String(localized: "Some Photos Have Face Blurs"),
             informativeText: RedactionPrivacyGuard.defaultAppMessage,
-            confirmTitle: "Open Anyway"
+            confirmTitle: String(localized: "Open Anyway")
         )
     }
 
@@ -164,10 +166,9 @@ enum RedactionPrivacyPrompt {
     static func confirmAnalysisExport(containsRedactedPhoto: Bool) -> Bool {
         guard containsRedactedPhoto else { return true }
         return confirm(
-            messageText: "Export Unblurred Original?",
-            informativeText: RedactionPrivacyGuard.analysisExportMessage
-                + " Face blurs are not applied to Analysis exports.",
-            confirmTitle: "Export Anyway"
+            messageText: String(localized: "Export Unblurred Original?"),
+            informativeText: String(localized: "This export contains the unblurred original image. Face blurs are not applied to Analysis exports."),
+            confirmTitle: String(localized: "Export Anyway")
         )
     }
 
@@ -175,15 +176,18 @@ enum RedactionPrivacyPrompt {
     static func confirmPairedJPEGs(in targets: [ImageFile], candidates: [ImageFile]) -> Bool {
         let flagged = RedactionPrivacyGuard.unredactedPairedJPEGs(in: targets, candidates: candidates)
         guard !flagged.isEmpty else { return true }
-        let names = flagged.prefix(5).map(\.filename).joined(separator: ", ")
-            + (flagged.count > 5 ? " and \(flagged.count - 5) more" : "")
+        let shownNames = flagged.prefix(5).map(\.filename).joined(separator: ", ")
+        let names = flagged.count > 5
+            ? String(localized: "\(shownNames) and \(flagged.count - 5) more", comment: "List of file names followed by a count of further files")
+            : shownNames
         return confirm(
-            messageText: flagged.count == 1 ? "JPEG Without Face Blurs" : "JPEGs Without Face Blurs",
+            messageText: flagged.count == 1
+                ? String(localized: "JPEG Without Face Blurs") : String(localized: "JPEGs Without Face Blurs"),
             informativeText: (flagged.count == 1
                 ? RedactionPrivacyGuard.pairedRawMessage
-                : "The RAW versions of these photos have face blurs, but these JPEGs don't.")
+                : String(localized: "The RAW versions of these photos have face blurs, but these JPEGs don't."))
                 + "\n\n" + names,
-            confirmTitle: "Continue"
+            confirmTitle: String(localized: "Continue")
         )
     }
 }

@@ -90,7 +90,7 @@ struct NegativeExamplesGridView: View {
 
     private func cellHelp(_ example: KnownPersonNegativeExample) -> String {
         let added = example.addedAt.formatted(date: .abbreviated, time: .shortened)
-        if let source = example.sourceDescription { return "\(source), marked \(added)" }
-        return "Marked \(added)"
+        if let source = example.sourceDescription { return String(localized: "\(source), marked \(added)") }
+        return String(localized: "Marked \(added)")
     }
 }

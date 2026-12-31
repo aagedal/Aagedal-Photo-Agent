@@ -45,11 +45,13 @@ struct AutomationFaceScanRecoveryView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text(verbatim: receiptLabel(receipt)))
-                    .accessibilityValue(expandedReceipts.contains(receipt.operationID) ? "Expanded" : "Collapsed")
+                    .accessibilityValue(expandedReceipts.contains(receipt.operationID) ? String(localized: "Expanded") : String(localized: "Collapsed"))
                     .accessibilityIdentifier("automation.faceReceipts.entry.\(receipt.operationID.uuidString.lowercased())")
                     if expandedReceipts.contains(receipt.operationID) {
                         Text("Prepared photos: \(receipt.photoCount)")
-                        Text(receipt.forceFullScan ? "Full scan; saved face results may have been reset." : "Incremental scan.")
+                        Text(receipt.forceFullScan
+                             ? String(localized: "Full scan; saved face results may have been reset.")
+                             : String(localized: "Incremental scan."))
                         if receipt.includeJerseyNumbers { Text("Jersey number recognition requested.") }
                         if let completion = receipt.completion {
                             Text("Processed: \(completion.processedCount). Failed: \(completion.failureCount). Unqualified files: \(completion.unsignedFileCount).")
@@ -74,18 +76,18 @@ struct AutomationFaceScanRecoveryView: View {
                             }
                         } else {
                             Text(receipt.phase == .executionPossible
-                                ? "Execution was admitted; physical effects may have occurred without a completion receipt."
-                                : "Admitted without a completion receipt. This record cannot prove whether execution started.")
+                                ? String(localized: "Execution was admitted; physical effects may have occurred without a completion receipt.")
+                                : String(localized: "Admitted without a completion receipt. This record cannot prove whether execution started."))
                                 .foregroundStyle(.orange)
                         }
                         if let admission = receipt.durableAdmission {
-                            Text(verbatim: "Original request: \(admission.requestID)").font(.caption)
-                            Text(verbatim: "Admission: \(admission.admissionID)").font(.caption)
+                            Text("Original request: \(admission.requestID)").font(.caption)
+                            Text("Admission: \(admission.admissionID)").font(.caption)
                             Text("Historical client correlation; inspection does not restore consent or prove current folder contents.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        Text(verbatim: "Intent: \(receipt.intentID.uuidString.lowercased())").font(.caption)
-                        Text(verbatim: "Inventory revision: \(receipt.snapshotRevision)").font(.caption)
+                        Text("Intent: \(receipt.intentID.uuidString.lowercased())").font(.caption)
+                        Text("Inventory revision: \(receipt.snapshotRevision)").font(.caption)
                     }
                 }
             }
@@ -102,13 +104,13 @@ struct AutomationFaceScanRecoveryView: View {
 
     private func inspectManaged() {
         do { inspect(try MCPFaceScanReceiptStore.defaultStorageDirectory()) }
-        catch { message = "The managed face scan receipt location is unavailable. Choose its private folder to inspect retained evidence." }
+        catch { message = String(localized: "The managed face scan receipt location is unavailable. Choose its private folder to inspect retained evidence.") }
     }
 
     private func choose() {
         let expected = generation
         let panel = NSOpenPanel()
-        panel.title = "Choose Retained Face Scan Receipts"
+        panel.title = String(localized: "Choose Retained Face Scan Receipts")
         panel.canChooseDirectories = true; panel.canChooseFiles = false
         panel.allowsMultipleSelection = false; panel.canCreateDirectories = false
         let completion: (NSApplication.ModalResponse) -> Void = { response in
@@ -136,11 +138,11 @@ struct AutomationFaceScanRecoveryView: View {
                 }.value
                 guard generation == request, !Task.isCancelled else { return }
                 receipts = result
-                message = result.isEmpty ? "No retained face scan receipts found in this folder."
-                    : "Historical receipts inspected. Current photos and saved face data have not been checked."
+                message = result.isEmpty ? String(localized: "No retained face scan receipts found in this folder.")
+                    : String(localized: "Historical receipts inspected. Current photos and saved face data have not been checked.")
             } catch {
                 guard generation == request, !Task.isCancelled else { return }
-                message = "Cannot inspect this private receipt archive. Check access, symbolic links, corruption, or an active writer. Retained evidence is unchanged."
+                message = String(localized: "Cannot inspect this private receipt archive. Check access, symbolic links, corruption, or an active writer. Retained evidence is unchanged.")
             }
         }
     }

@@ -248,8 +248,8 @@ nonisolated enum MCPProcessReservationError: LocalizedError, Sendable, Equatable
 
     var errorDescription: String? {
         switch self {
-        case .busy: "This photo or folder is busy with another task, such as a face scan or rename. Try again when it finishes."
-        case .unavailable: "Photo Agent couldn't prepare this folder for changes. Try again."
+        case .busy: String(localized: "This photo or folder is busy with another task, such as a face scan or rename. Try again when it finishes.")
+        case .unavailable: String(localized: "Photo Agent couldn't prepare this folder for changes. Try again.")
         }
     }
 }

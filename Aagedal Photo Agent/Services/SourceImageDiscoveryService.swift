@@ -237,7 +237,7 @@ nonisolated struct VoiceMemoAssociation: Codable, Equatable, Sendable {
     var renameArtifact: RenamePlanningAssociatedArtifact {
         RenamePlanningAssociatedArtifact(
             identifier: "voice-memo",
-            displayName: "Voice memo",
+            displayName: String(localized: "Voice memo"),
             sourceURL: memoURL,
             filenamePattern: RenameArtifactFilenamePattern(
                 basis: .stem,

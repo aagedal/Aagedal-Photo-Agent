@@ -13,9 +13,9 @@ nonisolated enum AIMaskModelKind: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .subject: return "Subject & Background"
-        case .sky: return "Sky"
-        case .object: return "Object Selection"
+        case .subject: return String(localized: "Subject & Background")
+        case .sky: return String(localized: "Sky")
+        case .object: return String(localized: "Object Selection")
         }
     }
 
@@ -37,11 +37,11 @@ nonisolated enum AIMaskModelKind: String, CaseIterable, Identifiable, Sendable {
     var detail: String {
         switch self {
         case .subject:
-            return "High-resolution 1024×1024 alpha matte for one-click Subject and Background masks, including fine hair and edges."
+            return String(localized: "High-resolution 1024×1024 alpha matte for one-click Subject and Background masks, including fine hair and edges.")
         case .sky:
-            return "Dedicated sky segmentation paired with color-guided edge refinement for clean horizons, trees, and rooflines."
+            return String(localized: "Dedicated sky segmentation paired with color-guided edge refinement for clean horizons, trees, and rooflines.")
         case .object:
-            return "Meta's Segment Anything 2.1 Large for click and drag-box selection of any object, including background elements."
+            return String(localized: "Meta's Segment Anything 2.1 Large for click and drag-box selection of any object, including background elements.")
         }
     }
 
@@ -428,19 +428,19 @@ final class AIMaskModelManager {
             switch kind {
             case .downloading(let kinds, _, _):
                 if kinds.count == 1, let single = kinds.first {
-                    return "Downloading \(single.title) Model…"
+                    return String(localized: "Downloading \(single.title) Model…")
                 }
-                return "Downloading Masking Models…"
+                return String(localized: "Downloading Masking Models…")
             case .ready(let kinds):
                 if kinds.count == 1, let single = kinds.first {
-                    return "\(single.title) Model Ready"
+                    return String(localized: "\(single.title) Model Ready")
                 }
-                return "Masking Models Ready"
+                return String(localized: "Masking Models Ready")
             case .failed(let kinds, _):
                 if kinds.count == 1, let single = kinds.first {
-                    return "\(single.title) Model Download Failed"
+                    return String(localized: "\(single.title) Model Download Failed")
                 }
-                return "Masking Model Download Failed"
+                return String(localized: "Masking Model Download Failed")
             }
         }
 
@@ -449,8 +449,8 @@ final class AIMaskModelManager {
             case .downloading(let kinds, _, let isPreparing):
                 if isPreparing {
                     return kinds.count == 1
-                        ? "Preparing model for Neural Engine…"
-                        : "Preparing models for Neural Engine…"
+                        ? String(localized: "Preparing model for Neural Engine…")
+                        : String(localized: "Preparing models for Neural Engine…")
                 }
                 if kinds.count == 1, let single = kinds.first {
                     return "\(single.modelTitle) · \(single.downloadSizeText)"
@@ -458,9 +458,9 @@ final class AIMaskModelManager {
                 return kinds.map(\.modelTitle).joined(separator: ", ")
             case .ready(let kinds):
                 if kinds.count == 1, let single = kinds.first {
-                    return "\(single.modelTitle) is ready. Masking tools can now be used."
+                    return String(localized: "\(single.modelTitle) is ready. Masking tools can now be used.")
                 }
-                return "Downloaded models are ready. Masking tools can now be used."
+                return String(localized: "Downloaded models are ready. Masking tools can now be used.")
             case .failed(_, let message):
                 return message
             }
@@ -697,7 +697,7 @@ final class AIMaskModelManager {
             downloadOverlayBanner = DownloadOverlayBanner(
                 kind: .failed(
                     kinds: failedOverlayKinds,
-                    message: lastOverlayFailureMessage ?? "The model could not be downloaded."
+                    message: lastOverlayFailureMessage ?? String(localized: "The model could not be downloaded.")
                 )
             )
             return

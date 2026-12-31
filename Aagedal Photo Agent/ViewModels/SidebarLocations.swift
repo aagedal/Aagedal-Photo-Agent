@@ -94,7 +94,7 @@ final class SidebarLocations {
                 try NSWorkspace.shared.unmountAndEjectDevice(at: url)
                 return nil
             } catch {
-                return "Could not eject “\(name)”: \(error.localizedDescription)"
+                return String(localized: "Could not eject “\(name)”: \(error.localizedDescription)")
             }
         }.value
     }

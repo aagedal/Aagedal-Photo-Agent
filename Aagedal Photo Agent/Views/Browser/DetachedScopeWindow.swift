@@ -15,11 +15,11 @@ struct DetachedScopeWindowID: Hashable, Sendable {
     var windowTitle: String {
         switch context {
         case .develop:
-            "Develop — \(mode.fullDisplayName)"
+            String(localized: "Develop — \(mode.fullDisplayName)")
         case .analysisFullImage:
-            "Analysis — \(mode.fullDisplayName)"
+            String(localized: "Analysis — \(mode.fullDisplayName)")
         case .analysisSelection:
-            "Analysis Selection — \(mode.fullDisplayName)"
+            String(localized: "Analysis Selection — \(mode.fullDisplayName)")
         }
     }
 
@@ -363,15 +363,15 @@ struct DetachedScopeWindowButton: View {
         .buttonStyle(.plain)
         .help(
             isOpen
-                ? "Close \(windowID.mode.fullDisplayName) window"
-                : "Open \(windowID.mode.fullDisplayName) in separate window"
+                ? String(localized: "Close \(windowID.mode.fullDisplayName) window")
+                : String(localized: "Open \(windowID.mode.fullDisplayName) in separate window")
         )
         .accessibilityLabel(
             isOpen
-                ? "Close \(windowID.mode.fullDisplayName) window"
-                : "Open \(windowID.mode.fullDisplayName) window"
+                ? String(localized: "Close \(windowID.mode.fullDisplayName) window")
+                : String(localized: "Open \(windowID.mode.fullDisplayName) window")
         )
-        .accessibilityValue(isOpen ? "Window open" : "Window closed")
+        .accessibilityValue(isOpen ? String(localized: "Window open") : String(localized: "Window closed"))
         .contextMenu {
             if isOpen {
                 Button("Bring Window to Front") {
@@ -617,7 +617,7 @@ private struct DetachedAnalysisScopeContentView: View {
                         ProgressView()
                             .controlSize(.small)
                     } else {
-                        Text(isSelection ? "No selection" : "No image")
+                        Text(isSelection ? String(localized: "No selection") : String(localized: "No image"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

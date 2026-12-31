@@ -750,7 +750,7 @@ struct AnalysisMapEvidenceView: View {
 
             if let location = mapState.investigationLocation {
                 Marker(
-                    location.placeName ?? "Photo location",
+                    location.placeName ?? String(localized: "Photo location"),
                     coordinate: CLLocationCoordinate2D(
                         latitude: location.coordinate.latitude,
                         longitude: location.coordinate.longitude
@@ -998,17 +998,17 @@ struct AnalysisMapEvidenceView: View {
             HStack(alignment: .top, spacing: 12) {
                 if let embeddedLocation {
                     locationCard(
-                        title: "Embedded GPS",
+                        title: String(localized: "Embedded GPS"),
                         coordinate: embeddedLocation,
-                        source: "Source metadata",
-                        detail: "Read from the analyzed source; unchanged by this workspace",
+                        source: String(localized: "Source metadata"),
+                        detail: String(localized: "Read from the analyzed source; unchanged by this workspace"),
                         color: .blue,
                         canSetAsPhotoLocation: true
                     )
                 }
                 if let location = mapState.investigationLocation {
                     locationCard(
-                        title: location.placeName ?? "Photo location",
+                        title: location.placeName ?? String(localized: "Photo location"),
                         coordinate: location.coordinate,
                         source: location.source == .mapCenter
                             ? nil
@@ -1268,17 +1268,17 @@ struct AnalysisMapEvidenceView: View {
     private func photoLocationActionTitle(_ annotation: AnalysisAnnotation) -> String {
         if let label = annotation.text?.trimmingCharacters(in: .whitespacesAndNewlines),
            !label.isEmpty {
-            return "Place \(label)"
+            return String(localized: "Place \(label)")
         }
-        return "Place Selected Object"
+        return String(localized: "Place Selected Object")
     }
 
     private func mapAnnotationTitle(_ annotation: AnalysisMapAnnotation) -> String {
         if let text = annotation.text {
-            return "\(annotation.kind.displayName): \(text)"
+            return String(localized: "\(annotation.kind.displayName): \(text)")
         }
         if let measurement = AnalysisMapDistanceMeasurement(annotation: annotation) {
-            return "Distance: \(measurement.formatted)"
+            return String(localized: "Distance: \(measurement.formatted)")
         }
         return annotation.kind.displayName
     }
@@ -1294,7 +1294,7 @@ struct AnalysisMapEvidenceView: View {
     private func setCoordinates() {
         coordinateError = nil
         guard let parsed = CoordinateParser.parse(coordinateInput) else {
-            coordinateError = "Invalid coordinates. Use decimal degrees, DMS, or DDM."
+            coordinateError = String(localized: "Invalid coordinates. Use decimal degrees, DMS, or DDM.")
             return
         }
         let coordinate = AnalysisGeoCoordinate(
@@ -1304,7 +1304,7 @@ struct AnalysisMapEvidenceView: View {
         setInvestigationLocation(
             coordinate: coordinate,
             source: .manualCoordinates,
-            detail: "Entered with the analysis coordinate field"
+            detail: String(localized: "Entered with the analysis coordinate field")
         )
         coordinateInput = ""
     }
@@ -1317,7 +1317,7 @@ struct AnalysisMapEvidenceView: View {
         setInvestigationLocation(
             coordinate: coordinate,
             source: .mapCenter,
-            detail: "Selected from the center of the analysis map"
+            detail: String(localized: "Selected from the center of the analysis map")
         )
         guard addsFieldOfViewCone else { return }
         addFieldOfViewCone(at: coordinate)
@@ -1327,7 +1327,7 @@ struct AnalysisMapEvidenceView: View {
         setInvestigationLocation(
             coordinate: coordinate,
             source: .embeddedGPS,
-            detail: "Promoted from the analyzed source's embedded GPS metadata"
+            detail: String(localized: "Promoted from the analyzed source's embedded GPS metadata")
         )
         guard addsFieldOfViewCone else { return }
         addFieldOfViewCone(at: coordinate)
@@ -1409,7 +1409,7 @@ struct AnalysisMapEvidenceView: View {
         mapState.investigationLocation ?? AnalysisLocationEvidence(
             coordinate: mapCenterCoordinate,
             source: .mapCenter,
-            sourceDetail: "Live preview at the current map center"
+            sourceDetail: String(localized: "Live preview at the current map center")
         )
     }
 
@@ -1442,7 +1442,7 @@ struct AnalysisMapEvidenceView: View {
         requestedForCaseID: UUID?? = nil
     ) {
         guard coordinate.isValid else {
-            coordinateError = "The selected map coordinate is invalid."
+            coordinateError = String(localized: "The selected map coordinate is invalid.")
             return
         }
         let location = AnalysisLocationEvidence(
@@ -1473,7 +1473,7 @@ struct AnalysisMapEvidenceView: View {
         MKLocalSearch(request: request).start { response, error in
             Task { @MainActor in
                 guard let item = response?.mapItems.first else {
-                    searchError = error?.localizedDescription ?? "No location was found for that place."
+                    searchError = error?.localizedDescription ?? String(localized: "No location was found for that place.")
                     return
                 }
                 let coordinate = AnalysisGeoCoordinate(
@@ -1510,7 +1510,7 @@ struct AnalysisMapEvidenceView: View {
                 isSearching = false
                 guard let item = response?.mapItems.first else {
                     searchError = error?.localizedDescription
-                        ?? "No location was found for \(query)."
+                        ?? String(localized: "No location was found for \(query).")
                     return
                 }
                 let coordinate = AnalysisGeoCoordinate(
@@ -1547,7 +1547,7 @@ struct AnalysisMapEvidenceView: View {
                 )
                 let components = [result.city, result.country].compactMap { $0 }
                 guard !components.isEmpty else {
-                    geocodingError = "The geocoder returned no city or country for this coordinate."
+                    geocodingError = String(localized: "The geocoder returned no city or country for this coordinate.")
                     isReverseGeocoding = false
                     return
                 }
@@ -1629,10 +1629,7 @@ struct AnalysisMapEvidenceView: View {
             }
             if let shadowLength = model.shadowLengthMeters,
                let objectHeight = model.shadowObjectHeightMeters {
-                Text(
-                    "Shadow " + formattedDistance(shadowLength) + " for "
-                        + formattedDistance(objectHeight) + " object"
-                )
+                Text("Shadow \(formattedDistance(shadowLength)) for \(formattedDistance(objectHeight)) object")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -1650,10 +1647,10 @@ struct AnalysisMapEvidenceView: View {
     private func solarLegendAccessibilityLabel(_ model: AnalysisSolarMapRenderModel) -> String {
         let directions = model.rays.map { $0.kind.displayName }.joined(separator: ", ")
         let shadow = model.shadowLengthMeters.map {
-            " Expected shadow length " + formattedDistance($0) + "."
+            " " + String(localized: "Expected shadow length \(formattedDistance($0)).")
         } ?? ""
-        return "Solar directions. " + directions + "." + shadow
-            + " Direction-ray length follows map zoom."
+        return String(localized: "Solar directions. \(directions).") + shadow
+            + " " + String(localized: "Direction-ray length follows map zoom.")
     }
 
     private func formattedDistance(_ meters: Double) -> String {
@@ -2036,11 +2033,7 @@ private struct AnalysisSolarControls: View {
                 Divider()
                 visibilitySection
 
-                Text(
-                    "Directions assume a flat, unobstructed horizon and standard atmospheric "
-                        + "refraction. They do not model terrain, buildings, weather, photographed "
-                        + "shadows, or camera orientation."
-                )
+                Text("Directions assume a flat, unobstructed horizon and standard atmospheric refraction. They do not model terrain, buildings, weather, photographed shadows, or camera orientation.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2413,7 +2406,7 @@ private struct AnalysisSolarControls: View {
     }
 
     private func event(_ event: AnalysisSolarEvent?) -> String {
-        guard let event else { return "Does not occur" }
+        guard let event else { return String(localized: "Does not occur") }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(
             secondsFromGMT: (effectiveTimestamp.utcOffsetMinutes ?? 0) * 60
@@ -2438,7 +2431,7 @@ private struct AnalysisSolarControls: View {
     private func formattedShadowLength(_ position: AnalysisSolarPosition) -> String {
         guard let meters = position.expectedShadowLengthMeters(
             objectHeightMeters: shadowObjectHeightMeters
-        ) else { return "Unavailable" }
+        ) else { return String(localized: "Unavailable") }
         if meters >= 1_000 {
             return (meters / 1_000).formatted(
                 .number.precision(.fractionLength(0...2))
@@ -2447,7 +2440,7 @@ private struct AnalysisSolarControls: View {
         return meters.formatted(.number.precision(.fractionLength(0...2))) + " m"
     }
 
-    private func solarValueRow(_ label: String, value: String) -> some View {
+    private func solarValueRow(_ label: LocalizedStringKey, value: String) -> some View {
         GridRow {
             Text(label)
                 .foregroundStyle(.secondary)
@@ -2474,7 +2467,16 @@ private struct AnalysisBearingDial: View {
     }
 
     private var cardinalDirection: String {
-        let directions = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+        let directions = [
+            String(localized: "N", comment: "Compass direction: north"),
+            String(localized: "NE", comment: "Compass direction: northeast"),
+            String(localized: "E", comment: "Compass direction: east"),
+            String(localized: "SE", comment: "Compass direction: southeast"),
+            String(localized: "S", comment: "Compass direction: south"),
+            String(localized: "SW", comment: "Compass direction: southwest"),
+            String(localized: "W", comment: "Compass direction: west"),
+            String(localized: "NW", comment: "Compass direction: northwest"),
+        ]
         let index = Int((normalizedBearing + 22.5) / 45).isMultiple(of: 8)
             ? 0
             : Int((normalizedBearing + 22.5) / 45)

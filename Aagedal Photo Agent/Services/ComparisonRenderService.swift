@@ -9,9 +9,9 @@ nonisolated enum ComparisonRenderError: Error, LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case let .sourceUnavailable(filename):
-            "\(filename) is not available locally. Download or reconnect it, then try again."
+            String(localized: "\(filename) is not available locally. Download or reconnect it, then try again.")
         case let .decodeFailed(filename):
-            "\(filename) could not be decoded for comparison."
+            String(localized: "\(filename) could not be decoded for comparison.")
         }
     }
 }

@@ -8,9 +8,9 @@ nonisolated enum TextWatermarkFontFamily: String, CaseIterable, Identifiable, Se
     var id: String { rawValue }
     var displayName: String {
         switch self {
-        case .system: return "System"
-        case .serif: return "Serif"
-        case .monospaced: return "Monospaced"
+        case .system: return String(localized: "System", comment: "Font family: the system font")
+        case .serif: return String(localized: "Serif")
+        case .monospaced: return String(localized: "Monospaced")
         }
     }
 }
@@ -36,12 +36,12 @@ nonisolated enum TextWatermarkError: Error, LocalizedError, Equatable {
     case emptyText, textTooLong, invalidFontSize, invalidColor, canvasTooLarge, renderingFailed
     var errorDescription: String? {
         switch self {
-        case .emptyText: return "Enter some visible text for the overlay."
-        case .textTooLong: return "Text overlays support up to 2,048 characters."
-        case .invalidFontSize: return "Choose a font size between 8 and 512 pixels."
-        case .invalidColor: return "Choose a visible text color."
-        case .canvasTooLarge: return "This overlay exceeds 4,096 pixels. Use shorter text, more lines, or a smaller font."
-        case .renderingFailed: return "The text overlay could not be rendered."
+        case .emptyText: return String(localized: "Enter some visible text for the overlay.")
+        case .textTooLong: return String(localized: "Text overlays support up to 2,048 characters.")
+        case .invalidFontSize: return String(localized: "Choose a font size between 8 and 512 pixels.")
+        case .invalidColor: return String(localized: "Choose a visible text color.")
+        case .canvasTooLarge: return String(localized: "This overlay exceeds 4,096 pixels. Use shorter text, more lines, or a smaller font.")
+        case .renderingFailed: return String(localized: "The text overlay could not be rendered.")
         }
     }
 }

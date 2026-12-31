@@ -66,13 +66,33 @@ nonisolated enum EditorialJSONSchemaError: Error, Equatable, LocalizedError, Sen
     var errorDescription: String? {
         switch self {
         case .invalidTopLevelJSON:
-            "The file is damaged or isn't a Photo Agent file."
+            return String(localized: "The file is damaged or isn't a Photo Agent file.")
         case .missingOrInvalidSchemaVersion:
-            "The file is damaged or isn't a Photo Agent file."
-        case .unsupportedOlderSchema(let document, let found, _):
-            "The \(document) was saved in an old format (\(found)) that this version of Photo Agent can't update."
-        case .newerSchemaRequiresReadOnly(let document, let found, _):
-            "The \(document) was saved by a newer version of Photo Agent (format \(found)). Update Photo Agent to change it."
+            return String(localized: "The file is damaged or isn't a Photo Agent file.")
+        case .unsupportedOlderSchema(let rawDocument, let found, _):
+            let document = Self.localizedDocumentName(rawDocument)
+            return String(localized: "The \(document) was saved in an old format (\(found)) that this version of Photo Agent can't update.")
+        case .newerSchemaRequiresReadOnly(let rawDocument, let found, _):
+            let document = Self.localizedDocumentName(rawDocument)
+            return String(localized: "The \(document) was saved by a newer version of Photo Agent (format \(found)). Update Photo Agent to change it.")
+        }
+    }
+
+    /// The error's `document` stays the stable English name (errors are compared in tests and
+    /// callers); translate the known names only when building the message.
+    private static func localizedDocumentName(_ name: String) -> String {
+        switch name {
+        case "batch rename recipe": String(localized: "batch rename recipe")
+        case "deadline profile": String(localized: "deadline profile")
+        case "delivery plan": String(localized: "delivery plan")
+        case "delivery receipt": String(localized: "delivery receipt")
+        case "delivery upload checkpoint": String(localized: "delivery upload checkpoint")
+        case "develop template bundle": String(localized: "develop template bundle")
+        case "metadata sidecar": String(localized: "metadata sidecar")
+        case "metadata template": String(localized: "metadata template")
+        case "metadata validation profile": String(localized: "metadata validation profile")
+        case "template bundle": String(localized: "template bundle")
+        default: name
         }
     }
 }

@@ -71,7 +71,7 @@ nonisolated struct HashStream: Sendable {
             throw NSError(
                 domain: "HashStream",
                 code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Could not read the size of \(url.lastPathComponent)."]
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "Could not read the size of \(url.lastPathComponent).")]
             )
         }
 
@@ -100,7 +100,7 @@ nonisolated struct HashStream: Sendable {
                 throw NSError(
                     domain: "HashStream",
                     code: 2,
-                    userInfo: [NSLocalizedDescriptionKey: "Unexpected end of file while checking \(url.lastPathComponent)."]
+                    userInfo: [NSLocalizedDescriptionKey: String(localized: "Unexpected end of file while checking \(url.lastPathComponent).")]
                 )
             }
             update(&hasher, with: offset)

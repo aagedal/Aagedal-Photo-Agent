@@ -286,11 +286,11 @@ struct ExpandedFaceManagementView: View {
                             .accessibilityLabel("Sharpness filter")
                             .accessibilityValue(
                                 viewModel.displayQualityThreshold <= 0
-                                    ? "Off"
+                                    ? String(localized: "Off", comment: "Sharpness filter is disabled")
                                     : String(format: "%.2f", viewModel.displayQualityThreshold)
                             )
                         Text(viewModel.displayQualityThreshold <= 0
-                             ? "Off"
+                             ? String(localized: "Off", comment: "Sharpness filter is disabled")
                              : String(format: "%.2f", viewModel.displayQualityThreshold))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -437,7 +437,7 @@ struct ExpandedFaceManagementView: View {
                         nameListImportMessage = nil
                     } catch {
                         let description = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                        nameListImportMessage = "Name list import failed: \(description)"
+                        nameListImportMessage = String(localized: "Name list import failed: \(description)")
                     }
                 }
             }
@@ -468,7 +468,7 @@ struct ExpandedFaceManagementView: View {
             }
             if isUnnamed {
                 let count = viewModel.faces(in: group).count
-                Text("Name this person (\(count) face\(count == 1 ? "" : "s")):")
+                Text(count == 1 ? "Name this person (1 face):" : "Name this person (\(count) faces):")
                     .font(.caption.weight(.semibold))
             } else {
                 Text(group.name ?? "")
@@ -668,11 +668,11 @@ struct ExpandedFaceManagementView: View {
     private var expandedModelMissingMessage: String {
         switch effectiveModelAvailability {
         case .offline:
-            "The AuraFace face recognition model isn't downloaded yet and you appear to be offline. Connect to the internet to download it (~131 MB) for face scanning."
+            String(localized: "The AuraFace face recognition model isn't downloaded yet and you appear to be offline. Connect to the internet to download it (~131 MB) for face scanning.")
         case .verificationFailed:
-            auraFaceComponent.lastError ?? "The AuraFace face recognition model could not be verified and was not installed."
+            auraFaceComponent.lastError ?? String(localized: "The AuraFace face recognition model could not be verified and was not installed.")
         default:
-            "The AuraFace face recognition model isn't downloaded yet. Download it (~131 MB from Hugging Face) to scan and match faces on this Mac."
+            String(localized: "The AuraFace face recognition model isn't downloaded yet. Download it (~131 MB from Hugging Face) to scan and match faces on this Mac.")
         }
     }
 
@@ -728,7 +728,7 @@ struct ExpandedFaceManagementView: View {
                             viewModel.sortMode = mode
                         } label: {
                             HStack {
-                                Text(mode.rawValue)
+                                Text(mode.expandedMenuTitle)
                                 if viewModel.sortMode == mode {
                                     Spacer()
                                     Image(systemName: "checkmark")
@@ -742,7 +742,7 @@ struct ExpandedFaceManagementView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .help("Sort groups (\(viewModel.sortMode.rawValue))")
+                .help("Sort groups (\(viewModel.sortMode.expandedMenuTitle))")
             }
 
             SelectionActionsView(
@@ -854,7 +854,7 @@ struct ExpandedFaceManagementView: View {
                 if let selectedNumber {
                     Text("Jersey #\(selectedNumber.number) selected")
                 } else if selectedFaces > 0 {
-                    Text("\(selectedFaces) face\(selectedFaces == 1 ? "" : "s") selected")
+                    Text(selectedFaces == 1 ? "1 face selected" : "\(selectedFaces) faces selected")
                 }
             }
             .font(.caption)
@@ -945,9 +945,9 @@ struct SportsAssistStrip: View {
     /// Header label for the configured match/event: the startlist, "Home vs Away", or — when only
     /// one team is set up — just that team's name.
     static func matchLabel(_ roster: MatchRoster) -> String {
-        if roster.effectiveMode == .event { return roster.eventStartlist?.name ?? "Startlist" }
+        if roster.effectiveMode == .event { return roster.eventStartlist?.name ?? String(localized: "Startlist") }
         switch (roster.homeTeamSnapshot?.name, roster.awayTeamSnapshot?.name) {
-        case let (home?, away?): return "\(home) vs \(away)"
+        case let (home?, away?): return String(localized: "\(home) vs \(away)", comment: "Match label: home team vs away team")
         case let (home?, nil): return home
         case let (nil, away?): return away
         case (nil, nil): return "—"
@@ -1039,7 +1039,7 @@ private struct SportsPlayerCardView: View {
                 Text(card.name)
                     .font(.caption.weight(.medium))
                     .lineLimit(1)
-                Text("\(card.imageCount) photo\(card.imageCount == 1 ? "" : "s")")
+                Text(card.imageCount == 1 ? "1 photo" : "\(card.imageCount) photos")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -1326,9 +1326,9 @@ private struct SportsReviewSidebar: View {
             VStack(spacing: 10) {
                 Image(systemName: "tshirt").font(.title2).foregroundStyle(.secondary)
                 Text("Set up the match to start reviewing").font(.callout.weight(.semibold))
-                Text((count == 0 ? "" : "\(count) jersey number\(count == 1 ? "" : "s") found\(isScanning ? " so far" : ""). ")
-                     + "Choose the teams, so the numbers can be matched to players."
-                     + (isScanning ? " You can do it while the scan runs." : ""))
+                Text(Self.jerseyNumbersFoundText(count: count, isScanning: isScanning)
+                     + String(localized: "Choose the teams, so the numbers can be matched to players.")
+                     + (isScanning ? " " + String(localized: "You can do it while the scan runs.") : ""))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Button("Set Up Match…", action: onSetUpMatch)
@@ -1339,8 +1339,8 @@ private struct SportsReviewSidebar: View {
             .padding(20)
             .frame(maxWidth: .infinity)
         } else if hiddenByFilter > 0 {
-            Text("Nothing to review in the photos the browser's filters show. "
-                 + (hiddenByFilter == 1 ? "1 number is" : "\(hiddenByFilter) numbers are") + " in other photos.")
+            Text(String(localized: "Nothing to review in the photos the browser's filters show.")
+                 + " " + Self.numbersInOtherPhotosText(hiddenByFilter))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -1357,6 +1357,28 @@ private struct SportsReviewSidebar: View {
         }
     }
 
+    private static func numbersInOtherPhotosText(_ count: Int) -> String {
+        count == 1
+            ? String(localized: "1 number is in other photos.")
+            : String(localized: "\(count) numbers are in other photos.")
+    }
+
+    /// "N jersey numbers found (so far). " with a trailing space, or empty when none were found.
+    private static func jerseyNumbersFoundText(count: Int, isScanning: Bool) -> String {
+        guard count > 0 else { return "" }
+        let sentence: String
+        if count == 1 {
+            sentence = isScanning
+                ? String(localized: "1 jersey number found so far.")
+                : String(localized: "1 jersey number found.")
+        } else {
+            sentence = isScanning
+                ? String(localized: "\(count) jersey numbers found so far.")
+                : String(localized: "\(count) jersey numbers found.")
+        }
+        return sentence + " "
+    }
+
     private func header(reviewCount: Int, hiddenByFilter: Int) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "tray.full").font(.caption2).foregroundStyle(.secondary)
@@ -1366,7 +1388,7 @@ private struct SportsReviewSidebar: View {
             Spacer()
             if viewModel.reviewPhotoScope != nil {
                 ReviewQueueFilterBadge(hiddenDescription: hiddenByFilter > 0
-                                       ? (hiddenByFilter == 1 ? "1 number is" : "\(hiddenByFilter) numbers are") + " in other photos."
+                                       ? Self.numbersInOtherPhotosText(hiddenByFilter)
                                        : nil)
             }
             if isScanning {
@@ -1412,7 +1434,7 @@ private struct SportsReviewSidebar: View {
         let plan = item.canConfirm ? viewModel.jerseyGroupPlan(for: item.detection) : nil
         switch plan {
         case .existing(let groupID): return .group(groupID)
-        case .moveFace(_, let groupID): return .group(groupID, note: "+ this face")
+        case .moveFace(_, let groupID): return .group(groupID, note: String(localized: "+ this face", comment: "Review target note: the face will be added to this group"))
         case .nameGroup(let groupID, let name): return .group(groupID, note: "→ \(name)")
         case .newGroup(let faceID, let name): return .newGroup(name: name, faceID: faceID)
         case .newPlayer(let name): return .newPlayer(name: name)
@@ -1471,7 +1493,7 @@ private struct SportsReviewSidebar: View {
         }
     }
 
-    private func legendItem(_ key: String, _ label: String) -> some View {
+    private func legendItem(_ key: String, _ label: LocalizedStringKey) -> some View {
         HStack(spacing: 3) {
             KeyCap(key)
             Text(label).font(.system(size: 10)).foregroundStyle(.secondary)
@@ -1623,11 +1645,11 @@ private struct LastReviewStepBar: View {
 
     private var outcome: (text: String, symbol: String, tint: Color) {
         switch step.action {
-        case .confirmed: ("Confirmed", "checkmark.circle.fill", .green)
-        case .rejected: ("Rejected", "xmark.circle.fill", .red)
-        case .pickedTeam: ("Team picked", "tshirt.fill", .secondary)
-        case .switchedTeam: ("Team switched", "arrow.left.arrow.right", .secondary)
-        case .corrected: ("Number corrected", "pencil", .secondary)
+        case .confirmed: (String(localized: "Confirmed"), "checkmark.circle.fill", .green)
+        case .rejected: (String(localized: "Rejected"), "xmark.circle.fill", .red)
+        case .pickedTeam: (String(localized: "Team picked"), "tshirt.fill", .secondary)
+        case .switchedTeam: (String(localized: "Team switched"), "arrow.left.arrow.right", .secondary)
+        case .corrected: (String(localized: "Number corrected"), "pencil", .secondary)
         }
     }
 
@@ -1863,7 +1885,7 @@ private struct SportsReviewSidebarRow: View {
     @AppStorage("reviewQueueExpandedWidth") private var expandedWidth: Double = 760
 
     private var reasonText: String {
-        item.detection.isUncertainReading && item.reason != .notOnTeamSheet ? "Hard to read — check the number. " + claimText : claimText
+        item.detection.isUncertainReading && item.reason != .notOnTeamSheet ? String(localized: "Hard to read — check the number.") + " " + claimText : claimText
     }
 
     /// The active card of the expanded queue is read from further away: a big number badge and
@@ -1879,10 +1901,10 @@ private struct SportsReviewSidebarRow: View {
 
     private var claimText: String {
         switch item.reason {
-        case .numberOnly: "number only — no face. Could be a supporter."
-        case .unconfirmedFace: "face not yet identified — verify the number."
-        case .ambiguousSide: "on both teams — pick a side."
-        case .notOnTeamSheet: "nobody on the team sheet has this number. Correct it if it was misread."
+        case .numberOnly: String(localized: "number only — no face. Could be a supporter.")
+        case .unconfirmedFace: String(localized: "face not yet identified — verify the number.")
+        case .ambiguousSide: String(localized: "on both teams — pick a side.")
+        case .notOnTeamSheet: String(localized: "nobody on the team sheet has this number. Correct it if it was misread.")
         }
     }
 
@@ -2138,14 +2160,14 @@ private struct SportsReviewSidebarRow: View {
                 }
             }
             .help(otherTeam.map {
-                "Read as \(current.name)'s #\(item.detection.number). Nobody on \($0.name)'s team sheet wears that number, so there is no one to switch to."
-            } ?? "Read as \(current.name)'s #\(item.detection.number).")
+                String(localized: "Read as \(current.name)'s #\(item.detection.number). Nobody on \($0.name)'s team sheet wears that number, so there is no one to switch to.")
+            } ?? String(localized: "Read as \(current.name)'s #\(item.detection.number)."))
             .accessibilityElement(children: .combine)
         }
     }
 
     @ViewBuilder
-    private func actionButton(title: String?, systemImage: String?, key: String,
+    private func actionButton(title: LocalizedStringKey?, systemImage: String?, key: String,
                               prominent: Bool, action: @escaping () -> Void) -> some View {
         let button = Button(action: action) {
             HStack(spacing: isLarge ? 6 : 4) {
@@ -2204,9 +2226,11 @@ private struct NameFromTeamSheetView: View {
     }
 
     private var hint: String {
-        if !isSearching { return "Click a name, or type a number and press Return." }
-        guard let target else { return "Nobody on the team sheet matches." }
-        return matches.count > 1 ? "\(matches.count) matches — ↑↓ to choose, Return to assign." : "Return assigns \(target.name)."
+        if !isSearching { return String(localized: "Click a name, or type a number and press Return.") }
+        guard let target else { return String(localized: "Nobody on the team sheet matches.") }
+        return matches.count > 1
+            ? String(localized: "\(matches.count) matches — ↑↓ to choose, Return to assign.")
+            : String(localized: "Return assigns \(target.name).")
     }
 
     private func assign(_ entry: TeamSheet.Entry) {
@@ -2226,7 +2250,7 @@ private struct NameFromTeamSheetView: View {
                 NumberEntryField(
                     initialText: initialText,
                     selectsAll: true,
-                    placeholder: "Number or name",
+                    placeholder: String(localized: "Number or name"),
                     text: $text,
                     onSubmit: { if let target { assign(target) } },
                     onCancel: { dismiss() },
@@ -2594,7 +2618,7 @@ private struct PlayerNamingButton: View {
                     NumberEntryField(
                         initialText: "",
                         selectsAll: true,
-                        placeholder: "Player name",
+                        placeholder: String(localized: "Player name"),
                         fontSize: nil,
                         reference: field,
                         text: $text,
@@ -2910,7 +2934,9 @@ struct ExpressionLensView: View {
                             .frame(width: 14, height: 14)
                     }
                     .buttonStyle(.plain)
-                    .help("Label \(selectedImageURLs.count) photo\(selectedImageURLs.count == 1 ? "" : "s") \(label.displayName)")
+                    .help(selectedImageURLs.count == 1
+                          ? "Label 1 photo \(label.displayName)"
+                          : "Label \(selectedImageURLs.count) photos \(label.displayName)")
                 }
                 Button {
                     onLabelImages?(selectedImageURLs, .none)
@@ -2937,7 +2963,7 @@ struct ExpressionLensView: View {
                 ForEach(groups) { group in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text("\(group.faceIDs.count) face\(group.faceIDs.count == 1 ? "" : "s")")
+                            Text(group.faceIDs.count == 1 ? "1 face" : "\(group.faceIDs.count) faces")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
                             Button("Select All") {
@@ -3016,7 +3042,7 @@ struct ExpressionLensView: View {
     }
 
     @ViewBuilder
-    private func placeholder(systemImage: String, title: String, detail: String, showsProgress: Bool = false) -> some View {
+    private func placeholder(systemImage: String, title: LocalizedStringKey, detail: LocalizedStringKey, showsProgress: Bool = false) -> some View {
         VStack(spacing: 10) {
             Spacer()
             if showsProgress {
@@ -3069,9 +3095,13 @@ struct SelectionActionsView: View {
                 Label("Delete \(selectionState.selectedFaceIDs.count)", systemImage: "trash")
             }
             .labelStyle(.iconOnly)
-            .help("Delete the \(selectionState.selectedFaceIDs.count) selected face\(selectionState.selectedFaceIDs.count == 1 ? "" : "s") from the face data")
+            .help(selectionState.selectedFaceIDs.count == 1
+                  ? "Delete the 1 selected face from the face data"
+                  : "Delete the \(selectionState.selectedFaceIDs.count) selected faces from the face data")
             .alert(
-                "Delete \(selectionState.selectedFaceIDs.count) Face\(selectionState.selectedFaceIDs.count == 1 ? "" : "s")?",
+                selectionState.selectedFaceIDs.count == 1
+                    ? "Delete 1 Face?"
+                    : "Delete \(selectionState.selectedFaceIDs.count) Faces?",
                 isPresented: $selectionState.isConfirmingFaceDeletion
             ) {
                 Button("Cancel", role: .cancel) {}
@@ -3165,10 +3195,20 @@ struct SuggestionRow: View {
                     .frame(width: 48, height: 48)
             }
 
-            Text(group?.name ?? "Unnamed")
+            Text(group?.name ?? String(localized: "Unnamed", comment: "Face group without a name"))
                 .font(.system(size: 10))
                 .lineLimit(1)
                 .frame(maxWidth: 60)
+        }
+    }
+}
+
+private extension FaceGroupSortMode {
+    /// Localized menu title; `rawValue` stays English.
+    var expandedMenuTitle: String {
+        switch self {
+        case .manual: String(localized: "Insertion Order", comment: "Face group sort order")
+        case .bySize: String(localized: "Largest First", comment: "Face group sort order")
         }
     }
 }

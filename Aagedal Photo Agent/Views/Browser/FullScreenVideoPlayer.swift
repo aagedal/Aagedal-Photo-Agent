@@ -68,7 +68,7 @@ final class FullScreenVideoPlaybackController {
                       loadedDuration.seconds > 0,
                       !videoTracks.isEmpty else {
                     self.isLoading = false
-                    self.loadErrorMessage = "This video format isn't supported for built-in playback yet."
+                    self.loadErrorMessage = String(localized: "This video format isn't supported for built-in playback yet.")
                     return
                 }
 
@@ -84,7 +84,7 @@ final class FullScreenVideoPlaybackController {
             } catch {
                 guard !Task.isCancelled, self.loadedURL == url else { return }
                 self.isLoading = false
-                self.loadErrorMessage = "This video format isn't supported for built-in playback yet."
+                self.loadErrorMessage = String(localized: "This video format isn't supported for built-in playback yet.")
             }
         }
     }

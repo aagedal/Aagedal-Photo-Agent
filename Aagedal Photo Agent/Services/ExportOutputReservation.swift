@@ -7,7 +7,7 @@ nonisolated enum ExportOutputReservationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidDestination(let url):
-            "The export destination \(url.lastPathComponent) is not a regular file."
+            String(localized: "The export destination \(url.lastPathComponent) is not a regular file.")
         }
     }
 }

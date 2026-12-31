@@ -75,26 +75,26 @@ struct WhatsNewContent: View {
     }
 
     private let items: [Item] = [
-        Item(symbol: "text.bubble", title: "Caption Workspace",
-             detail: "Work through a folder field by field with checks, Save & Next and Copy Previous."),
-        Item(symbol: "waveform", title: "Voice memos",
-             detail: "Sony voice memos stay with their photos, play in Caption and can be transcribed on this Mac."),
-        Item(symbol: "sparkles", title: "Description Assistant",
-             detail: "Fix grammar or draft a caption in Bokmål, Nynorsk or English. You review every suggestion."),
-        Item(symbol: "magnifyingglass", title: "Image Analysis",
-             detail: "Inspect pixels, metadata and content credentials, with map, timeline and PDF reports."),
-        Item(symbol: "square.split.2x1", title: "Compare and named versions",
-             detail: "Compare two photos side by side and keep alternative Develop versions of a photo."),
-        Item(symbol: "character.cursor.ibeam", title: "Batch Rename",
-             detail: "Reusable rename recipes that keep RAW+JPEG pairs, sidecars and voice memos together."),
+        Item(symbol: "text.bubble", title: String(localized: "Caption Workspace"),
+             detail: String(localized: "Work through a folder field by field with checks, Save & Next and Copy Previous.")),
+        Item(symbol: "waveform", title: String(localized: "Voice memos"),
+             detail: String(localized: "Sony voice memos stay with their photos, play in Caption and can be transcribed on this Mac.")),
+        Item(symbol: "sparkles", title: String(localized: "Description Assistant"),
+             detail: String(localized: "Fix grammar or draft a caption in Bokmål, Nynorsk or English. You review every suggestion.")),
+        Item(symbol: "magnifyingglass", title: String(localized: "Image Analysis"),
+             detail: String(localized: "Inspect pixels, metadata and content credentials, with map, timeline and PDF reports.")),
+        Item(symbol: "square.split.2x1", title: String(localized: "Compare and named versions"),
+             detail: String(localized: "Compare two photos side by side and keep alternative Develop versions of a photo.")),
+        Item(symbol: "character.cursor.ibeam", title: String(localized: "Batch Rename"),
+             detail: String(localized: "Reusable rename recipes that keep RAW+JPEG pairs, sidecars and voice memos together.")),
     ]
 
     private let changes = [
-        "Face scans default to Fast. Choose Thorough in Settings ▸ Face Recognition for small or turned faces.",
-        "Develop Save writes to the Export Location folder (for example Edited_JPEG) and never overwrites a file.",
-        "SFTP never worked. Existing SFTP servers are flagged with a one-click switch to FTPS.",
-        "Choose which metadata fields show, and in what order, in Settings ▸ Metadata.",
-        "If you sync through iCloud, update every Mac to 3.0.",
+        String(localized: "Face scans default to Fast. Choose Thorough in Settings ▸ Face Recognition for small or turned faces."),
+        String(localized: "Develop Save writes to the Export Location folder (for example Edited_JPEG) and never overwrites a file."),
+        String(localized: "SFTP never worked. Existing SFTP servers are flagged with a one-click switch to FTPS."),
+        String(localized: "Choose which metadata fields show, and in what order, in Settings ▸ Metadata."),
+        String(localized: "If you sync through iCloud, update every Mac to 3.0."),
     ]
 
     var body: some View {

@@ -9,20 +9,20 @@ nonisolated enum KnownPeopleMode: String, CaseIterable, Codable, Sendable {
 
     var displayName: String {
         switch self {
-        case .off: return "Off"
-        case .onDemand: return "On Demand"
-        case .alwaysOn: return "Always On"
+        case .off: return String(localized: "Off")
+        case .onDemand: return String(localized: "On Demand")
+        case .alwaysOn: return String(localized: "Always On")
         }
     }
 
     var description: String {
         switch self {
         case .off:
-            return "Known people recognition is disabled"
+            return String(localized: "Known people recognition is disabled")
         case .onDemand:
-            return "Manually check against known people database"
+            return String(localized: "Manually check against known people database")
         case .alwaysOn:
-            return "Automatically match known people during scans"
+            return String(localized: "Automatically match known people during scans")
         }
     }
 }

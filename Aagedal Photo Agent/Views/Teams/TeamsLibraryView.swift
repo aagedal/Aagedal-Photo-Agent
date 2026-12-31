@@ -226,7 +226,7 @@ struct TeamsLibraryContent: View {
                         }
                     } label: {
                         Label(
-                            sportFilter?.displayName ?? "All sports",
+                            sportFilter?.displayName ?? String(localized: "All sports"),
                             systemImage: sportFilter?.symbolName ?? "line.3.horizontal.decrease.circle"
                         )
                         .font(.caption)
@@ -382,7 +382,7 @@ struct TeamsLibraryContent: View {
             TeamBadge(team: team, height: 14)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
-                    Text(team.name.isEmpty ? "Untitled Team" : team.name)
+                    Text(team.name.isEmpty ? String(localized: "Untitled Team") : team.name)
                         .lineLimit(1)
                     if let key = team.effectiveTaggingKey {
                         Text("@\(key)")
@@ -393,7 +393,9 @@ struct TeamsLibraryContent: View {
                             .background(Color.accentColor.opacity(0.12), in: Capsule())
                     }
                 }
-                let countText = "\(team.roster.count) player\(team.roster.count == 1 ? "" : "s")"
+                let countText = team.roster.count == 1
+                    ? String(localized: "1 player")
+                    : String(localized: "\(team.roster.count) players")
                 Text(showsSportNameInSubtitle ? "\(team.effectiveSport.displayName) · \(countText)" : countText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -412,7 +414,7 @@ struct TeamsLibraryContent: View {
     private func reportSaveFailure(_ error: Error) {
         // A superseded debounced save is replaced by the next one, not lost.
         guard !(error is CancellationError) else { return }
-        saveErrorMessage = "Your latest team changes couldn't be saved. \(UserFacingErrorCause.sentence(for: error)) Edit the team again to retry."
+        saveErrorMessage = String(localized: "Your latest team changes couldn't be saved. \(UserFacingErrorCause.sentence(for: error)) Edit the team again to retry.")
     }
 
     @ViewBuilder
@@ -452,8 +454,8 @@ struct TeamsLibraryContent: View {
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.title = "Import Teams"
-        panel.prompt = "Import"
+        panel.title = String(localized: "Import Teams")
+        panel.prompt = String(localized: "Import", comment: "File picker button")
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
 
         let urls = panel.urls
@@ -915,7 +917,9 @@ private struct TeamEditorView: View {
                         Image(systemName: "person.2")
                             .foregroundStyle(.orange)
                     }
-                    .help("More than one “\(memberName.trimmingCharacters(in: .whitespaces))” in Person Names, and none under \(name.isEmpty ? "this team" : "“\(name)”"). Click to add one under the team.")
+                    .help(name.isEmpty
+                          ? "More than one “\(memberName.trimmingCharacters(in: .whitespaces))” in Person Names, and none under this team. Click to add one under the team."
+                          : "More than one “\(memberName.trimmingCharacters(in: .whitespaces))” in Person Names, and none under “\(name)”. Click to add one under the team.")
                 case .linkedViaSynonym(let entry):
                     Image(systemName: "arrow.triangle.swap")
                         .foregroundStyle(.blue)
@@ -1032,8 +1036,8 @@ private struct TeamEditorView: View {
                 .strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 2))
         }
         .buttonStyle(.plain)
-        .help(layout?.displayName ?? "No emblem: the kit colour as a dot")
-        .accessibilityLabel(layout?.displayName ?? "No emblem")
+        .help(layout?.displayName ?? String(localized: "No emblem: the kit colour as a dot"))
+        .accessibilityLabel(layout?.displayName ?? String(localized: "No emblem"))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -1205,9 +1209,9 @@ private struct TeamEditorView: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
         panel.canCreateDirectories = true
-        let base = team.name.isEmpty ? "Roster" : team.name
+        let base = team.name.isEmpty ? String(localized: "Roster", comment: "Default file name for an exported team roster") : team.name
         panel.nameFieldStringValue = "\(base).pdf"
-        panel.title = "Export Roster PDF"
+        panel.title = String(localized: "Export Roster PDF")
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         Task {
@@ -1236,9 +1240,9 @@ private struct TeamEditorView: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
         panel.canCreateDirectories = true
-        let base = team.name.isEmpty ? "Roster" : team.name
+        let base = team.name.isEmpty ? String(localized: "Roster", comment: "Default file name for an exported team roster") : team.name
         panel.nameFieldStringValue = "\(base).txt"
-        panel.title = "Export Roster Text"
+        panel.title = String(localized: "Export Roster Text")
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         startExport(data: Data(text.utf8), to: url, writingOptions: .atomic)
@@ -1277,7 +1281,7 @@ private struct TeamEditorView: View {
         panel.allowedContentTypes = [.plainText, .text]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.title = "Import Roster Text"
+        panel.title = String(localized: "Import Roster Text")
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         textImportTask?.cancel()
@@ -1359,10 +1363,10 @@ private struct PlayerFaceTileButton: View {
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .help(personID != nil
-              ? "Linked to \(linkedName ?? "a known person") — click to change or unlink."
-              : "Click to link a known face to this player.")
+              ? String(localized: "Linked to \(linkedName ?? String(localized: "a known person")) — click to change or unlink.")
+              : String(localized: "Click to link a known face to this player."))
         .accessibilityLabel("Known person face")
-        .accessibilityValue(linkedName ?? "Not linked")
+        .accessibilityValue(linkedName ?? String(localized: "Not linked"))
     }
 }
 
@@ -1567,7 +1571,7 @@ private struct TeamLibraryExportSheet: View {
                         }
                     } label: {
                         Label(
-                            sportFilter?.displayName ?? "All sports",
+                            sportFilter?.displayName ?? String(localized: "All sports"),
                             systemImage: sportFilter?.symbolName ?? "line.3.horizontal.decrease.circle"
                         )
                         .font(.caption)
@@ -1586,7 +1590,7 @@ private struct TeamLibraryExportSheet: View {
                 )) {
                     HStack(spacing: 8) {
                         TeamBadge(team: team, height: 12)
-                        Text(team.name.isEmpty ? "Untitled Team" : team.name)
+                        Text(team.name.isEmpty ? String(localized: "Untitled Team") : team.name)
                             .lineLimit(1)
                         Spacer()
                         Label(team.effectiveSport.displayName, systemImage: team.effectiveSport.symbolName)
@@ -1607,7 +1611,7 @@ private struct TeamLibraryExportSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Export \(selectedIDs.count) Team\(selectedIDs.count == 1 ? "" : "s")…") {
+                Button(selectedIDs.count == 1 ? "Export 1 Team…" : "Export \(selectedIDs.count) Teams…") {
                     exportSelected()
                 }
                 .buttonStyle(.borderedProminent)
@@ -1626,9 +1630,9 @@ private struct TeamLibraryExportSheet: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.canCreateDirectories = true
-        panel.title = "Export Teams"
+        panel.title = String(localized: "Export Teams")
         panel.nameFieldStringValue = chosen.count == 1
-            ? "\(chosen[0].name.isEmpty ? "Team" : chosen[0].name).json"
+            ? "\(chosen[0].name.isEmpty ? String(localized: "Team", comment: "Default file name for an exported team") : chosen[0].name).json"
             : "Aagedal Teams.json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
@@ -1720,7 +1724,7 @@ private struct TeamLibraryImportSheet: View {
                 )) {
                     HStack(spacing: 8) {
                         TeamBadge(team: team, height: 12)
-                        Text(team.name.isEmpty ? "Untitled Team" : team.name)
+                        Text(team.name.isEmpty ? String(localized: "Untitled Team") : team.name)
                             .lineLimit(1)
                         if hasConflict {
                             Text("Exists")
@@ -1752,13 +1756,15 @@ private struct TeamLibraryImportSheet: View {
 
             HStack {
                 let count = preparedTeams.count
-                Text(count == 0 ? "No teams will be imported" : "\(count) team\(count == 1 ? "" : "s") ready to import")
+                Text(count == 0 ? String(localized: "No teams will be imported")
+                     : count == 1 ? String(localized: "1 team ready to import")
+                     : String(localized: "\(count) teams ready to import"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Import \(count) Team\(count == 1 ? "" : "s")") {
+                Button(count == 1 ? "Import 1 Team" : "Import \(count) Teams") {
                     onImport(preparedTeams)
                     dismiss()
                 }

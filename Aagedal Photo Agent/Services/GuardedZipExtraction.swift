@@ -34,17 +34,17 @@ nonisolated enum GuardedZipExtraction {
         var errorDescription: String? {
             switch self {
             case .notAZipArchive:
-                "This file isn't a readable archive. It may be damaged or incomplete."
+                String(localized: "This file isn't a readable archive. It may be damaged or incomplete.")
             case .tooManyEntries(let limit):
-                "This archive contains more than \(limit.formatted()) files, which is more than it should, so it wasn't opened. It may be damaged or not made by Photo Agent."
+                String(localized: "This archive contains more than \(limit.formatted()) files, which is more than it should, so it wasn't opened. It may be damaged or not made by Photo Agent.")
             case .tooLarge(let limit):
-                "This archive unpacks to more data than it should (over \(Self.format(limit))), so it wasn't opened. It may be damaged or not made by Photo Agent."
+                String(localized: "This archive unpacks to more data than it should (over \(Self.format(limit))), so it wasn't opened. It may be damaged or not made by Photo Agent.")
             case .notEnoughSpace(let needed, let available):
-                "There isn't enough free disk space to open this archive (it needs \(Self.format(needed)), \(Self.format(available)) is free)."
+                String(localized: "There isn't enough free disk space to open this archive (it needs \(Self.format(needed)), \(Self.format(available)) is free).")
             case .unsafeEntry:
-                "This archive contains an unsafe path or symbolic link, so it wasn't opened."
+                String(localized: "This archive contains an unsafe path or symbolic link, so it wasn't opened.")
             case .commandFailed(let status):
-                "The archive couldn't be opened (error \(status))."
+                String(localized: "The archive couldn't be opened (error \(status)).")
             }
         }
 

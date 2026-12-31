@@ -20,7 +20,7 @@ struct VerificationSummaryView: View {
     let failureRecords: [ImportFailureRecord]
     let summaryLine: String
     let cancelled: Bool
-    var cancelledTitle = "Import Cancelled"
+    var cancelledTitle = String(localized: "Import Cancelled")
     /// The run stopped with an error before finishing; `title` should say so.
     var failed = false
 

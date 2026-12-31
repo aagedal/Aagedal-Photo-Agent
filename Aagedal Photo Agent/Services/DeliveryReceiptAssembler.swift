@@ -22,37 +22,37 @@ nonisolated enum DeliveryReceiptAssemblyError: Error, Equatable, LocalizedError,
     var errorDescription: String? {
         switch self {
         case .invalidPlan:
-            "The frozen delivery plan is invalid or has been modified."
+            String(localized: "The frozen delivery plan is invalid or has been modified.")
         case .stagingBatchNotCompleted:
-            "A receipt requires a wholly completed staging batch."
+            String(localized: "A receipt requires a wholly completed staging batch.")
         case .stagingIdentityMismatch:
-            "The staging batch identity does not match its plan or cleanup evidence."
+            String(localized: "The staging batch identity does not match its plan or cleanup evidence.")
         case .stagingItemCountMismatch:
-            "The staging item count does not match the frozen plan."
+            String(localized: "The staging item count does not match the frozen plan.")
         case let .stagingItemMismatch(index):
-            "Staging evidence for delivery item \(index) is incomplete or inconsistent."
+            String(localized: "Staging evidence for delivery item \(index) is incomplete or inconsistent.")
         case let .metadataPreservationMismatch(index):
-            "Unrelated metadata preservation for delivery item \(index) is incomplete or unacceptable."
+            String(localized: "Unrelated metadata preservation for delivery item \(index) is incomplete or unacceptable.")
         case .uploadBatchNotCompleted:
-            "A receipt requires a wholly completed upload batch."
+            String(localized: "A receipt requires a wholly completed upload batch.")
         case .uploadIdentityMismatch:
-            "The upload batch does not belong to the supplied plan and staging batch."
+            String(localized: "The upload batch does not belong to the supplied plan and staging batch.")
         case .uploadItemCountMismatch:
-            "The upload item count does not match the frozen plan."
+            String(localized: "The upload item count does not match the frozen plan.")
         case let .uploadItemMismatch(index):
-            "Upload evidence for delivery item \(index) does not match its verified staged bytes."
+            String(localized: "Upload evidence for delivery item \(index) does not match its verified staged bytes.")
         case let .uploadNotAcknowledged(index):
-            "Delivery item \(index) has no coherent protocol acknowledgement."
+            String(localized: "Delivery item \(index) has no coherent protocol acknowledgement.")
         case let .remoteEvidenceMismatch(index):
-            "Remote-stat evidence for delivery item \(index) is incomplete or contradictory."
+            String(localized: "Remote-stat evidence for delivery item \(index) is incomplete or contradictory.")
         case .checkpointMismatch:
-            "The terminal upload checkpoint does not reproduce the completed upload evidence."
+            String(localized: "The terminal upload checkpoint does not reproduce the completed upload evidence.")
         case let .missingRenderDimensions(index):
-            "Delivery item \(index) has no complete planned pixel dimensions."
+            String(localized: "Delivery item \(index) has no complete planned pixel dimensions.")
         case .completionTimestampPrecedesEvidence:
-            "The receipt completion time precedes terminal upload evidence."
+            String(localized: "The receipt completion time precedes terminal upload evidence.")
         case .invalidReceipt:
-            "The assembled delivery receipt failed its persistence validation."
+            String(localized: "The assembled delivery receipt failed its persistence validation.")
         }
     }
 }

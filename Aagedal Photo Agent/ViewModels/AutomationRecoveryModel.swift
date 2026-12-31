@@ -58,10 +58,10 @@ final class AutomationRecoveryModel {
             let value = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
             guard request == generation, !Task.isCancelled else { return }
             review = value
-            if value == nil { message = "No unresolved XMP publication staging is retained." }
+            if value == nil { message = String(localized: "No unresolved XMP publication staging is retained.") }
         } catch {
             guard request == generation else { return }
-            message = "Recovery inspection failed. Check folder authorization and, for an older record, enter the original photo path. Retained evidence is unchanged."
+            message = String(localized: "Recovery inspection failed. Check folder authorization and, for an older record, enter the original photo path. Retained evidence is unchanged.")
         }
     }
 
@@ -79,14 +79,14 @@ final class AutomationRecoveryModel {
             try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
             guard request == generation, !Task.isCancelled else { return }
             review = nil
-            message = "Unchanged staging resolved. No photo or metadata files were changed. Recovery material remains retained until the next publication is staged."
+            message = String(localized: "Unchanged staging resolved. No photo or metadata files were changed. Recovery material remains retained until the next publication is staged.")
         } catch {
             guard request == generation else { return }
             review = nil
             if error is AutomationRecoveryHistoryFailure {
-                message = "Unchanged staging resolved. Operation History could not be updated. Refresh Operation History before publishing again; the recovery receipt remains retained."
+                message = String(localized: "Unchanged staging resolved. Operation History could not be updated. Refresh Operation History before publishing again; the recovery receipt remains retained.")
             } else {
-                message = "Staging could not be resolved. Deselect the photo in all metadata editors and inspect recovery again. Changed or uncertain files require restoration; retained evidence has not been discarded."
+                message = String(localized: "Staging could not be resolved. Deselect the photo in all metadata editors and inspect recovery again. Changed or uncertain files require restoration; retained evidence has not been discarded.")
             }
         }
     }
@@ -113,14 +113,14 @@ final class AutomationRecoveryModel {
             try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
             guard request == generation, !Task.isCancelled else { return }
             review = nil
-            message = "Original metadata restored. Recovery evidence and a restoration receipt remain retained. Inspect the photo again before making further changes."
+            message = String(localized: "Original metadata restored. Recovery evidence and a restoration receipt remain retained. Inspect the photo again before making further changes.")
         } catch {
             guard request == generation else { return }
             review = nil
             if error is AutomationRecoveryHistoryFailure {
-                message = "Original metadata restored. Operation History could not be updated. Refresh Operation History before publishing again; the restoration receipt remains retained."
+                message = String(localized: "Original metadata restored. Operation History could not be updated. Refresh Operation History before publishing again; the restoration receipt remains retained.")
             } else {
-                message = "Restoration could not be completed. Deselect the photo in all metadata editors and inspect retained recovery again. Files or authorization may have changed; retained evidence has not been discarded."
+                message = String(localized: "Restoration could not be completed. Deselect the photo in all metadata editors and inspect retained recovery again. Files or authorization may have changed; retained evidence has not been discarded.")
             }
         }
     }

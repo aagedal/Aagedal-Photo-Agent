@@ -97,7 +97,7 @@ nonisolated struct DevelopTemplateStorageService: Sendable {
         try EditorialJSONSchema.requireWritableVersion(
             in: data,
             supportedVersion: DevelopTemplateBundle.currentSchemaVersion,
-            documentName: "develop template bundle",
+            documentName: String(localized: "develop template bundle"),
             legacyKey: "version",
             unversionedLegacyVersion: 1
         )
@@ -221,7 +221,8 @@ nonisolated struct DevelopTemplateImportError: LocalizedError, Sendable {
 
     var errorDescription: String? {
         guard importedCount > 0 else { return reason }
-        let noun = importedCount == 1 ? "template was" : "templates were"
-        return "\(reason) \(importedCount) \(noun) already imported."
+        return importedCount == 1
+            ? String(localized: "\(reason) 1 template was already imported.")
+            : String(localized: "\(reason) \(importedCount) templates were already imported.")
     }
 }

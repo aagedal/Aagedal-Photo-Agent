@@ -17,7 +17,7 @@ enum ExportDestinationPrompt {
     static func resolve(
         for mode: ExportLocationMode,
         startingAt directoryURL: URL?,
-        message: String = "Choose a destination folder for exported files"
+        message: String = String(localized: "Choose a destination folder for exported files")
     ) -> Outcome {
         switch mode {
         case .askOnSave:
@@ -32,7 +32,7 @@ enum ExportDestinationPrompt {
             }
             guard let chosen = chooseFolder(
                 startingAt: directoryURL,
-                message: "Choose the folder all exports are saved to. You can change it in Settings → Locations."
+                message: String(localized: "Choose the folder all exports are saved to. You can change it in Settings → Locations.")
             ) else {
                 return .cancelled
             }
@@ -53,7 +53,7 @@ enum ExportDestinationPrompt {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
+        panel.prompt = String(localized: "Choose", comment: "Folder picker button")
         panel.message = message
         panel.directoryURL = directoryURL
         return panel.runModal() == .OK ? panel.url : nil

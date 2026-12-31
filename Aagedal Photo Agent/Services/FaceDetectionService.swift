@@ -133,7 +133,7 @@ nonisolated struct FaceDetectionService: Sendable {
                 face.faceRect, by: 0.15, imageSize: CGSize(width: image.width, height: image.height))),
               let data = generateThumbnail(from: crop, size: 120) else {
             throw NSError(domain: "FaceDetectionService", code: 3,
-                userInfo: [NSLocalizedDescriptionKey: "Failed to recreate a missing face thumbnail"])
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "Failed to recreate a missing face thumbnail")])
         }
         return data
     }
@@ -144,7 +144,7 @@ nonisolated struct FaceDetectionService: Sendable {
         guard let imageSource = CGImageSourceCreateWithURL(imageURL as CFURL, nil) else {
             throw NSError(
                 domain: "FaceDetectionService", code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Failed to create image source for \(imageURL.lastPathComponent)"]
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "Failed to create image source for \(imageURL.lastPathComponent)")]
             )
         }
         let originalOrientedWidth = orientedPixelWidth(from: imageSource)
@@ -156,7 +156,7 @@ nonisolated struct FaceDetectionService: Sendable {
         ) else {
             throw NSError(
                 domain: "FaceDetectionService", code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "Failed to decode image at index 0 for \(imageURL.lastPathComponent)"]
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "Failed to decode image at index 0 for \(imageURL.lastPathComponent)")]
             )
         }
 
@@ -351,7 +351,7 @@ nonisolated struct FaceDetectionService: Sendable {
         guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil),
               let image = makeWorkingImage(from: source, imageURL: imageURL, highDetail: true) else {
             throw NSError(domain: "FaceDetectionService", code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "Failed to decode \(imageURL.lastPathComponent)"])
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "Failed to decode \(imageURL.lastPathComponent)")])
         }
         let imageSize = CGSize(width: image.width, height: image.height)
         let raws = try await JerseyDetectionService().detectNumbers(

@@ -508,7 +508,7 @@ private struct BrowserPaneTab: View {
     @State private var isDraggingTab = false
 
     private var id: BrowserPaneID { BrowserPaneID(pane) }
-    private var title: String { pane.currentFolderName ?? "No Folder" }
+    private var title: String { pane.currentFolderName ?? String(localized: "No Folder") }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -592,7 +592,7 @@ private struct BrowserPaneTab: View {
         } action: {
             context.drag.tabFrames[$0.key] = $0.frame
         }
-        .help(pane.currentFolderURL?.path ?? "Empty tab — click a folder in the sidebar to open it here")
+        .help(pane.currentFolderURL?.path ?? String(localized: "Empty tab — click a folder in the sidebar to open it here"))
         .contextMenu {
             if let folderURL = pane.currentFolderURL {
                 if let revealInSidebar = context.revealInSidebar {

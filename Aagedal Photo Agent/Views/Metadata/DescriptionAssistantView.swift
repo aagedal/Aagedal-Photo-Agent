@@ -16,7 +16,7 @@ struct DescriptionAssistantModelSetupView: View {
                 Text(setup.appleAvailability.message).font(.caption)
                     .accessibilityIdentifier("descriptionAssistant.apple.availability")
                 if setup.appleAvailability.isAvailable {
-                    Text("Supported caption languages: " + DescriptionAssistantLanguage.allCases.filter { setup.appleSupportedLanguages.contains($0) }.map(\.rawValue).joined(separator: ", "))
+                    Text("Supported caption languages: \(DescriptionAssistantLanguage.allCases.filter { setup.appleSupportedLanguages.contains($0) }.map(\.displayName).joined(separator: ", "))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Button("Check Availability") { setup.refreshAppleAvailability() }
@@ -77,10 +77,10 @@ struct DescriptionAssistantModelSetupView: View {
             }
             HStack {
                 Button("New Custom Preset") {
-                    presets.add(name: "Custom preset", prompt: DescriptionAssistantRequest.defaultEditorialPrompt)
+                    presets.add(name: String(localized: "Custom preset"), prompt: DescriptionAssistantRequest.defaultEditorialPrompt)
                 }
                 Button("Duplicate Preset") {
-                    presets.add(name: presets.selectedTitle + " copy", prompt: presets.selectedPrompt)
+                    presets.add(name: String(localized: "\(presets.selectedTitle) copy", comment: "Name of a duplicated description preset"), prompt: presets.selectedPrompt)
                 }
                 if presets.selectedCustomIndex != nil {
                     Button("Delete Preset", role: .destructive) { presets.deleteSelectedCustom() }
@@ -161,7 +161,7 @@ struct DescriptionAssistantModelDownloadsView: View {
         .formStyle(.grouped)
         .onAppear { setup.refreshDownloadedModels() }
         .alert(
-            "Remove \(modelPendingRemoval?.title ?? "Model")?",
+            "Remove \(modelPendingRemoval?.title ?? String(localized: "Model"))?",
             isPresented: Binding(
                 get: { modelPendingRemoval != nil },
                 set: { if !$0 { modelPendingRemoval = nil } }
@@ -232,7 +232,7 @@ struct DescriptionAssistantView: View {
                         .formStyle(.grouped).frame(height: 390)
                 }
                 Picker("Language", selection: $language) {
-                    ForEach(DescriptionAssistantLanguage.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(DescriptionAssistantLanguage.allCases) { Text($0.displayName).tag($0) }
                 }.accessibilityIdentifier("descriptionAssistant.language")
                     .disabled(generationTask != nil)
                 if !compact {
@@ -258,7 +258,7 @@ struct DescriptionAssistantView: View {
                         if let faceNotice {
                             Text(faceNotice).font(.caption).foregroundStyle(.secondary)
                         }
-                    } else { Text(faceNotice ?? "No named faces are available for this photo.") .font(.caption).foregroundStyle(.secondary) }
+                    } else { Text(faceNotice ?? String(localized: "No named faces are available for this photo.")) .font(.caption).foregroundStyle(.secondary) }
                 }
                 if !compact || proposal == nil {
                     Text("Source description").font(.headline)
@@ -268,11 +268,11 @@ struct DescriptionAssistantView: View {
                 }
                 HStack {
                     ForEach(DescriptionAssistantAction.allCases) { candidate in
-                        Button(candidate.rawValue) { generate(action: candidate) }
+                        Button(candidate.displayName) { generate(action: candidate) }
                             .disabled(generationTask != nil || loadingPeople || setup.isInstalling
                                 || setup.generationIssue(for: language, action: candidate) != nil
                                 || (candidate != .writeFromImage && draftDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-                            .help(setup.generationIssue(for: language, action: candidate) ?? candidate.rawValue)
+                            .help(setup.generationIssue(for: language, action: candidate) ?? candidate.displayName)
                             .accessibilityIdentifier("descriptionAssistant.action.\(candidate)")
                     }
                 }
@@ -309,7 +309,7 @@ struct DescriptionAssistantView: View {
                     Button("Apply to Description") {
                         guard let proposal else { return }
                         if apply(proposal, reviewedText) { dismiss() }
-                        else { errorMessage = "The selected photo or metadata changed. Close this window and generate a new suggestion." }
+                        else { errorMessage = String(localized: "The selected photo or metadata changed. Close this window and generate a new suggestion.") }
                     }
                     .disabled(proposal == nil || generationTask != nil || reviewedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -356,7 +356,7 @@ struct DescriptionAssistantView: View {
                 try Task.checkCancellation()
                 proposal = result
                 reviewedText = result.text
-            } catch is CancellationError { errorMessage = "Generation cancelled." }
+            } catch is CancellationError { errorMessage = String(localized: "Generation cancelled.") }
             catch { errorMessage = error.localizedDescription }
         }
     }
@@ -384,15 +384,15 @@ struct BatchDescriptionAssistantView: View {
             Text("Suggestions use each photo’s current description and the selected preset in Settings. Write from image also uses its image and editorial metadata. Review each result before queuing it for saving.")
                 .font(.caption).foregroundStyle(.secondary)
             Picker("Language", selection: $language) {
-                ForEach(DescriptionAssistantLanguage.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(DescriptionAssistantLanguage.allCases) { Text($0.displayName).tag($0) }
             }.accessibilityIdentifier("descriptionAssistant.language")
                 .disabled(task != nil)
             HStack {
                 ForEach(DescriptionAssistantAction.allCases) { candidate in
-                    Button(candidate.rawValue) { generate(action: candidate) }
+                    Button(candidate.displayName) { generate(action: candidate) }
                         .disabled(task != nil || setup.isInstalling || !proposals.isEmpty
                             || setup.generationIssue(for: language, action: candidate) != nil)
-                        .help(setup.generationIssue(for: language, action: candidate) ?? candidate.rawValue)
+                        .help(setup.generationIssue(for: language, action: candidate) ?? candidate.displayName)
                         .accessibilityIdentifier("descriptionAssistant.action.\(candidate)")
                 }
             }
@@ -452,7 +452,7 @@ struct BatchDescriptionAssistantView: View {
                     try Task.checkCancellation()
                     await browser.prepareMetadataReviewEditor(for: url)
                     guard let editor = browser.metadataReviewEditor(for: url) else {
-                        messages.append("\(url.lastPathComponent): Could not load metadata.")
+                        messages.append(String(localized: "\(url.lastPathComponent): Could not load metadata."))
                         completed += 1
                         continue
                     }
@@ -476,11 +476,11 @@ struct BatchDescriptionAssistantView: View {
         let text = reviewed[proposal.id] ?? proposal.text
         do {
             guard try browser.queueReviewedDescription(proposal, text: text) else {
-                messages.append("\(url.lastPathComponent): Metadata changed or is unavailable. Generate a fresh suggestion.")
+                messages.append(String(localized: "\(url.lastPathComponent): Metadata changed or is unavailable. Generate a fresh suggestion."))
                 return
             }
             proposals.removeAll { $0.id == proposal.id }
-            messages.append("\(url.lastPathComponent): Description queued for saving.")
+            messages.append(String(localized: "\(url.lastPathComponent): Description queued for saving."))
         } catch { messages.append("\(url.lastPathComponent): \(error.localizedDescription)") }
     }
 }

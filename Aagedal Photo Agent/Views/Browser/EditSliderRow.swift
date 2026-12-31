@@ -23,7 +23,7 @@ struct EditSliderRow: View {
     var onReset: (() -> Void)?
     /// Override reset button visibility. When nil, shows reset when `abs(value) > 0.001`.
     var showReset: Bool?
-    var resetHelp: String = "Reset to default"
+    var resetHelp: String = String(localized: "Reset to default")
 
     @State private var dragDisplayValue: Double?
     @State private var typedText: String?
@@ -90,7 +90,7 @@ struct EditSliderRow: View {
                         .lineLimit(1)
                         .contentShape(Rectangle())
                         .onTapGesture { beginTyping() }
-                        .help(canType ? "Click to type a value" : "")
+                        .help(canType ? String(localized: "Click to type a value") : "")
                         // The slider element below speaks the label and value.
                         .accessibilityHidden(true)
                 }

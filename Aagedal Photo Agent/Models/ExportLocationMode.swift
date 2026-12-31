@@ -17,21 +17,21 @@ nonisolated enum ExportLocationMode: String, CaseIterable, Identifiable, Sendabl
 
     var displayName: String {
         switch self {
-        case .askOnSave: return "Ask on Save"
-        case .specificFolder: return "Specific Folder"
-        case .sameAsOriginal: return "Same Folder as Original"
-        case .customSubfolder: return "Custom Sub-folder"
-        case .formatSubfolder: return "Sub-folder Named After Format"
+        case .askOnSave: return String(localized: "Ask on Save")
+        case .specificFolder: return String(localized: "Specific Folder")
+        case .sameAsOriginal: return String(localized: "Same Folder as Original")
+        case .customSubfolder: return String(localized: "Custom Sub-folder")
+        case .formatSubfolder: return String(localized: "Sub-folder Named After Format")
         }
     }
 
     var description: String {
         switch self {
-        case .askOnSave: return "Choose a destination folder each time you export. Files are written directly into the folder you pick."
-        case .specificFolder: return "Write every export directly into the folder you choose here, wherever the source photos are."
-        case .sameAsOriginal: return "Write exported files alongside each source file, in the same folder."
-        case .customSubfolder: return "Write into a sub-folder of the source folder with a name you choose."
-        case .formatSubfolder: return "Write into a sub-folder automatically named after the export format (e.g. Edited_JPEG)."
+        case .askOnSave: return String(localized: "Choose a destination folder each time you export. Files are written directly into the folder you pick.")
+        case .specificFolder: return String(localized: "Write every export directly into the folder you choose here, wherever the source photos are.")
+        case .sameAsOriginal: return String(localized: "Write exported files alongside each source file, in the same folder.")
+        case .customSubfolder: return String(localized: "Write into a sub-folder of the source folder with a name you choose.")
+        case .formatSubfolder: return String(localized: "Write into a sub-folder automatically named after the export format (e.g. Edited_JPEG).")
         }
     }
 }
@@ -49,20 +49,20 @@ nonisolated enum RAWArchiveLocationMode: String, CaseIterable, Identifiable, Sen
 
     var displayName: String {
         switch self {
-        case .workFolderArchive: return "Archive Sub-folder in Work Folder"
-        case .mirroredArchiveRoot: return "Separate Archive with Mirrored Structure"
-        case .askEveryTime: return "Ask Every Time"
+        case .workFolderArchive: return String(localized: "Archive Sub-folder in Work Folder")
+        case .mirroredArchiveRoot: return String(localized: "Separate Archive with Mirrored Structure")
+        case .askEveryTime: return String(localized: "Ask Every Time")
         }
     }
 
     var description: String {
         switch self {
         case .workFolderArchive:
-            return "Save into an Archive sub-folder inside the folder containing each source RAW."
+            return String(localized: "Save into an Archive sub-folder inside the folder containing each source RAW.")
         case .mirroredArchiveRoot:
-            return "Mirror the source folder's path below the main ingest folder into a separate Archive root."
+            return String(localized: "Mirror the source folder's path below the main ingest folder into a separate Archive root.")
         case .askEveryTime:
-            return "Choose one destination folder whenever you start a RAW archive batch."
+            return String(localized: "Choose one destination folder whenever you start a RAW archive batch.")
         }
     }
 }

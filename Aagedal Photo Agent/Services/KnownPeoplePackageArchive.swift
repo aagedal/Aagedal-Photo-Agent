@@ -290,7 +290,7 @@ actor KnownPeoplePackageArchive {
                 try KnownPeoplePackageWriterFilesystem.removeOwned(transaction, stageName, stage.identity)
             } catch {
                 cancelled = cancelled || error is CancellationError
-                failure = [failure, "Admission extraction cleanup did not finish: \(error)"].compactMap { $0 }.joined(separator: "; ")
+                failure = [failure, String(localized: "Admission extraction cleanup did not finish: \(String(describing: error))")].compactMap { $0 }.joined(separator: "; ")
                 recovery.append((try? KnownPeoplePackageWriterFilesystem.directoryURL(stage)) ?? actualURL)
             }
         } else if let parent, let stageName {
@@ -380,7 +380,7 @@ actor KnownPeoplePackageArchive {
                 try KnownPeoplePackageWriterFilesystem.removeOwned(parent, stageName, stage.identity)
             } catch {
                 recovery.append(recoveryURL)
-                cleanupFailure = "Imported package cleanup did not finish: \(error)"
+                cleanupFailure = String(localized: "Imported package cleanup did not finish: \(String(describing: error))")
             }
         }
         let value = result!

@@ -22,31 +22,31 @@ nonisolated enum PrimaryDevelopFailureText {
     /// Plain-language message for a save that didn't complete. The edit is always kept.
     static func userMessage(failure: String?, fileName: String, requiresRecovery: Bool) -> String {
         if requiresRecovery {
-            return "Your edits to \(fileName) may be only partly saved. Your edits are kept. Export them for review before discarding."
+            return String(localized: "Your edits to \(fileName) may be only partly saved. Your edits are kept. Export them for review before discarding.")
         }
-        let reloadAndSave = "Your edits are kept. Reload the photo, then save again."
+        let reloadAndSave = String(localized: "Your edits are kept. Reload the photo, then save again.")
         switch failure {
         case sourceChanged?:
-            return "Your edits to \(fileName) weren't saved because the file changed on disk. \(reloadAndSave)"
+            return String(localized: "Your edits to \(fileName) weren't saved because the file changed on disk. \(reloadAndSave)")
         case identityMismatch?:
-            return "Your edits to \(fileName) weren't saved because a different photo was loaded in the editor. \(reloadAndSave)"
+            return String(localized: "Your edits to \(fileName) weren't saved because a different photo was loaded in the editor. \(reloadAndSave)")
         case sourceRevisionUnavailable?, sourceEvidenceUnavailable?:
-            return "Your edits to \(fileName) weren't saved because the photo couldn't be checked when it was opened. \(reloadAndSave)"
+            return String(localized: "Your edits to \(fileName) weren't saved because the photo couldn't be checked when it was opened. \(reloadAndSave)")
         case xmpRevisionUnavailable?:
-            return "Your edits to \(fileName) weren't saved because its XMP file couldn't be checked when it was opened. \(reloadAndSave)"
+            return String(localized: "Your edits to \(fileName) weren't saved because its XMP file couldn't be checked when it was opened. \(reloadAndSave)")
         case predecessorUnverified?:
-            return "Your edits to \(fileName) weren't saved because an earlier save of this photo didn't finish. Your edits are kept. Try again."
+            return String(localized: "Your edits to \(fileName) weren't saved because an earlier save of this photo didn't finish. Your edits are kept. Try again.")
         case earlierEditUnresolved?:
-            return "Your edits to \(fileName) weren't saved because an earlier unsaved edit of this photo needs attention first. Save or export that edit, then try again."
+            return String(localized: "Your edits to \(fileName) weren't saved because an earlier unsaved edit of this photo needs attention first. Save or export that edit, then try again.")
         case writerCannotVerify?:
-            return "Your edits to \(fileName) weren't saved because this file type can't be saved safely here. Your edits are kept."
+            return String(localized: "Your edits to \(fileName) weren't saved because this file type can't be saved safely here. Your edits are kept.")
         case let failure?:
             let cause = failure.trimmingCharacters(in: .whitespacesAndNewlines)
             let sentence = cause.isEmpty || cause.hasSuffix(".") ? cause : cause + "."
-            return "Couldn't save your edits to \(fileName). \(sentence) Your edits are kept. Try again."
+            return String(localized: "Couldn't save your edits to \(fileName). \(sentence) Your edits are kept. Try again.")
                 .replacingOccurrences(of: "  ", with: " ")
         case nil:
-            return "Couldn't save your edits to \(fileName). Your edits are kept. Try again."
+            return String(localized: "Couldn't save your edits to \(fileName). Your edits are kept. Try again.")
         }
     }
 }
@@ -464,7 +464,7 @@ nonisolated struct PrimaryDevelopWriteService: Sendable {
             result.completion = completion
             result.wasCancelled = completion.wasCancelled
             if !completion.completed {
-                result.failure = completion.failure?.message ?? "The Develop save was cancelled."
+                result.failure = completion.failure?.message ?? String(localized: "The Develop save was cancelled.")
             } else { result.sourceRevision = writtenSource }
         } catch let error as PrimaryDevelopPhysicalError {
             result.embeddedMayHaveBeenWritten = error.mayHaveWritten

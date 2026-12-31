@@ -62,7 +62,7 @@ final class DevelopExportSessionCoordinator {
 
                 lastPersistedOutputURL = result.outputURL
                 if !result.metadataWasCopied {
-                    errorMessage = "Image saved but metadata copy failed — IPTC data may be missing"
+                    errorMessage = String(localized: "Image saved but metadata copy failed — IPTC data may be missing")
                 }
                 finishExport(requestID: currentRequestID)
                 onPersisted?(result)
@@ -72,7 +72,7 @@ final class DevelopExportSessionCoordinator {
                 guard let self,
                       !Task.isCancelled,
                       requestID == currentRequestID else { return }
-                errorMessage = "Failed to save image: \(error.localizedDescription)"
+                errorMessage = String(localized: "Failed to save image: \(error.localizedDescription)")
                 finishExport(requestID: currentRequestID)
             }
         }

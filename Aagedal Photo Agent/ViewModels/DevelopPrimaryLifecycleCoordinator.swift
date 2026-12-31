@@ -97,7 +97,7 @@ final class DevelopPrimaryLifecycleCoordinator {
         if let captureFailure { throw captureFailure }
         guard !editors.values.contains(where: { $0.hasPendingWork() }) else {
             throw CaptionWorkspaceFlushError.persistenceFailed(
-                "Develop edits haven't been saved yet. Finish the adjustment you're making, then try again.")
+                String(localized: "Develop edits haven't been saved yet. Finish the adjustment you're making, then try again."))
         }
     }
 }

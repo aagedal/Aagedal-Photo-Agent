@@ -14,7 +14,7 @@ nonisolated struct WebMediaItem: Codable, Identifiable, Sendable, Equatable {
     let postID: String
     let `extension`: String
 
-    var resolution: String { width > 0 && height > 0 ? "\(width) × \(height)" : "Best available" }
+    var resolution: String { width > 0 && height > 0 ? "\(width) × \(height)" : String(localized: "Best available") }
 }
 
 nonisolated struct WebPostInspection: Codable, Sendable {

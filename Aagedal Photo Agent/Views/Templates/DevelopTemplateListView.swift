@@ -94,7 +94,7 @@ struct DevelopTemplateEditorView: View {
                             AppAccessibilityAnnouncement.failure(.templateSave).spokenText
                         )
 
-                    Text(viewModel.saveError?.recoverySuggestion ?? "Your edits are still here.")
+                    Text(viewModel.saveError?.recoverySuggestion ?? String(localized: "Your edits are still here."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
 

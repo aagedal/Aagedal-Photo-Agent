@@ -229,7 +229,7 @@ actor TemplateCRUDService<Value: Identifiable & Sendable & Equatable> where Valu
         if let expectedDirectoryURL, expectedDirectoryURL != transactionDirectoryURL {
             throw TemplateMutationError<Value>(
                 requestID: requestID,
-                reason: "The templates folder changed. Your edits are still here. Save a new copy, or reopen the template from the current folder.",
+                reason: String(localized: "The templates folder changed. Your edits are still here. Save a new copy, or reopen the template from the current folder."),
                 durableTemplateIDs: [], refreshedTemplates: [], isSnapshotConflict: true
             )
         }
@@ -240,7 +240,7 @@ actor TemplateCRUDService<Value: Identifiable & Sendable & Equatable> where Valu
             || (expectedAuthority != nil && snapshot.authorities[template.id] != expectedAuthority) {
             throw TemplateMutationError<Value>(
                 requestID: requestID,
-                reason: "This template changed or is no longer available. The file bytes or templates folder identity changed. Reload the list, or save a new copy of your edits.",
+                reason: String(localized: "This template changed or is no longer available. The file bytes or templates folder identity changed. Reload the list, or save a new copy of your edits."),
                 durableTemplateIDs: [], refreshedTemplates: inventory, isSnapshotConflict: true,
                 directoryURL: transactionDirectoryURL, authorities: snapshot.authorities
             )
@@ -257,7 +257,7 @@ actor TemplateCRUDService<Value: Identifiable & Sendable & Equatable> where Valu
                   matches.count == 1, matches.first == expectedExisting else {
                 throw TemplateMutationError<Value>(
                     requestID: requestID,
-                    reason: "This template changed or is no longer available. Your edits are still here. Save a new copy, or reopen the latest template and reapply your changes.",
+                    reason: String(localized: "This template changed or is no longer available. Your edits are still here. Save a new copy, or reopen the latest template and reapply your changes."),
                     durableTemplateIDs: [],
                     refreshedTemplates: inventory,
                     isSnapshotConflict: true, directoryURL: transactionDirectoryURL, authorities: snapshot.authorities
@@ -273,7 +273,7 @@ actor TemplateCRUDService<Value: Identifiable & Sendable & Equatable> where Valu
             if access.readInventory != nil && conflicts.contains(where: { snapshot.authorities[$0.id] == nil }) {
                 throw TemplateMutationError<Value>(
                     requestID: requestID,
-                    reason: "A conflicting shortcut belongs to an ambiguous template file. Reload and resolve the duplicate or mismatched files before saving.",
+                    reason: String(localized: "A conflicting shortcut belongs to an ambiguous template file. Reload and resolve the duplicate or mismatched files before saving."),
                     durableTemplateIDs: [], refreshedTemplates: inventory, isSnapshotConflict: true,
                     directoryURL: transactionDirectoryURL, authorities: snapshot.authorities
                 )
@@ -356,7 +356,7 @@ actor TemplateCRUDService<Value: Identifiable & Sendable & Equatable> where Valu
         if let expectedDirectoryURL, expectedDirectoryURL != transactionDirectoryURL {
             throw TemplateMutationError<Value>(
                 requestID: requestID,
-                reason: "The templates folder changed. Reload the template list before deleting.",
+                reason: String(localized: "The templates folder changed. Reload the template list before deleting."),
                 durableTemplateIDs: [], refreshedTemplates: [], isSnapshotConflict: true
             )
         }
@@ -366,7 +366,7 @@ actor TemplateCRUDService<Value: Identifiable & Sendable & Equatable> where Valu
             || (expectedAuthority != nil && snapshot.authorities[template.id] != expectedAuthority) {
             throw TemplateMutationError<Value>(
                 requestID: requestID,
-                reason: "This template changed or is no longer available. The file bytes or templates folder identity changed. Reload the list, or save a new copy of your edits.",
+                reason: String(localized: "This template changed or is no longer available. The file bytes or templates folder identity changed. Reload the list, or save a new copy of your edits."),
                 durableTemplateIDs: [], refreshedTemplates: inventory, isSnapshotConflict: true,
                 directoryURL: transactionDirectoryURL, authorities: snapshot.authorities
             )
@@ -381,7 +381,7 @@ actor TemplateCRUDService<Value: Identifiable & Sendable & Equatable> where Valu
         guard matches.count == 1, matches.first == template else {
             throw TemplateMutationError<Value>(
                 requestID: requestID,
-                reason: "This template changed or is no longer available. Review the refreshed templates before deleting again.",
+                reason: String(localized: "This template changed or is no longer available. Review the refreshed templates before deleting again."),
                 durableTemplateIDs: [],
                 refreshedTemplates: inventory,
                 isSnapshotConflict: true, directoryURL: transactionDirectoryURL, authorities: snapshot.authorities

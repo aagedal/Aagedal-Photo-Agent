@@ -537,7 +537,7 @@ final class MaskOverlayNSView: NSView {
                 maskGeometry.rotation.formatted(.number.precision(.fractionLength(1)).grouping(.never)) + "°"
             )
         } else if isAdjustingFeather {
-            drawReadoutBadge("Feather \(Int(maskGeometry.feather.rounded()))")
+            drawReadoutBadge(String(localized: "Feather \(Int(maskGeometry.feather.rounded()))", comment: "Mask feather readout"))
         }
     }
 

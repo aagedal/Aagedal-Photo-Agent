@@ -469,6 +469,20 @@ nonisolated struct VariableProvenanceHistoryEntry: Codable, Equatable, Identifia
     }
 }
 
+extension VariableProvenanceHistoryEntry {
+    /// `reason` is persisted English data in the sidecar; translate the known reasons for display.
+    nonisolated var localizedReason: String {
+        switch reason {
+        case "External edit detected": String(localized: "External edit detected")
+        case "Replaced by batch edit": String(localized: "Replaced by batch edit")
+        case "Template appended": String(localized: "Template appended")
+        case "Template applied": String(localized: "Template applied")
+        case "Before restoring earlier variable state": String(localized: "Before restoring earlier variable state")
+        default: reason
+        }
+    }
+}
+
 /// App-sidecar container for tracked variable provenance on one photo.
 /// Stored ONLY in `.photo_metadata/<filename>.meta.json` — never written to embedded IPTC or `.xmp`.
 nonisolated struct MetadataVariableProvenance: Codable, Equatable, Sendable {

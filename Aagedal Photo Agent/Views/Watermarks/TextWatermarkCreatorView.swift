@@ -7,7 +7,7 @@ struct TextWatermarkCreatorView: View {
     let onCreated: (WatermarkAsset) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var name = "Text watermark"
+    @State private var name = String(localized: "Text watermark")
     @State private var text = ""
     @State private var fontFamily: TextWatermarkFontFamily = .system
     @State private var fontSize: Double = 96
@@ -173,7 +173,7 @@ struct TextWatermarkCreatorView: View {
                 } else if cancellationRequested {
                     dismiss()
                 } else {
-                    saveError = "The watermark could not be saved. Please try again."
+                    saveError = String(localized: "The watermark could not be saved. Please try again.")
                 }
             } catch {
                 guard saveRequestID == requestID else { return }

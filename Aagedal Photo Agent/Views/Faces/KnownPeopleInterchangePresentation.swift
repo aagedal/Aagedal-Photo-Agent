@@ -67,9 +67,9 @@ struct KnownPeopleInterchangeMenu: View {
         case .available:
             return nil
         case .unavailable(.iCloudEnabled):
-            return "Turn off Known People iCloud sync to import or export a People Library."
+            return String(localized: "Turn off Known People iCloud sync to import or export a People Library.")
         case .unavailable(.routing):
-            return "Wait for Known People storage routing to finish."
+            return String(localized: "Wait for Known People storage routing to finish.")
         }
     }
 
@@ -89,9 +89,9 @@ struct KnownPeopleInterchangeMenu: View {
 enum KnownPeopleInterchangePanels {
     static func chooseImportSource() -> URL? {
         let panel = NSOpenPanel()
-        panel.title = "Import People Library"
-        panel.message = "Choose a .aagedalpeople directory package or .aagedalpeople.zip archive. The current local library will only change after you review the replacement."
-        panel.prompt = "Review Import"
+        panel.title = String(localized: "Import People Library")
+        panel.message = String(localized: "Choose a .aagedalpeople directory package or .aagedalpeople.zip archive. The current local library will only change after you review the replacement.")
+        panel.prompt = String(localized: "Review Import")
         panel.allowedContentTypes = [.aagedalPeopleLibrary, .zip]
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -104,11 +104,11 @@ enum KnownPeopleInterchangePanels {
 
     static func chooseExportDestination(format: KnownPeopleInterchangeFormat) -> URL? {
         let panel = NSSavePanel()
-        panel.title = "Export People Library"
+        panel.title = String(localized: "Export People Library")
         panel.message = format == .directory
-            ? "Export the complete Known People library as a directory package."
-            : "Export the complete Known People library as a ZIP archive."
-        panel.prompt = "Export"
+            ? String(localized: "Export the complete Known People library as a directory package.")
+            : String(localized: "Export the complete Known People library as a ZIP archive.")
+        panel.prompt = String(localized: "Export")
         panel.canCreateDirectories = true
         panel.allowsOtherFileTypes = false
         panel.isExtensionHidden = false
@@ -125,9 +125,9 @@ enum KnownPeopleInterchangePanels {
 
     static func chooseLegacyImportSource() -> URL? {
         let panel = NSOpenPanel()
-        panel.title = "Import Legacy Known People ZIP"
-        panel.message = "Legacy ZIP import only adds unseen UUIDs. It does not restore renames or removals."
-        panel.prompt = "Import Additively"
+        panel.title = String(localized: "Import Legacy Known People ZIP")
+        panel.message = String(localized: "Legacy ZIP import only adds unseen UUIDs. It does not restore renames or removals.")
+        panel.prompt = String(localized: "Import Additively")
         panel.allowedContentTypes = [.zip]
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -140,9 +140,9 @@ enum KnownPeopleInterchangePanels {
 
     static func chooseLegacyExportDestination() -> URL? {
         let panel = NSSavePanel()
-        panel.title = "Export Legacy Known People ZIP"
-        panel.message = "Export a legacy additive-transfer ZIP."
-        panel.prompt = "Export"
+        panel.title = String(localized: "Export Legacy Known People ZIP")
+        panel.message = String(localized: "Export a legacy additive-transfer ZIP.")
+        panel.prompt = String(localized: "Export")
         panel.allowedContentTypes = [.zip]
         panel.nameFieldStringValue = "KnownPeople-Legacy.zip"
         panel.canCreateDirectories = true
@@ -164,40 +164,44 @@ enum KnownPeopleInterchangePromptCopy {
         let relationship: String
         switch prompt.relationship {
         case .sameLibrary:
-            title = prompt.replacesWithEmptyLibrary ? "Replace This Library with an Empty Library?" : "Replace This People Library?"
-            relationship = "The package belongs to the same library as the local data."
+            title = prompt.replacesWithEmptyLibrary ? String(localized: "Replace This Library with an Empty Library?") : String(localized: "Replace This People Library?")
+            relationship = String(localized: "The package belongs to the same library as the local data.")
         case .differentLibrary:
-            title = prompt.replacesWithEmptyLibrary ? "Replace with a Different Empty Library?" : "Replace with a Different People Library?"
-            relationship = "The package belongs to a different library."
+            title = prompt.replacesWithEmptyLibrary ? String(localized: "Replace with a Different Empty Library?") : String(localized: "Replace with a Different People Library?")
+            relationship = String(localized: "The package belongs to a different library.")
         case .untracked:
-            title = prompt.replacesWithEmptyLibrary ? "Replace Untracked Data with an Empty Library?" : "Replace Untracked Local Data?"
-            relationship = "The current local data has no library identity, so it cannot be matched to this package."
+            title = prompt.replacesWithEmptyLibrary ? String(localized: "Replace Untracked Data with an Empty Library?") : String(localized: "Replace Untracked Local Data?")
+            relationship = String(localized: "The current local data has no library identity, so it cannot be matched to this package.")
         }
 
-        let currentID = prompt.currentLibraryID?.uuidString ?? "Untracked"
+        let currentID = prompt.currentLibraryID?.uuidString ?? String(localized: "Untracked", comment: "Library ID placeholder when the local library has no identity")
         let currentCounts = countDescription(
             people: prompt.currentPeopleCount,
             embeddings: prompt.currentEmbeddingCount
         )
         var paragraphs = [
             relationship,
-            "Current: \(currentCounts)\nLibrary ID: \(currentID)",
-            "Incoming: \(countDescription(people: prompt.peopleCount, embeddings: prompt.embeddingCount))\nLibrary ID: \(prompt.libraryID.uuidString)",
-            "This replaces the complete local Known People library, including names, removals, face samples, and reference thumbnails."
+            String(localized: "Current: \(currentCounts)\nLibrary ID: \(currentID)"),
+            String(localized: "Incoming: \(countDescription(people: prompt.peopleCount, embeddings: prompt.embeddingCount))\nLibrary ID: \(prompt.libraryID.uuidString)"),
+            String(localized: "This replaces the complete local Known People library, including names, removals, face samples, and reference thumbnails.")
         ]
         if prompt.replacesWithEmptyLibrary {
-            paragraphs.append("The incoming library is empty. Continuing removes every person and face sample from the current library.")
+            paragraphs.append(String(localized: "The incoming library is empty. Continuing removes every person and face sample from the current library."))
         }
         if prompt.missingEditorMetadata {
-            paragraphs.append("This package does not include editor metadata. Core people and face data can be restored, but roles, notes, representative-photo choices, added and updated dates, source descriptions, and recognition metadata will be unavailable or use defaults.")
+            paragraphs.append(String(localized: "This package does not include editor metadata. Core people and face data can be restored, but roles, notes, representative-photo choices, added and updated dates, source descriptions, and recognition metadata will be unavailable or use defaults."))
         }
-        return Content(title: title, message: paragraphs.joined(separator: "\n\n"), confirmLabel: "Replace Library")
+        return Content(title: title, message: paragraphs.joined(separator: "\n\n"), confirmLabel: String(localized: "Replace Library"))
     }
 
     private static func countDescription(people: Int?, embeddings: Int?) -> String {
-        let peopleText = people.map { "\($0) \($0 == 1 ? "person" : "people")" } ?? "unknown people"
-        let samplesText = embeddings.map { "\($0) face \($0 == 1 ? "sample" : "samples")" } ?? "unknown face samples"
-        return "\(peopleText), \(samplesText)"
+        let peopleText = people.map {
+            $0 == 1 ? String(localized: "1 person") : String(localized: "\($0) people")
+        } ?? String(localized: "unknown people")
+        let samplesText = embeddings.map {
+            $0 == 1 ? String(localized: "1 face sample") : String(localized: "\($0) face samples")
+        } ?? String(localized: "unknown face samples")
+        return String(localized: "\(peopleText), \(samplesText)", comment: "People count, face sample count")
     }
 }
 
@@ -234,7 +238,7 @@ private struct KnownPeopleInterchangePresentationModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert(
-                pendingImport.map { KnownPeopleInterchangePromptCopy.content(for: $0.prompt).title } ?? "Replace People Library?",
+                pendingImport.map { KnownPeopleInterchangePromptCopy.content(for: $0.prompt).title } ?? String(localized: "Replace People Library?"),
                 isPresented: promptIsPresented,
                 presenting: pendingImport
             ) { pending in

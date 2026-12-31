@@ -72,7 +72,7 @@ nonisolated struct KeychainService: Sendable {
         var errorDescription: String? {
             switch self {
             case .saveFailed(let status):
-                return "Failed to save to Keychain (status: \(status))"
+                return String(localized: "Failed to save to Keychain (status: \(status))")
             }
         }
     }

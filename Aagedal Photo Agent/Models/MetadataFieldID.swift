@@ -27,7 +27,13 @@ nonisolated enum MetadataFieldID: String, CaseIterable, Codable, Sendable {
     case rightsUsageTerms, webStatementOfRights, digitalImageGUID, imageSupplierImageID, imageSupplier, jobId, dateCreated
     case city, sublocation, provinceState, country, countryCode, event, instructions, source
 
+    /// Localized UI label. The English key (`displayNameResource.key`) is what older history
+    /// entries stored, so legacy matching compares against that, not the localized text.
     var displayName: String {
+        String(localized: displayNameResource)
+    }
+
+    var displayNameResource: LocalizedStringResource {
         switch self {
         case .headline: return "Headline"
         case .description: return "Description"
@@ -535,8 +541,8 @@ nonisolated enum MetadataFieldID: String, CaseIterable, Codable, Sendable {
     func reviewNameListHint(for text: String) -> String? {
         guard usesReviewNameListSeparator, text.contains(","), !text.contains(";") else { return nil }
         return self == .personShown
-            ? "Commas stay inside one name. Separate people with ;"
-            : "Commas stay inside one name. Separate organisations with ;"
+            ? String(localized: "Commas stay inside one name. Separate people with ;")
+            : String(localized: "Commas stay inside one name. Separate organisations with ;")
     }
 
     func setReviewTextValue(_ value: String, in metadata: inout IPTCMetadata) {
@@ -899,7 +905,9 @@ nonisolated enum MetadataFieldID: String, CaseIterable, Codable, Sendable {
         case "Title", "Headline": self = .headline
         case "Job-ID", "Job ID": self = .jobId
         default:
-            guard let match = Self.allCases.first(where: { $0.displayName == legacyHistoryName }) else {
+            guard let match = Self.allCases.first(where: {
+                $0.displayNameResource.key == legacyHistoryName || $0.displayName == legacyHistoryName
+            }) else {
                 return nil
             }
             self = match
@@ -1078,9 +1086,9 @@ nonisolated enum StructuredEditorialSection: String, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .creatorContactInfo: "Creator Contact Information"
-        case .locationsCreated: "Location Created"
-        case .locationsShown: "Location Shown"
+        case .creatorContactInfo: String(localized: "Creator Contact Information")
+        case .locationsCreated: String(localized: "Location Created")
+        case .locationsShown: String(localized: "Location Shown")
         }
     }
 

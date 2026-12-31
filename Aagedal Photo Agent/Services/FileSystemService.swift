@@ -678,7 +678,7 @@ actor FileSystemService {
                 failures.append(ItemFailure(
                     sourceURL: sourceURL,
                     stage: .primary,
-                    message: "The destination already contains this photo or one of its sidecars."
+                    message: String(localized: "The destination already contains this photo or one of its sidecars.")
                 ))
                 continue
             }
@@ -689,8 +689,7 @@ actor FileSystemService {
                     failures.append(ItemFailure(
                         sourceURL: sourceURL,
                         stage: .cleanup,
-                        message: "The photo moved successfully, but source backup cleanup needs attention: "
-                            + receipt.cleanupResidualURLs.map(\.path).joined(separator: ", ")
+                        message: String(localized: "The photo moved successfully, but source backup cleanup needs attention: \(receipt.cleanupResidualURLs.map(\.path).joined(separator: ", "))")
                     ))
                 }
             } catch is CancellationError {
@@ -883,8 +882,7 @@ actor FileSystemService {
             failures.append(ItemFailure(
                 sourceURL: sourceURL,
                 stage: .xmpSidecar,
-                message: "The RAW's develop settings could not be removed from \(sidecar.lastPathComponent), "
-                    + "so the JPEG beside it may show them: \(error.localizedDescription)"
+                message: String(localized: "The RAW's develop settings could not be removed from \(sidecar.lastPathComponent), so the JPEG beside it may show them: \(error.localizedDescription)")
             ))
         }
     }

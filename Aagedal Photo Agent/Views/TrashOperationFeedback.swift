@@ -4,7 +4,7 @@ import Foundation
 /// Formats commit evidence without inferring whether an uncertain filesystem operation succeeded.
 /// All paths and recovery instructions supplied by the worker remain available to copy.
 nonisolated struct TrashOperationFeedback: Sendable, Equatable {
-    static let recoveryGuidance = "Photos with a linked voice memo move together in a named folder. To recover them, move the entire folder out of Finder’s Trash and open that folder in this app. Keep its contents together."
+    static let recoveryGuidance = String(localized: "Photos with a linked voice memo move together in a named folder. To recover them, move the entire folder out of Finder’s Trash and open that folder in this app. Keep its contents together.")
 
     let summary: String
     let details: String
@@ -22,35 +22,37 @@ nonisolated struct TrashOperationFeedback: Sendable, Equatable {
 
         let faceFailureCount: Int
         if case .failed = faceDataDisposition { faceFailureCount = 1 } else { faceFailureCount = 0 }
-        summary = "\(completedURLs.count) photo(s) moved to Trash; \(failures.count + faceFailureCount) issue(s) need attention."
+        let movedCount = completedURLs.count
+        let issueCount = failures.count + faceFailureCount
+        summary = String(localized: "\(movedCount) photo(s) moved to Trash; \(issueCount) issue(s) need attention.")
         var paragraphs: [String] = []
         if cancelled {
-            paragraphs.append("The operation stopped before all remaining photos were processed. Completed moves are listed in the count above.")
+            paragraphs.append(String(localized: "The operation stopped before all remaining photos were processed. Completed moves are listed in the count above."))
         }
         if let faceDataDisposition {
             switch faceDataDisposition {
             case .applied:
-                paragraphs.append("The requested face data was removed from the app, including faces from any photos whose move to Trash failed. Read each photo’s result below.")
+                paragraphs.append(String(localized: "The requested face data was removed from the app, including faces from any photos whose move to Trash failed. Read each photo’s result below."))
             case .groupNotFound:
-                paragraphs.append("The face group was no longer available. No photos or face data were changed by this request.")
+                paragraphs.append(String(localized: "The face group was no longer available. No photos or face data were changed by this request."))
             case .cancelledBeforeMutation:
-                paragraphs.append("The request was cancelled before changing the face data.")
+                paragraphs.append(String(localized: "The request was cancelled before changing the face data."))
             case .failed(let message):
-                paragraphs.append("Face-data deletion needs attention: \(message). Review any completed photo moves before retrying.")
+                paragraphs.append(String(localized: "Face-data deletion needs attention: \(message). Review any completed photo moves before retrying."))
             case .staleStatePreserved:
-                paragraphs.append("The face data changed while the photos were being processed. The newer face data was preserved; review the group and the completed photo moves.")
+                paragraphs.append(String(localized: "The face data changed while the photos were being processed. The newer face data was preserved; review the group and the completed photo moves."))
             }
         }
         paragraphs += failures.map { failure in
             let status: String
             if completedURLs.contains(failure.sourceURL) {
                 status = failure.stage == .cleanup
-                    ? "Photo moved to Trash; cleanup needs attention"
-                    : "Photo moved to Trash; related operation needs attention"
+                    ? String(localized: "Photo moved to Trash; cleanup needs attention")
+                    : String(localized: "Photo moved to Trash; related operation needs attention")
             } else {
                 // An exception may describe an uncertain outcome after the system Trash call.
                 // Do not promise that the original is still present or has been restored.
-                status = "Move to Trash was not confirmed"
+                status = String(localized: "Move to Trash was not confirmed")
             }
             return "\(failure.sourceURL.path)\n\(status): \(failure.message)"
         }
@@ -88,7 +90,7 @@ enum OperationIssueDetailsPresenter {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = title
-            alert.informativeText = "Review the complete details below. You can select and copy this text."
+            alert.informativeText = String(localized: "Review the complete details below. You can select and copy this text.")
 
             var handlers: [NSApplication.ModalResponse: @MainActor () -> Void] = [:]
             var buttonIndex = 0
@@ -109,9 +111,9 @@ enum OperationIssueDetailsPresenter {
 
             if let primaryAction {
                 addAlertButton(primaryAction.title, isDestructive: primaryAction.isDestructive, handler: primaryAction.handler)
-                addAlertButton("Done", keyEquivalent: "\u{1b}")
+                addAlertButton(String(localized: "Done"), keyEquivalent: "\u{1b}")
             } else {
-                addAlertButton("Done")
+                addAlertButton(String(localized: "Done"))
             }
             for action in secondaryActions {
                 addAlertButton(action.title, isDestructive: action.isDestructive, handler: action.handler)
@@ -137,7 +139,7 @@ enum OperationIssueDetailsPresenter {
             )
             textView.textContainer?.widthTracksTextView = true
             textView.string = message
-            textView.setAccessibilityLabel("Complete operation details")
+            textView.setAccessibilityLabel(String(localized: "Complete operation details"))
             textView.setAccessibilityIdentifier("operation.issueDetails")
             scrollView.documentView = textView
             alert.accessoryView = scrollView
@@ -155,6 +157,6 @@ enum OperationIssueDetailsPresenter {
 
     static func presentTrashIssues(_ result: FaceGroupDeletionResult) {
         guard let feedback = TrashOperationFeedback(result: result) else { return }
-        present(title: "Trash Needs Attention", message: feedback.message)
+        present(title: String(localized: "Trash Needs Attention"), message: feedback.message)
     }
 }

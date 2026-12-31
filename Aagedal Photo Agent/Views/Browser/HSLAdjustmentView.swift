@@ -69,13 +69,13 @@ private struct HSLChannelColumn: View {
     /// Spoken / Undo name for the abbreviated column label.
     private var channelName: String {
         switch label {
-        case "R": return "Red"
-        case "Y": return "Yellow"
-        case "G": return "Green"
-        case "C": return "Cyan"
-        case "B": return "Blue"
-        case "M": return "Magenta"
-        case "Sk": return "Skin Tone"
+        case "R": return String(localized: "Red", comment: "HSL color channel")
+        case "Y": return String(localized: "Yellow", comment: "HSL color channel")
+        case "G": return String(localized: "Green", comment: "HSL color channel")
+        case "C": return String(localized: "Cyan", comment: "HSL color channel")
+        case "B": return String(localized: "Blue", comment: "HSL color channel")
+        case "M": return String(localized: "Magenta", comment: "HSL color channel")
+        case "Sk": return String(localized: "Skin Tone", comment: "HSL color channel")
         default: return label
         }
     }
@@ -105,7 +105,7 @@ private struct HSLChannelColumn: View {
                         satBinding.wrappedValue = 0
                         onDragEnded?()
                     },
-                    label: "\(channelName) Saturation"
+                    label: String(localized: "\(channelName) Saturation", comment: "HSL slider name; first value is the color channel")
                 )
                 .frame(width: 16)
 
@@ -127,16 +127,16 @@ private struct HSLChannelColumn: View {
                         densBinding.wrappedValue = 0
                         onDragEnded?()
                     },
-                    label: "\(channelName) Density"
+                    label: String(localized: "\(channelName) Density", comment: "HSL slider name; first value is the color channel")
                 )
                 .frame(width: 16)
             }
             .frame(height: 100)
 
             HStack(spacing: 2) {
-                Text("S").font(.system(size: 7))
+                Text("S", comment: "Abbreviation for Saturation (HSL slider column)").font(.system(size: 7))
                     .frame(width: 16)
-                Text("D").font(.system(size: 7))
+                Text("D", comment: "Abbreviation for Density/luminance (HSL slider column)").font(.system(size: 7))
                     .frame(width: 16)
             }
             .foregroundStyle(.secondary)
@@ -159,12 +159,12 @@ private struct HSLChannelColumn: View {
                     hueBinding.wrappedValue = 0
                     onDragEnded?()
                 },
-                label: "\(channelName) Hue"
+                label: String(localized: "\(channelName) Hue", comment: "HSL slider name; first value is the color channel")
             )
             .frame(height: 16)
             .padding(.horizontal, 2)
 
-            Text("H").font(.system(size: 7))
+            Text("H", comment: "Abbreviation for Hue (HSL slider)").font(.system(size: 7))
                 .foregroundStyle(.secondary)
         }
     }

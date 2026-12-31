@@ -11,7 +11,7 @@ nonisolated enum ApprovedListField: String, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .keywords: return "Keywords"
+        case .keywords: return String(localized: "Keywords")
         }
     }
 
@@ -35,20 +35,20 @@ enum ApprovedListMode: String, CaseIterable, Identifiable, Sendable {
 
     var displayName: String {
         switch self {
-        case .suggest: return "Suggest only"
-        case .warn:    return "Warn"
-        case .strict:  return "Strict — reject"
+        case .suggest: return String(localized: "Suggest only")
+        case .warn:    return String(localized: "Warn")
+        case .strict:  return String(localized: "Strict — reject")
         }
     }
 
     var description: String {
         switch self {
         case .suggest:
-            return "Show suggestions while typing. Any keyword can be added; no warning for non-approved entries."
+            return String(localized: "Show suggestions while typing. Any keyword can be added; no warning for non-approved entries.")
         case .warn:
-            return "Show suggestions and visually flag any keyword that is not in the approved list. Non-approved keywords are still allowed."
+            return String(localized: "Show suggestions and visually flag any keyword that is not in the approved list. Non-approved keywords are still allowed.")
         case .strict:
-            return "Show suggestions and reject any keyword not in the approved list. Existing non-approved keywords on a photo are flagged but not removed."
+            return String(localized: "Show suggestions and reject any keyword not in the approved list. Existing non-approved keywords on a photo are flagged but not removed.")
         }
     }
 }
@@ -115,7 +115,7 @@ struct ApprovedKeywordPolicy: Sendable {
         let values = ApprovedKeywordPolicyValues(enabled: enabled, strict: mode == .strict,
             canonicalByNormalized: canonicalByNormalized)
         if let canonical = values.canonical(value) { return .acceptCanonical(canonical) }
-        return values.allows(value) ? .accept : .reject(reason: "Not in approved list")
+        return values.allows(value) ? .accept : .reject(reason: String(localized: "Not in approved list"))
     }
 
     func validateBulk(_ values: [String], source: KeywordSource = .user) -> (accepted: [String], rejected: [String]) {

@@ -23,7 +23,7 @@ nonisolated enum DescriptiveMetadataWriteError: LocalizedError, Sendable, Equata
     nonisolated var errorDescription: String? {
         switch self {
         case .staleXMPSidecar(let url):
-            return "The XMP sidecar changed before metadata could be saved: \(url.lastPathComponent)"
+            return String(localized: "The XMP sidecar changed before metadata could be saved: \(url.lastPathComponent)")
         }
     }
 }
@@ -44,11 +44,11 @@ nonisolated struct DescriptiveMetadataPasteSummary: Sendable {
         var parts: [String] = []
         if let first = failures.first {
             parts.append(failures.count == 1
-                ? "Failed to paste IPTC to \(first.url.lastPathComponent): \(first.message)"
-                : "Failed to paste IPTC to \(failures.count) photos (first: \(first.url.lastPathComponent): \(first.message))")
+                ? String(localized: "Failed to paste IPTC to \(first.url.lastPathComponent): \(first.message)")
+                : String(localized: "Failed to paste IPTC to \(failures.count) photos (first: \(first.url.lastPathComponent): \(first.message))"))
         }
         if !historyOnlySkipped.isEmpty {
-            parts.append("\(historyOnlySkipped.count) photo(s) use Save History Only and were not changed.")
+            parts.append(String(localized: "\(historyOnlySkipped.count) photo(s) use Save History Only and were not changed."))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }

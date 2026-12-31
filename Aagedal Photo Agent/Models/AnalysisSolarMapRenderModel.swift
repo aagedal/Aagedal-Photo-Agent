@@ -85,10 +85,10 @@ nonisolated enum AnalysisSolarMapRayKind: String, CaseIterable, Identifiable, Se
 
     var displayName: String {
         switch self {
-        case .sun: "Sun direction"
-        case .shadow: "Expected shadow direction"
-        case .sunrise: "Sunrise direction"
-        case .sunset: "Sunset direction"
+        case .sun: String(localized: "Sun direction")
+        case .shadow: String(localized: "Expected shadow direction")
+        case .sunrise: String(localized: "Sunrise direction")
+        case .sunset: String(localized: "Sunset direction")
         }
     }
 }
