@@ -8,7 +8,8 @@ A native macOS desktop application for photo metadata management and face recogn
 [3.0 feature guide](docs/feature-help-3.0.md), [known limitations](docs/limitations-3.0.md) and
 [privacy notes](PRIVACY.md). Updating from 2.x? Back up first: see the [3.0.0 notes](CHANGELOG.md#300--2026-12-31).
 
-
+<img width="3456" height="2234" alt="SCR-20261231-tozc" src="https://github.com/user-attachments/assets/c88d4a76-7943-4226-b00c-11f789587edc" />
+<img width="3456" height="2234" alt="SCR-20261231-timz" src="https://github.com/user-attachments/assets/161e181b-614a-474b-a61b-a08e8ae594fe" />
 
 ## Requirements
 
@@ -332,6 +333,15 @@ MVVM with a services layer, built primarily on Apple frameworks plus a small set
 | `~/Library/Application Support/Aagedal Photo Agent/Lists/` | Keyword lists |
 
 When iCloud Sync is enabled, the Templates, KnownPeople, Teams, Lists, and Watermarks folders move to the app's iCloud Drive container (`iCloud.aagedal.Aagedal-Photo-Agent/Documents/`) instead of Application Support.
+
+
+## Screenshots
+<img width="3456" height="2234" alt="SCR-20261231-tozc" src="https://github.com/user-attachments/assets/c88d4a76-7943-4226-b00c-11f789587edc" />
+<img width="2413" height="1681" alt="SCR-20261231-tjmt" src="https://github.com/user-attachments/assets/ea1d3541-ace6-428b-9f71-0da5ed6869ee" />
+<img width="1728" height="1117" alt="SCR-20261231-toig" src="https://github.com/user-attachments/assets/a96f0358-f956-4925-9a63-410eb1d19dc3" />
+
+
+
 
 ## Local testing and CI
 
