@@ -40,10 +40,16 @@ struct DeliveryReceiptAssemblerTests {
                 && receipt.items[index].metadataVerification.controlledFieldIdentifiers
                     == fixture.staging.items[index].checkedFields
         })
-        #expect(receipt.acceptedWarningIdentifiers == fixture.plan.acceptedWarningIDs)
+        let warningIdentifiers = DeliveryReceiptAssembler.receiptWarningIdentifiers(
+            for: fixture.plan.preflight.issues
+        )
+        #expect(receipt.acceptedWarningIdentifiers
+            == fixture.plan.acceptedWarningIDs.compactMap { warningIdentifiers[$0] })
         for index in receipt.items.indices {
             let scoped = fixture.plan.preflight.issues.compactMap { issue in
-                issue.severity == .warning && issue.imageIndex == index ? issue.id : nil
+                issue.severity == .warning && issue.imageIndex == index
+                    ? warningIdentifiers[issue.id]
+                    : nil
             }
             #expect(receipt.items[index].acceptedWarningIdentifiers == scoped)
         }
@@ -75,6 +81,62 @@ struct DeliveryReceiptAssemblerTests {
         #expect(!json.contains("password"))
         #expect(json.contains("explicitftps"))
         #expect(json.contains("verificationenabled"))
+    }
+
+    @Test("accepted warnings persist as path-free receipt identifiers")
+    func acceptedWarningsArePathFree() async throws {
+        let fixture = try await ReceiptAssemblyFixture(includeWarnings: true)
+        let warningIssues = fixture.plan.preflight.issues.filter { $0.severity == .warning }
+        // Preflight IDs embed the source path, which the receipt identifier rule rejects.
+        #expect(warningIssues.count == 2)
+        #expect(warningIssues.allSatisfy { $0.id.contains("/") && $0.id.contains("|") })
+        #expect(fixture.plan.acceptedWarningIDs.count == 2)
+
+        let receipt = try makeAssembler().assemble(
+            plan: fixture.plan,
+            stagingResult: fixture.staging,
+            uploadResult: fixture.upload
+        )
+
+        try receipt.validateForPersistence()
+        let allIdentifiers = receipt.acceptedWarningIdentifiers
+            + receipt.items.flatMap(\.acceptedWarningIdentifiers)
+        #expect(allIdentifiers.allSatisfy {
+            !$0.contains("/") && !$0.contains("|") && !$0.contains("source-")
+        })
+        #expect(receipt.acceptedWarningIdentifiers.count == 2)
+        for index in receipt.items.indices {
+            #expect(receipt.items[index].acceptedWarningIdentifiers.count == 1)
+            #expect(receipt.items[index].acceptedWarningIdentifiers[0]
+                .hasPrefix("warning.image-\(index)."))
+        }
+    }
+
+    @Test("receipt warning identifiers fall back to issue position for unexpected IDs")
+    func warningIdentifierFallback() {
+        let identifiers = DeliveryReceiptAssembler.receiptWarningIdentifiers(for: [
+            DeliveryPreflightIssueSnapshot(
+                id: "/Volumes/Card A/DCIM|x|y.raw|7|3",
+                severity: .warning,
+                imageIndex: 2,
+                code: .voiceMemoUnavailable
+            ),
+            DeliveryPreflightIssueSnapshot(
+                id: "batch|6|0",
+                severity: .warning,
+                imageIndex: nil,
+                code: .voiceMemoUnavailable
+            ),
+            DeliveryPreflightIssueSnapshot(
+                id: "unexpected id",
+                severity: .warning,
+                imageIndex: nil,
+                code: .voiceMemoUnavailable
+            ),
+        ])
+        #expect(identifiers["/Volumes/Card A/DCIM|x|y.raw|7|3"] == "warning.image-2.7.3")
+        #expect(identifiers["batch|6|0"] == "warning.batch.6.0")
+        #expect(identifiers["unexpected id"] == "warning.batch.issue-2")
     }
 
     @Test("voice-memo policy and exact terminal evidence are retained in the receipt")
@@ -433,7 +495,7 @@ private struct ReceiptAssemblyFixture {
     let staging: DeliveryStagingBatchResult
     let upload: DeliveryUploadBatchResult
 
-    init(includeVoiceMemos: Bool = false) async throws {
+    init(includeVoiceMemos: Bool = false, includeWarnings: Bool = false) async throws {
         let root = URL(fileURLWithPath: "/private/tmp/receipt-assembly-fixture", isDirectory: true)
         let sourceURLs = (0..<2).map { root.appendingPathComponent("source-\($0).raw") }
         let export = DeadlineExportSnapshot(
@@ -451,8 +513,14 @@ private struct ReceiptAssemblyFixture {
             name: "Wire desk",
             validationProfile: .snapshot(MetadataValidationProfile(
                 id: UUID(uuidString: "10000000-0000-0000-0000-000000000001")!,
-                name: "No required fields",
-                rules: []
+                name: includeWarnings ? "Creator advised" : "No required fields",
+                rules: includeWarnings
+                    ? [MetadataValidationRule(
+                        id: "creator-advised",
+                        severity: .warning,
+                        requirement: .required(field: .creator)
+                    )]
+                    : []
             )),
             export: .snapshot(export),
             destination: DeadlineDestinationConfiguration(
