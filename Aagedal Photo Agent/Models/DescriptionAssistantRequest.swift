@@ -39,7 +39,7 @@ nonisolated enum DescriptionAssistantLanguage: String, CaseIterable, Identifiabl
 
     /// Default before the user picks a language: the first of the Mac's preferred languages the
     /// assistant supports, otherwise English.
-    static func systemDefault(preferredLanguages: [String] = Locale.preferredLanguages) -> Self {
+    static func systemDefault(preferredLanguages: [String] = SystemLanguages.preferred) -> Self {
         for identifier in preferredLanguages {
             switch Locale(identifier: identifier).language.languageCode?.identifier {
             case "nb", "no": return .bokmal
