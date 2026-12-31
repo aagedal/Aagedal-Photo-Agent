@@ -6875,6 +6875,46 @@
       },
       "shouldTranslate" : false
     },
+    "%@: %@. Click to choose another team." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: %2$@. Klicke, um ein anderes Team zu wählen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@: %2$@. Click to choose another team."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: %2$@. Haz clic para elegir otro equipo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ : %2$@. Cliquez pour choisir une autre équipe."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: %2$@. Klikk for å velge et annet lag."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@：%2$@。点按以选择其他球队。"
+          }
+        }
+      }
+    },
     "%@: %lld counted markers" : {
       "localizations" : {
         "de" : {
@@ -39466,40 +39506,6 @@
         }
       }
     },
-    "Assign a team (or create one) to resolve jersey numbers into player names" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Weise ein Team zu (oder erstelle eines), um Trikotnummern in Spielernamen aufzulösen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Asigna un equipo (o crea uno) para convertir dorsales en nombres de jugadores"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Attribuez une équipe (ou créez-en une) pour convertir les numéros de maillot en noms de joueurs"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tilordne et lag (eller opprett ett) for å løse draktnumre til spillernavn"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请分配一支球队（或新建一支），以将球衣号码解析为球员姓名"
-          }
-        }
-      }
-    },
     "Assign “%@” to %@" : {
       "localizations" : {
         "de" : {
@@ -51363,6 +51369,46 @@
         }
       }
     },
+    "Category: %@ → %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kategorie: %1$@ → %2$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Category: %1$@ → %2$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Categoría: %1$@ → %2$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Catégorie : %1$@ → %2$@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kategori: %1$@ → %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "类别：%1$@ → %2$@"
+          }
+        }
+      }
+    },
     "Caution" : {
       "comment" : "Analysis finding severity",
       "localizations" : {
@@ -53748,6 +53794,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "从快捷列表中选取 %@"
+          }
+        }
+      }
+    },
+    "Choose %@ from your Teams library, or create it" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle %@ aus deiner Team-Bibliothek oder erstelle es"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige %@ de tu biblioteca de equipos o créalo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez %@ dans votre bibliothèque d’équipes, ou créez-la"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg %@ fra lagbiblioteket, eller opprett det"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从球队资料库中选择%@，或创建新球队"
           }
         }
       }
@@ -56740,40 +56820,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选取球队，以便将号码与球员匹配。"
-          }
-        }
-      }
-    },
-    "Choose the teams: their players come first when naming faces" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wähle die Teams: Deren Spieler stehen zuerst, wenn Gesichter benannt werden"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Elige los equipos: sus jugadores aparecen primero al nombrar rostros"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choisissez les équipes : leurs joueurs viennent en premier pour nommer les visages"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Velg lagene: spillerne deres kommer først når ansikter navngis"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选取球队：为面孔命名时优先显示其球员"
           }
         }
       }
@@ -72828,6 +72874,40 @@
         }
       }
     },
+    "Couldn't save the team. %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Team konnte nicht gesichert werden. %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo guardar el equipo. %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d’enregistrer l’équipe. %@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunne ikke lagre laget. %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法存储球队。%@"
+          }
+        }
+      }
+    },
     "Couldn't save your edits to %@. %@ Your edits are kept. Try again." : {
       "localizations" : {
         "de" : {
@@ -74052,6 +74132,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请在上方至少创建一支球队以解析球员姓名。"
+          }
+        }
+      }
+    },
+    "Create team “%@”" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Team „%@“ erstellen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crear el equipo «%@»"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Créer l’équipe « %@ »"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opprett laget «%@»"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建球队“%@”"
           }
         }
       }
@@ -81380,6 +81494,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "交付 · %@"
+          }
+        }
+      }
+    },
+    "Denmark" : {
+      "comment" : "Example value shown in the conditional prefix/suffix preview",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dänemark"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dinamarca"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Danemark"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Danmark"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丹麦"
           }
         }
       }
@@ -118898,40 +119047,6 @@
         }
       }
     },
-    "Hover a face for more of the photo · double-click or Space to open it" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mauszeiger über ein Gesicht bewegen, um mehr vom Foto zu sehen · Doppelklick oder Leertaste zum Öffnen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pasa el puntero sobre una cara para ver más de la foto · doble clic o barra espaciadora para abrirla"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Survolez un visage pour voir plus de la photo · double-cliquez ou appuyez sur Espace pour l’ouvrir"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hold pekeren over et ansikt for å se mer av bildet · dobbeltklikk eller trykk mellomrom for å åpne det"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将鼠标悬停在面孔上可查看更多照片内容 · 双击或按空格键打开"
-          }
-        }
-      }
-    },
     "Hover over the image to inspect its source-pixel position" : {
       "localizations" : {
         "de" : {
@@ -139974,6 +140089,40 @@
         }
       }
     },
+    "Match Setup: team sheets, shirt colours and the 1–9 naming slots" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spieleinrichtung: Mannschaftslisten, Trikotfarben und die Namensplätze 1–9"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configuración del partido: alineaciones, colores de equipación y las ranuras de nombre 1–9"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configuration du match : feuilles de match, couleurs des maillots et emplacements de nom 1–9"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kampoppsett: laglister, draktfarger og navneplassene 1–9"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "比赛设置：球队名单、球衣颜色和 1–9 命名位"
+          }
+        }
+      }
+    },
     "Match Setup…" : {
       "localizations" : {
         "de" : {
@@ -140072,40 +140221,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "比赛名单优先级"
-          }
-        }
-      }
-    },
-    "Match setup: teams, sheets and shirt colours" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Spieleinrichtung: Teams, Bögen und Trikotfarben"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Configuración del partido: equipos, hojas y colores de camiseta"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Configuration du match : équipes, feuilles et couleurs de maillot"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kampoppsett: lag, skjema og draktfarger"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "比赛设置：球队、名单表和球衣颜色"
           }
         }
       }
@@ -140617,6 +140732,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "介质"
+          }
+        }
+      }
+    },
+    "Men" : {
+      "comment" : "Team category: men's team",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Männer"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hombres"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hommes"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menn"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "男子"
           }
         }
       }
@@ -144146,6 +144296,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "任务：%@"
+          }
+        }
+      }
+    },
+    "Mixed" : {
+      "comment" : "Team category: mixed team",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mixed"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mixto"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mixte"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mixed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "混合"
           }
         }
       }
@@ -149087,6 +149272,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "导入姓名列表失败：%@"
+          }
+        }
+      }
+    },
+    "Name of Team 1 (the home team) in this folder's match setup, or the start list in an individual event." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name von Team 1 (Heimteam) in der Spieleinrichtung dieses Ordners oder die Startliste bei einem Einzelwettbewerb."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombre del equipo 1 (el local) en la configuración del partido de esta carpeta, o la lista de salida en una prueba individual."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nom de l’équipe 1 (à domicile) dans la configuration du match de ce dossier, ou la liste de départ d’une épreuve individuelle."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navnet på lag 1 (hjemmelaget) i kampoppsettet for denne mappen, eller startlisten i et individuelt arrangement."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此文件夹比赛设置中球队 1（主队）的名称，或个人赛事的出发名单。"
+          }
+        }
+      }
+    },
+    "Name of Team 2 (the away team) in this folder's match setup. Empty in an individual event." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name von Team 2 (Auswärtsteam) in der Spieleinrichtung dieses Ordners. Leer bei einem Einzelwettbewerb."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombre del equipo 2 (el visitante) en la configuración del partido de esta carpeta. Vacío en una prueba individual."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nom de l’équipe 2 (à l’extérieur) dans la configuration du match de ce dossier. Vide pour une épreuve individuelle."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navnet på lag 2 (bortelaget) i kampoppsettet for denne mappen. Tomt i et individuelt arrangement."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此文件夹比赛设置中球队 2（客队）的名称。个人赛事中为空。"
           }
         }
       }
@@ -158597,6 +158850,40 @@
         }
       }
     },
+    "No team matches “%@”." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein Team passt zu „%@“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ningún equipo coincide con «%@»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucune équipe ne correspond à « %@ »."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen lag samsvarer med «%@»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有与“%@”匹配的球队。"
+          }
+        }
+      }
+    },
     "No team sheet configured for this folder" : {
       "localizations" : {
         "de" : {
@@ -166537,6 +166824,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "操作：%@"
+          }
+        }
+      }
+    },
+    "Opponents" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gegner"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rivales"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adversaires"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Motstandere"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对手"
           }
         }
       }
@@ -187489,6 +187810,74 @@
         }
       }
     },
+    "Remove Team 1" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Team 1 entfernen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar el equipo 1"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirer l’équipe 1"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fjern lag 1"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除球队 1"
+          }
+        }
+      }
+    },
+    "Remove Team 2" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Team 2 entfernen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar el equipo 2"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirer l’équipe 2"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fjern lag 2"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除球队 2"
+          }
+        }
+      }
+    },
     "Remove Workflow and Staging" : {
       "localizations" : {
         "de" : {
@@ -190792,6 +191181,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重命名替换 %lld 的正则表达式无效：%@"
+          }
+        }
+      }
+    },
+    "Rename to “%@”" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In „%@“ umbenennen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renombrar como «%@»"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renommer en « %@ »"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gi nytt navn: «%@»"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重命名为“%@”"
           }
         }
       }
@@ -208358,6 +208781,40 @@
         }
       }
     },
+    "Search opponents" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gegner suchen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar rivales"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rechercher des adversaires"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Søk etter motstandere"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索对手"
+          }
+        }
+      }
+    },
     "Search or coordinates..." : {
       "localizations" : {
         "de" : {
@@ -208524,6 +208981,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "搜索球队"
+          }
+        }
+      }
+    },
+    "Search teams and start lists" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teams und Startlisten suchen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar equipos y listas de salida"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rechercher des équipes et listes de départ"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Søk i lag og startlister"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索球队和出发名单"
           }
         }
       }
@@ -213737,6 +214228,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "锐度过滤器"
+          }
+        }
+      }
+    },
+    "Sharpness filter: hide blurry faces from the groups without rescanning" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schärfefilter: Unscharfe Gesichter in den Gruppen ausblenden, ohne neu zu scannen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filtro de nitidez: oculta las caras borrosas de los grupos sin volver a escanear"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filtre de netteté : masquer les visages flous des groupes sans nouvelle analyse"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skarphetsfilter: skjul uskarpe ansikter fra gruppene uten ny skanning"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "锐度过滤器：无需重新扫描即可在分组中隐藏模糊的面孔"
           }
         }
       }
@@ -220922,6 +221447,40 @@
         }
       }
     },
+    "Sort Groups" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gruppen sortieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordenar grupos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trier les groupes"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sorter grupper"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "排序分组"
+          }
+        }
+      }
+    },
     "Sort ascending" : {
       "localizations" : {
         "de" : {
@@ -221122,6 +221681,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "将文件按日期分入文件夹"
+          }
+        }
+      }
+    },
+    "Sort groups" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gruppen sortieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordenar grupos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trier les groupes"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sorter grupper"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "排序分组"
           }
         }
       }
@@ -223491,6 +224084,7 @@
       }
     },
     "Sports" : {
+      "comment" : "Template variable category",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -224825,6 +225419,109 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“起始”是第一个编号；每个文件会累加“步长”。“最少位数”会补前导零：3 会把 7 变成 007。值 0 和 1 都会保持 7 不变；更长的数字绝不会被截短。"
+          }
+        }
+      }
+    },
+    "Start list" : {
+      "comment" : "Shown after an individual event's start list in the match row",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Startliste"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lista de salida"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liste de départ"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Startliste"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出发名单"
+          }
+        }
+      }
+    },
+    "Start list for athletes…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Startliste für Athleten …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lista de salida para deportistas…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liste de départ pour athlètes…"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Startliste for utøvere…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运动员出发名单…"
+          }
+        }
+      }
+    },
+    "Start lists" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Startlisten"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listas de salida"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listes de départ"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Startlister"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出发名单"
           }
         }
       }
@@ -229350,6 +230047,76 @@
         }
       }
     },
+    "Team 1" : {
+      "comment" : "First team of a match",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Team 1"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Equipo 1"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Équipe 1"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lag 1"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "球队 1"
+          }
+        }
+      }
+    },
+    "Team 2" : {
+      "comment" : "Second team of a match",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Team 2"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Equipo 2"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Équipe 2"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lag 2"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "球队 2"
+          }
+        }
+      }
+    },
     "Team Match" : {
       "localizations" : {
         "de" : {
@@ -229686,6 +230453,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "球队存储正在更改。更改完成后请刷新。"
+          }
+        }
+      }
+    },
+    "Teams, team sheets, shirt colours and the 1–9 naming slots" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teams, Mannschaftslisten, Trikotfarben und die Namensplätze 1–9"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Equipos, alineaciones, colores de equipación y las ranuras de nombre 1–9"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Équipes, feuilles de match, couleurs des maillots et emplacements de nom 1–9"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lag, laglister, draktfarger og navneplassene 1–9"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "球队、球队名单、球衣颜色和 1–9 命名位"
           }
         }
       }
@@ -243288,6 +244089,40 @@
         }
       }
     },
+    "The match set up for this folder: Team 1 – Team 2, or the one team or start list that is set. Empty without a match setup." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das für diesen Ordner eingerichtete Spiel: Team 1 – Team 2 oder das eine gewählte Team bzw. die Startliste. Leer ohne Spieleinrichtung."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El partido configurado para esta carpeta: Equipo 1 – Equipo 2, o el único equipo o lista de salida establecido. Vacío sin configuración del partido."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le match configuré pour ce dossier : Équipe 1 – Équipe 2, ou la seule équipe ou liste de départ définie. Vide sans configuration de match."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kampen som er satt opp for denne mappen: Lag 1 – Lag 2, eller det ene laget eller den startlisten som er valgt. Tomt uten kampoppsett."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此文件夹设置的比赛：球队 1 – 球队 2，或已设置的唯一球队或出发名单。未设置比赛时为空。"
+          }
+        }
+      }
+    },
     "The match setup for this folder couldn't be saved, so it will be gone when you reopen the folder. %@" : {
       "localizations" : {
         "de" : {
@@ -243832,6 +244667,40 @@
         }
       }
     },
+    "The name still says the category." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Name enthält noch die Kategorie."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El nombre aún incluye la categoría."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le nom contient encore la catégorie."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navnet inneholder fortsatt kategorien."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名称中仍包含类别。"
+          }
+        }
+      }
+    },
     "The named event at which the image was made." : {
       "localizations" : {
         "de" : {
@@ -244100,6 +244969,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新名称未在预览中检查。请刷新预览后重试。"
+          }
+        }
+      }
+    },
+    "The new team was saved, but couldn't be found in the Teams library." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das neue Team wurde gesichert, ist aber nicht in der Team-Bibliothek zu finden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El nuevo equipo se guardó, pero no se encuentra en la biblioteca de equipos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La nouvelle équipe a été enregistrée, mais elle est introuvable dans la bibliothèque d’équipes."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det nye laget ble lagret, men finnes ikke i lagbiblioteket."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新球队已存储，但在球队资料库中找不到。"
           }
         }
       }
@@ -252374,6 +253277,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "提供的暂存字节与已保存的工作流不匹配。"
+          }
+        }
+      }
+    },
+    "The teams' category (women, men or mixed) in English. Set it on the team in Settings › Teams. Empty when unspecified." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Kategorie der Teams (women, men oder mixed) auf Englisch. Lege sie beim Team unter Einstellungen › Teams fest. Leer, wenn nicht angegeben."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La categoría de los equipos (women, men o mixed) en inglés. Configúrala en el equipo en Ajustes › Equipos. Vacía si no se especifica."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La catégorie des équipes (women, men ou mixed) en anglais. Définissez-la sur l’équipe dans Réglages › Équipes. Vide si non précisée."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lagenes kategori (women, men eller mixed) på engelsk. Angis på laget i Innstillinger › Lag. Tomt når den ikke er angitt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "球队的类别（women、men 或 mixed），英文。在“设置 › 球队”中为球队设置。未指定时为空。"
+          }
+        }
+      }
+    },
+    "The teams' category in the language after the colon, for the language you deliver in: en, nb, nn, sv, da, de, fr, es or zh. Other codes fall back to English." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Kategorie der Teams in der Sprache nach dem Doppelpunkt, für die Sprache deiner Lieferung: en, nb, nn, sv, da, de, fr, es oder zh. Andere Codes ergeben Englisch."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La categoría de los equipos en el idioma indicado tras los dos puntos, el de tu entrega: en, nb, nn, sv, da, de, fr, es o zh. Otros códigos usan el inglés."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La catégorie des équipes dans la langue indiquée après les deux-points, celle de votre livraison : en, nb, nn, sv, da, de, fr, es ou zh. Les autres codes utilisent l’anglais."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lagenes kategori på språket etter kolonet, for språket du leverer på: en, nb, nn, sv, da, de, fr, es eller zh. Andre koder gir engelsk."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "冒号后语言中的球队类别，即你交付所用的语言：en、nb、nn、sv、da、de、fr、es 或 zh。其他代码将使用英文。"
           }
         }
       }
@@ -268640,6 +269611,41 @@
         }
       }
     },
+    "Unspecified" : {
+      "comment" : "Team category: not set",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht angegeben"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin especificar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non précisée"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ikke angitt"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未指定"
+          }
+        }
+      }
+    },
     "Unsupported" : {
       "localizations" : {
         "de" : {
@@ -280952,6 +281958,75 @@
         }
       }
     },
+    "Women" : {
+      "comment" : "Team category: women's team",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frauen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mujeres"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Femmes"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kvinner"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "女子"
+          }
+        }
+      }
+    },
+    "Women, men or mixed. Captions can write it with {teamCategory}, so keep it out of the team name." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frauen, Männer oder Mixed. Bildunterschriften können sie mit {teamCategory} schreiben, daher gehört sie nicht in den Teamnamen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mujeres, hombres o mixto. Los pies de foto pueden escribirla con {teamCategory}, así que déjala fuera del nombre del equipo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Femmes, hommes ou mixte. Les légendes peuvent l’écrire avec {teamCategory}, laissez-la donc hors du nom de l’équipe."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kvinner, menn eller mixed. Bildetekster kan skrive den med {teamCategory}, så hold den utenfor lagnavnet."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "女子、男子或混合。说明可用 {teamCategory} 写入，因此不要放在球队名称中。"
+          }
+        }
+      }
+    },
     "Work offline" : {
       "localizations" : {
         "de" : {
@@ -283790,6 +284865,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的修改照片更改尚未存储：%@ 照片未导出。"
+          }
+        }
+      }
+    },
+    "Your Teams library is empty." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Team-Bibliothek ist leer."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu biblioteca de equipos está vacía."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre bibliothèque d’équipes est vide."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lagbiblioteket ditt er tomt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的球队资料库为空。"
           }
         }
       }
@@ -291398,6 +292507,7 @@
       }
     },
     "vs" : {
+      "comment" : "Between the two teams of a match",
       "localizations" : {
         "de" : {
           "stringUnit" : {
