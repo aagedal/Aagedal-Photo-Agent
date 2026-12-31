@@ -566,6 +566,8 @@ nonisolated struct MCPTeamLibrary: Sendable {
         var changesStaff: Bool {
             staffReplacement != nil || upsertStaff != nil || removeStaff != nil
         }
+        var changesCategory: Bool { category != nil }
+        var changesEmblem: Bool { emblem != nil }
 
         enum OptionalColorPatch {
             case unchanged
@@ -862,6 +864,8 @@ nonisolated struct MCPTeamLibrary: Sendable {
                 baseRevision: revision,
                 alreadyMatchesExisting: alreadyMatchesExisting,
                 changesStaff: patch.changesStaff,
+                changesCategory: patch.changesCategory,
+                changesEmblem: patch.changesEmblem,
                 changes: outcome.changes,
                 authorizationStore: authorizationStore
             )
@@ -1179,6 +1183,10 @@ nonisolated struct MCPTeamReviewProposal: Identifiable, Codable, Sendable {
     /// True when the client asked to change coaches or staff. Otherwise approval keeps the staff
     /// saved at that moment, including anyone added while the proposal was waiting.
     var changesStaff: Bool? = nil
+    /// Like `changesStaff`, for the category and the emblem: unless the client changed them,
+    /// approval keeps what the team has then. Absent in older proposals, which never changed them.
+    var changesCategory: Bool? = nil
+    var changesEmblem: Bool? = nil
 }
 
 /// Local, immutable requests awaiting an in-app decision. The helper never touches iCloud.
@@ -1287,6 +1295,8 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
         baseRevision: String,
         alreadyMatchesExisting: Bool = false,
         changesStaff: Bool = false,
+        changesCategory: Bool = false,
+        changesEmblem: Bool = false,
         changes: [String: MCPJSONValue],
         authorizationStore: MCPAuthorizationStore
     ) throws -> [String: MCPJSONValue] {
@@ -1398,7 +1408,9 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
                 team: sanitized,
                 baseRevision: baseRevision,
                 submittedAt: Date(),
-                changesStaff: changesStaff
+                changesStaff: changesStaff,
+                changesCategory: changesCategory,
+                changesEmblem: changesEmblem
             )
             let data = try JSONEncoder().encode(proposal)
             let temporary = ".mcp-update-proposal-\(UUID().uuidString).tmp"

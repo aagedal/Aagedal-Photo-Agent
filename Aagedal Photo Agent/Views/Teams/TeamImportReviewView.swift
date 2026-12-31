@@ -50,6 +50,8 @@ final class TeamImportReviewCoordinator {
                                                    authorizationStore: authorizationStore)
             case .update:
                 try await store.applyReviewedTeamUpdate(proposal.team, changesStaff: proposal.changesStaff == true,
+                                                        changesCategory: proposal.changesCategory == true,
+                                                        changesEmblem: proposal.changesEmblem == true,
                                                         destination: destination, cloudEnabled: cloudEnabled,
                                                         authorizationStore: authorizationStore)
             }

@@ -1171,6 +1171,21 @@ struct MCPServerCoreTests {
         try await approve()
         #expect(appStore.team(byID: id)?.effectiveStaff.map(\.name) == ["Kari Coach", "Added In App"])
         #expect(appStore.team(byID: id)?.roster.count == 2)
+
+        // The same for a category set in the app while a player-only proposal waited.
+        _ = try library.update(arguments: ["teamID": .string(id.uuidString), "upsertPlayers": .array([
+            .object(["number": .integer(9), "playerName": .string("Nine")])])])
+        edited = try #require(appStore.team(byID: id))
+        edited.category = .women
+        try await appStore.upsert(edited)
+        try await approve()
+        #expect(appStore.team(byID: id)?.category == .women)
+        #expect(appStore.team(byID: id)?.roster.count == 3)
+
+        // A proposal that does change the category still applies it.
+        _ = try library.update(arguments: ["teamID": .string(id.uuidString), "category": .string("men")])
+        try await approve()
+        #expect(appStore.team(byID: id)?.category == .men)
     }
 
     @Test("MCP local incremental update preserves face links on jersey change without misassigning reassigned numbers")
