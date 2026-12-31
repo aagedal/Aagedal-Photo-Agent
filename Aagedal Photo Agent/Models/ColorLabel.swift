@@ -118,8 +118,9 @@ nonisolated enum ColorLabel: String, Codable, CaseIterable, Sendable {
     static func normalizedLabelKey(_ value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         let lowered = trimmed.lowercased()
-        let collapsed = lowered.replacingOccurrences(of: "[\\s\\-_]+", with: "", options: .regularExpression)
-        return collapsed
+        // Same result as removing `[\s\-_]+`, without compiling a regex for every
+        // photo of a folder load.
+        return String(lowered.filter { !$0.isWhitespace && $0 != "-" && $0 != "_" })
     }
 
     private static let labelAliases: [String: ColorLabel] = [
@@ -139,6 +140,14 @@ nonisolated enum ColorLabel: String, Codable, CaseIterable, Sendable {
         "teal": .cyan,
         "brown": .brown,
         "trash": .trash,
+        // Photo Mechanic's older "Winner … Extras" colour class names, in class order.
+        "winner": .red,
+        "winneralt": .yellow,
+        "superior": .green,
+        "superioralt": .blue,
+        "typical": .purple,
+        "typicalalt": .cyan,
+        "extras": .brown,
         "gray": .trash,
         "grey": .trash,
         "darkgray": .trash,

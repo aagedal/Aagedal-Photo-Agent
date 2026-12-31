@@ -6920,7 +6920,8 @@ struct ExplicitXMPLabelClearTests {
 
     @Test("Nonempty aliases remain canonical and custom labels retain their text")
     func canonicalAndCustom() {
-        #expect(iptcMetadataFromDict([MetadataDictKey.label: "Red"]).label == "Select")
+        #expect(iptcMetadataFromDict([MetadataDictKey.label: "Select"]).label == "Red")
+        #expect(iptcMetadataFromDict([MetadataDictKey.label: "Red"]).label == "Red")
         #expect(iptcMetadataFromDict([MetadataDictKey.label: "Editorial desk"]).label == "Editorial desk")
         #expect(iptcMetadataFromDict([MetadataDictKey.label: ""]).label == "")
         #expect(iptcMetadataFromDict([:]).label == nil)

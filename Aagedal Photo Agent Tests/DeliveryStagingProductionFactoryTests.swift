@@ -177,7 +177,8 @@ struct DeliveryStagingProductionFactoryTests {
         #expect(stagedMeta.latitude == nil)
         #expect(stagedMeta.longitude == nil)
         #expect(stagedMeta.rating == 4)
-        #expect(stagedMeta.label == "Approved")
+        // Bridge's "Approved" is the green label, read back under the active (default) names.
+        #expect(stagedMeta.label == "Green")
         #expect(stagedMeta.keywords == ["Oslo, Norway", "Press"])
         #expect(stagedMeta.personShown == ["Støre, Jonas Gahr"])
         #expect(stagedMeta.organisationsShownNames == ["Acme, Inc."])

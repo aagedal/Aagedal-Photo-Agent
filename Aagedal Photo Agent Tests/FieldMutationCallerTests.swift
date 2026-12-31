@@ -809,7 +809,7 @@ struct FieldMutationCallerTests {
         #expect(captured.map(\.requestedMode) == [.historyOnly, .writeToFile, .writeToFile])
         if case .rating(let rating) = captured[0].mutation { #expect(rating == 1) } else { Issue.record("First rating intent changed") }
         if case .rating(let rating) = captured[1].mutation { #expect(rating == 5) } else { Issue.record("Later rating intent changed") }
-        if case .label(let label) = captured[2].mutation { #expect(label == "Review") } else { Issue.record("Independent label intent changed") }
+        if case .label(let label) = captured[2].mutation { #expect(label == "Blue") } else { Issue.record("Independent label intent changed") }
         #expect(model.images.first?.url == otherPhoto)
         #expect(model.images.first?.starRating == StarRating.none)
         #expect(model.images.first?.colorLabel == ColorLabel.none)

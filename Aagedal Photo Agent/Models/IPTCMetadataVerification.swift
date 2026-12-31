@@ -229,7 +229,9 @@ nonisolated enum IPTCMetadataVerifier {
         case .latitude: coordinate(metadata.latitude, decimalPlaces: 6)
         case .longitude: coordinate(metadata.longitude, decimalPlaces: 6)
         case .rating: integer(metadata.rating)
-        case .label: scalar(metadata.label)
+        // Compare labels as written: "Approved" and "Green" are the same label, and the
+        // read side (iptcMetadataFromDict) already rewrites them to the active names.
+        case .label: scalar(metadata.label.map { ColorLabel.canonicalMetadataLabel($0) ?? "" })
         }
     }
 
