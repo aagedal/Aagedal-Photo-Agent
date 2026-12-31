@@ -201,6 +201,7 @@ struct ExpandedFaceManagementView: View {
     @State private var showingNameListFilePicker = false
     @State private var nameFromTeamSheetGroup: NamedGroupTarget?
     @State private var showMatchSetup = false
+    @State private var matchSetupInitialMode: MatchMode?
     @State private var lastQuickNaming: (groupID: UUID, name: String)?
     @State private var nameListImportMessage: String?
     /// True while the review sidebar is being live-resized — freezes the grid layout so cards don't
@@ -271,39 +272,11 @@ struct ExpandedFaceManagementView: View {
                             Divider()
                         }
                     }
-                    // Live sharpness filter — hides too-blurry faces from the set without re-scanning.
-                    HStack(spacing: 8) {
-                        Image(systemName: "camera.filters")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("Sharpness filter")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Slider(value: $viewModel.displayQualityThreshold,
-                               in: 0...FaceRecognitionDefaults.minFaceQualityMax, step: 0.01)
-                            .controlSize(.small)
-                            .frame(maxWidth: 240)
-                            .accessibilityLabel("Sharpness filter")
-                            .accessibilityValue(
-                                viewModel.displayQualityThreshold <= 0
-                                    ? String(localized: "Off", comment: "Sharpness filter is disabled")
-                                    : String(format: "%.2f", viewModel.displayQualityThreshold)
-                            )
-                        Text(viewModel.displayQualityThreshold <= 0
-                             ? String(localized: "Off", comment: "Sharpness filter is disabled")
-                             : String(format: "%.2f", viewModel.displayQualityThreshold))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: 30, alignment: .trailing)
-                        Spacer(minLength: 8)
-                        Text("Hover a face for more of the photo · double-click or Space to open it")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                    // The match: Team 1 (and Team 2 for team sports) picked inline. The sort and
+                    // sharpness filter moved to the window toolbar.
+                    MatchTeamPickerRow(viewModel: viewModel, folderURL: folderURL) { mode in
+                        openMatchSetup(mode)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
                     Divider()
                     if !viewModel.prioritizedPeopleSlots.isEmpty {
                         faceManagementPriorityStrip
@@ -348,7 +321,7 @@ struct ExpandedFaceManagementView: View {
             if viewModel.activeLens == .sports {
                 SportsReviewSidebar(viewModel: viewModel,
                                     selectionState: selectionState,
-                                    onSetUpMatch: { showMatchSetup = true },
+                                    onSetUpMatch: { openMatchSetup(nil) },
                                     onOpenFullScreen: onOpenFullScreen,
                                     acceptsUndoShortcut: !isFullScreenOpen && !editingPausedForScan,
                                     onResizingChanged: { sidebarResizing = $0 })
@@ -377,7 +350,7 @@ struct ExpandedFaceManagementView: View {
             let toQueue = viewModel.activeLens == .sports && !viewModel.sportsReviewItems.isEmpty
             selectionState.requestKeyboardFocus(toQueue ? .queue : .faces)
         }) {
-            MatchSetupView(viewModel: viewModel, folderURL: folderURL)
+            MatchSetupView(viewModel: viewModel, folderURL: folderURL, initialMode: matchSetupInitialMode)
         }
         // The match button shows in every people lens, so the roster loads for each.
         .task(id: folderURL) {
@@ -723,28 +696,6 @@ struct ExpandedFaceManagementView: View {
                 .labelStyle(.iconOnly)
                 .help("New group from the selected faces")
                 .disabled(selectionState.selectedFaceIDs.isEmpty)
-
-                Menu {
-                    ForEach(FaceGroupSortMode.allCases, id: \.self) { mode in
-                        Button {
-                            viewModel.sortMode = mode
-                        } label: {
-                            HStack {
-                                Text(mode.expandedMenuTitle)
-                                if viewModel.sortMode == mode {
-                                    Spacer()
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    Label("Sort", systemImage: "arrow.up.arrow.down")
-                        .labelStyle(.iconOnly)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Sort groups (\(viewModel.sortMode.expandedMenuTitle))")
             }
 
             SelectionActionsView(
@@ -755,12 +706,13 @@ struct ExpandedFaceManagementView: View {
 
             Spacer(minLength: 8)
 
-            // The team sheets also name faces (the 1–9 slots), so the setup is in the Face lens too.
-            if viewModel.activeLens.isPeopleLens {
-                matchSetupButton
-            }
-
             Menu {
+                // The team sheets also name faces (the 1–9 slots), so the setup is in the Face lens too.
+                if viewModel.activeLens.isPeopleLens {
+                    Button("Match Setup…") { openMatchSetup(nil) }
+                        .help("Teams, team sheets, shirt colours and the 1–9 naming slots")
+                    Divider()
+                }
                 if viewModel.activeLens == .sports, viewModel.matchRoster?.isReady == true {
                     Button("Resolve Names") { viewModel.runSportsResolution() }
                         .help("Resolve numbers into player names; nothing is written until you confirm each claim")
@@ -820,27 +772,10 @@ struct ExpandedFaceManagementView: View {
         .background(.bar)
     }
 
-    /// The match (or "Match Setup…" before there is one), opening the setup sheet.
-    @ViewBuilder
-    private var matchSetupButton: some View {
-        if let roster = viewModel.matchRoster, roster.isReady {
-            Button { showMatchSetup = true } label: {
-                Label(SportsAssistStrip.matchLabel(roster), systemImage: "sportscourt")
-                    .lineLimit(1)
-            }
-            .controlSize(.small)
-            .help("Match setup: teams, sheets and shirt colours")
-        } else if viewModel.activeLens == .sports {
-            Button("Match Setup…") { showMatchSetup = true }
-                .controlSize(.small)
-                .buttonStyle(.borderedProminent)
-                .help("Assign a team (or create one) to resolve jersey numbers into player names")
-        } else {
-            // Most Face-lens folders are no match; no call to action there.
-            Button("Match Setup…") { showMatchSetup = true }
-                .controlSize(.small)
-                .help("Choose the teams: their players come first when naming faces")
-        }
+    /// Opens the full Match Setup sheet, optionally starting in a given mode.
+    private func openMatchSetup(_ mode: MatchMode?) {
+        matchSetupInitialMode = mode
+        showMatchSetup = true
     }
 
     /// Counts over the lower left of the groups, like the image count in the browser.
@@ -945,18 +880,6 @@ struct SportsAssistStrip: View {
     /// The player confirming the jersey queue's number would add, when they have no face group.
     var newPlayerName: String? = nil
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
-
-    /// Header label for the configured match/event: the startlist, "Home vs Away", or — when only
-    /// one team is set up — just that team's name.
-    static func matchLabel(_ roster: MatchRoster) -> String {
-        if roster.effectiveMode == .event { return roster.eventStartlist?.name ?? String(localized: "Startlist") }
-        switch (roster.homeTeamSnapshot?.name, roster.awayTeamSnapshot?.name) {
-        case let (home?, away?): return String(localized: "\(home) vs \(away)", comment: "Match label: home team vs away team")
-        case let (home?, nil): return home
-        case let (nil, away?): return away
-        case (nil, nil): return "—"
-        }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -3203,16 +3126,6 @@ struct SuggestionRow: View {
                 .font(.system(size: 10))
                 .lineLimit(1)
                 .frame(maxWidth: 60)
-        }
-    }
-}
-
-private extension FaceGroupSortMode {
-    /// Localized menu title; `rawValue` stays English.
-    var expandedMenuTitle: String {
-        switch self {
-        case .manual: String(localized: "Insertion Order", comment: "Face group sort order")
-        case .bySize: String(localized: "Largest First", comment: "Face group sort order")
         }
     }
 }
