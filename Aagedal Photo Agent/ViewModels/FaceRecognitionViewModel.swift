@@ -7427,7 +7427,13 @@ extension FaceRecognitionViewModel {
         edits()
         let negatives = negativeExamplesRecordedInStep
         negativeExamplesRecordedInStep = []
-        guard userEditRevision != revisionBefore else { return }
+        guard userEditRevision != revisionBefore else {
+            // The edit was refused (for example while an automation scan holds the folder):
+            // nothing changed and there is no step to undo, so the "not this person" faces
+            // stored for it would linger with no ⌘Z. Drop them too.
+            forgetNegativeExamples(negatives)
+            return
+        }
         faceReviewSteps.append(FaceReviewStep(
             summary: summary, before: before, suggestionsBefore: suggestions,
             mergeSuggestionsBefore: merges, knownPersonMatchesBefore: matches,

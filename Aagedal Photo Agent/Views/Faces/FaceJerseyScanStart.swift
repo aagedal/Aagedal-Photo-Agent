@@ -13,6 +13,9 @@ func startFaceAndJerseyScan(
     if !forceFullScan, viewModel.canAddJerseyNumbers(to: folderURL) {
         viewModel.addJerseyNumbers(imageURLs: supportedURLs, folderURL: folderURL)
     } else {
-        viewModel.scanFolder(imageURLs: supportedURLs, folderURL: folderURL, includeJerseyNumbers: true)
+        viewModel.scanFolder(
+            imageURLs: supportedURLs, folderURL: folderURL,
+            forceFullScan: forceFullScan, includeJerseyNumbers: true
+        )
     }
 }
