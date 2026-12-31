@@ -358,6 +358,8 @@ struct ExpandedFaceManagementView: View {
                 // wrong group, and groups that may be one person — one question at a time.
                 FaceReviewSidebar(viewModel: viewModel,
                                   selectionState: selectionState,
+                                  images: images,
+                                  folderURL: folderURL,
                                   settingsViewModel: settingsViewModel,
                                   onOpenFullScreen: onOpenFullScreen,
                                   acceptsUndoShortcut: !isFullScreenOpen && !editingPausedForScan,
@@ -802,6 +804,8 @@ struct ExpandedFaceManagementView: View {
             .fixedSize()
             .help("Rescan, scan jerseys, or delete face or jersey data")
             .disabled(folderURL == nil)
+
+            AppendNamesButton(viewModel: viewModel, images: images, folderURL: folderURL)
 
             Button {
                 onClose()

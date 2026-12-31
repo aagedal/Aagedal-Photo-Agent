@@ -193,6 +193,77 @@ final class FaceRecognitionViewModel {
         return activeLens == .sports && !confirmedPlayerCards.isEmpty
     }
 
+    /// How far the face names have reached the photos' Person Shown, for the browser's photos.
+    /// Face groups only: confirmed jersey players are written by Append Names too, but nothing
+    /// records which of their names already landed, so they cannot be counted as written or pending.
+    struct PersonShownWriteStatus: Equatable, Sendable {
+        /// Distinct names of named, non-excluded groups with a face in the browser's photos.
+        var namedPeopleCount = 0
+        /// Photos where every group name Append Names would write is already written.
+        var writtenPhotoCount = 0
+        /// Photos with at least one group name Append Names would still write.
+        var pendingPhotoCount = 0
+
+        var hasNames: Bool { namedPeopleCount > 0 }
+        static let empty = PersonShownWriteStatus()
+    }
+
+    /// Sports confirmed players Append Names writes. Their writes are not tracked, so they are
+    /// never counted as written or pending in `PersonShownWriteStatus`.
+    var hasConfirmedPlayersToAppend: Bool {
+        activeLens == .sports && !confirmedPlayerCards.isEmpty
+    }
+
+    /// True from Append Names until its write finishes, whichever view started it.
+    var isAppendingAllNames: Bool { appendAllNamesWriteCount > 0 }
+    private var appendAllNamesWriteCount = 0
+    @ObservationIgnored private var personShownWriteStatusCache: (faceRevision: UInt64, imagesKey: Int, status: PersonShownWriteStatus)?
+
+    /// The write status of the browser's `images`. Memoized per face-data revision and image
+    /// list, so views can read it on every render.
+    func personShownWriteStatus(images: [ImageFile]) -> PersonShownWriteStatus {
+        guard let data = faceData else { return .empty }  // Observed: views refresh on face edits.
+        var hasher = Hasher()
+        hasher.combine(images.count)
+        for image in images { hasher.combine(image.url) }
+        let imagesKey = hasher.finalize()
+        if let cache = personShownWriteStatusCache, cache.faceRevision == faceDataRevision, cache.imagesKey == imagesKey {
+            return cache.status
+        }
+        let availablePaths = Set(images.map { $0.url.standardizedFileURL.path })
+        let status = Self.personShownWriteStatus(for: data, availablePaths: availablePaths)
+        personShownWriteStatusCache = (faceDataRevision, imagesKey, status)
+        return status
+    }
+
+    /// Mirrors the face-group half of `applyAllNamesToMetadata`: a (photo, group) pair is pending
+    /// when the photo is in `availablePaths` and the name Append would write for the group is not
+    /// the one recorded as written to that photo.
+    nonisolated static func personShownWriteStatus(for data: FolderFaceData, availablePaths: Set<String>) -> PersonShownWriteStatus {
+        let groupsByID = Dictionary(data.groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var names: Set<String> = []
+        var namedPhotos: Set<String> = []
+        var pendingPhotos: Set<String> = []
+        for face in data.faces {
+            let path = currentPhotoURL(face.imageURL, in: data.folderURL).standardizedFileURL.path
+            guard availablePaths.contains(path),
+                  let groupID = face.groupID,
+                  let group = groupsByID[groupID], !group.isExcludedFromPersonShown,
+                  let rawName = group.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !rawName.isEmpty,
+                  let appliedName = splitPersonNames(rawName).first else { continue }
+            names.insert(appliedName.lowercased())
+            namedPhotos.insert(path)
+            let filename = (path as NSString).lastPathComponent
+            if group.appliedPersonShownName(forPhoto: filename) != appliedName {
+                pendingPhotos.insert(path)
+            }
+        }
+        return PersonShownWriteStatus(namedPeopleCount: names.count,
+                                      writtenPhotoCount: namedPhotos.subtracting(pendingPhotos).count,
+                                      pendingPhotoCount: pendingPhotos.count)
+    }
+
     // Keep bounded compressed crops for the displayed folder so an evicted decoded image can be
     // recreated quickly when its card scrolls back into view without pinning hundreds of MB on
     // huge event folders; entries evicted past the budget reload from disk on demand.
@@ -5012,8 +5083,12 @@ final class FaceRecognitionViewModel {
             return
         }
         let c2paLookup = Dictionary(images.map { ($0.url, $0.hasC2PA) }, uniquingKeysWith: { first, _ in first })
+        appendAllNamesWriteCount += 1
         enqueuePersonMutations(mutationsByURL: namesByURL.mapValues { .addPersons($0) }, folderURL: capturedFolder,
-            capturedC2PA: c2paLookup, appliedNameUpdates: appliedNameUpdates, onComplete: onComplete)
+            capturedC2PA: c2paLookup, appliedNameUpdates: appliedNameUpdates) { [weak self] in
+            self?.appendAllNamesWriteCount -= 1
+            onComplete?()
+        }
     }
 
     /// Directory identity must not depend on whether a decoded URL carries a trailing slash.
@@ -5263,6 +5338,10 @@ final class FaceRecognitionViewModel {
     /// A face group (or confirmed player) is one person: its name is written as a single
     /// Person Shown entry. Splitting on commas broke Photo Mechanic style "Last, First" names.
     private func splitPersonNames(_ rawName: String) -> [String] {
+        Self.splitPersonNames(rawName)
+    }
+
+    nonisolated private static func splitPersonNames(_ rawName: String) -> [String] {
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? [] : [trimmed]
     }

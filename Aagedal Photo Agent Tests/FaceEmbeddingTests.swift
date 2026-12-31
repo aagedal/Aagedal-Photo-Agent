@@ -3677,3 +3677,91 @@ private nonisolated final class FlakyModelLoader: @unchecked Sendable {
         return try CoreMLFaceEmbedder.loadCompiledModel(at: url)
     }
 }
+
+@Suite("Person Shown write status")
+@MainActor
+struct PersonShownWriteStatusTests {
+    private let folder = URL(fileURLWithPath: "/tmp/person-shown-status-\(UUID().uuidString)")
+
+    private func face(_ photo: String, group: UUID) -> DetectedFace {
+        DetectedFace(id: UUID(), imageURL: folder.appendingPathComponent(photo), faceRect: .zero,
+                     featurePrintData: Data([1]), groupID: group, detectedAt: .distantPast)
+    }
+
+    private func data(_ faces: [DetectedFace], _ groups: [FaceGroup]) -> FolderFaceData {
+        FolderFaceData(folderURL: folder, faces: faces, groups: groups, lastScanDate: .distantPast, scanComplete: true)
+    }
+
+    private func group(_ id: UUID, _ name: String?, faces: [DetectedFace], applied: [String: String]? = nil,
+                       excluded: Bool = false) -> FaceGroup {
+        var group = FaceGroup(id: id, name: name, representativeFaceID: faces[0].id, faceIDs: faces.map(\.id))
+        group.appliedPersonShownNames = applied
+        group.excludedFromPersonShown = excluded ? true : nil
+        return group
+    }
+
+    private func paths(_ photos: [String]) -> Set<String> {
+        Set(photos.map { folder.appendingPathComponent($0).standardizedFileURL.path })
+    }
+
+    @Test func writtenAndRenamedGroups() {
+        let alice = UUID(), bob = UUID()
+        let a1 = face("1.jpg", group: alice), a2 = face("2.jpg", group: alice), b2 = face("2.jpg", group: bob)
+        let b3 = face("3.jpg", group: bob)
+        // Alice written everywhere; Bob was written as "Rob" before the rename, and never to 3.jpg.
+        let status = FaceRecognitionViewModel.personShownWriteStatus(
+            for: data([a1, a2, b2, b3], [
+                group(alice, "Alice", faces: [a1, a2], applied: ["1.jpg": "Alice", "2.jpg": "Alice"]),
+                group(bob, "Bob", faces: [b2, b3], applied: ["2.jpg": "Rob"]),
+            ]),
+            availablePaths: paths(["1.jpg", "2.jpg", "3.jpg"]))
+        #expect(status == .init(namedPeopleCount: 2, writtenPhotoCount: 1, pendingPhotoCount: 2))
+    }
+
+    @Test func excludedAndUnnamedGroupsAreNotCounted() {
+        let referee = UUID(), unnamed = UUID()
+        let r = face("1.jpg", group: referee), u = face("2.jpg", group: unnamed)
+        let status = FaceRecognitionViewModel.personShownWriteStatus(
+            for: data([r, u], [group(referee, "Ref", faces: [r], excluded: true), group(unnamed, nil, faces: [u])]),
+            availablePaths: paths(["1.jpg", "2.jpg"]))
+        #expect(status == .empty)
+        #expect(!status.hasNames)
+    }
+
+    @Test func commaNameIsOnePersonWrittenWhole() {
+        // Photo Mechanic style "Last, First" is one person and one Person Shown entry.
+        let id = UUID()
+        let f1 = face("1.jpg", group: id), f2 = face("2.jpg", group: id)
+        let status = FaceRecognitionViewModel.personShownWriteStatus(
+            for: data([f1, f2], [group(id, "  Mørk, Nora ", faces: [f1, f2], applied: ["1.jpg": "Mørk, Nora", "2.jpg": "Mørk"])]),
+            availablePaths: paths(["1.jpg", "2.jpg"]))
+        #expect(status == .init(namedPeopleCount: 1, writtenPhotoCount: 1, pendingPhotoCount: 1))
+    }
+
+    @Test func photosOutsideBrowserImagesAreNotCounted() {
+        let id = UUID()
+        let shown = face("shown.jpg", group: id), hidden = face("hidden.jpg", group: id)
+        let status = FaceRecognitionViewModel.personShownWriteStatus(
+            for: data([shown, hidden], [group(id, "Alice", faces: [shown, hidden])]),
+            availablePaths: paths(["shown.jpg"]))
+        #expect(status == .init(namedPeopleCount: 1, writtenPhotoCount: 0, pendingPhotoCount: 1))
+
+        let noneShown = FaceRecognitionViewModel.personShownWriteStatus(
+            for: data([shown, hidden], [group(id, "Alice", faces: [shown, hidden])]),
+            availablePaths: paths(["other.jpg"]))
+        #expect(noneShown == .empty)
+    }
+
+    @Test func viewModelStatusFollowsFaceEdits() {
+        let model = FaceRecognitionViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine(), faceModelAvailability: .available)
+        let id = UUID()
+        let f = face("1.jpg", group: id)
+        let images = [ImageFile(url: folder.appendingPathComponent("1.jpg"))]
+        model.faceData = data([f], [group(id, "Alice", faces: [f])])
+        #expect(model.personShownWriteStatus(images: images).pendingPhotoCount == 1)
+        model.faceData?.groups[0].setAppliedPersonShownName("Alice", forPhoto: "1.jpg")
+        #expect(model.personShownWriteStatus(images: images) == .init(namedPeopleCount: 1, writtenPhotoCount: 1, pendingPhotoCount: 0))
+        model.faceData?.groups[0].name = "Alicia"
+        #expect(model.personShownWriteStatus(images: images).pendingPhotoCount == 1)
+    }
+}
