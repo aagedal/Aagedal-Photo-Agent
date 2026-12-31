@@ -35,7 +35,7 @@ struct ColorLabelTests {
 
     // MARK: - Alias mapping
 
-    @Test("Photo Mechanic style aliases map to colors", arguments: [
+    @Test("Adobe Bridge workflow names map to colors", arguments: [
         ("Select", ColorLabel.red),
         ("Second", .yellow),
         ("Approved", .green),
@@ -76,10 +76,12 @@ struct ColorLabelTests {
 
     @Test("Known labels normalize to the canonical XMP value we write")
     func canonicalReturnsXMPValue() {
-        #expect(ColorLabel.canonicalMetadataLabel("red") == "Select")
-        #expect(ColorLabel.canonicalMetadataLabel("APPROVED") == "Approved")
-        #expect(ColorLabel.canonicalMetadataLabel(" review ") == "Review")
-        #expect(ColorLabel.canonicalMetadataLabel("to do") == "To Do")
+        // Photo Mechanic names are the default; Bridge names read back as the same colour.
+        #expect(ColorLabel.canonicalMetadataLabel("red") == "Red")
+        #expect(ColorLabel.canonicalMetadataLabel("APPROVED") == "Green")
+        #expect(ColorLabel.canonicalMetadataLabel(" review ") == "Blue")
+        #expect(ColorLabel.canonicalMetadataLabel("to do") == "Purple")
+        #expect(ColorLabel.canonicalMetadataLabel("Select") == "Red")
     }
 
     @Test("Unknown labels are preserved verbatim (trimmed), not discarded")
@@ -114,6 +116,98 @@ struct ColorLabelTests {
     @Test("none has no XMP value")
     func noneHasNoXMP() {
         #expect(ColorLabel.none.xmpLabelValue == nil)
+    }
+
+    @Test("Photo Mechanic names are written by default, in colour-class order")
+    func defaultsToPhotoMechanicNames() {
+        let written = ColorLabelNames.namedLabels.map { $0.xmpLabelValue }
+        #expect(written == ["Red", "Yellow", "Green", "Blue", "Purple", "Cyan", "Brown", "Trash"])
+        #expect(ColorLabelNamePreset.default == .photoMechanic)
+    }
+
+    @Test("Bridge preset writes Bridge's workflow names and shares Photo Mechanic's last three")
+    func bridgePresetNames() {
+        let names = ColorLabelNamePreset.bridge.names
+        #expect(ColorLabelNames.namedLabels.map { names[$0] }
+            == ["Select", "Second", "Approved", "Review", "To Do", "Cyan", "Brown", "Trash"])
+        #expect(ColorLabelNames.matchingPreset(names) == .bridge)
+        #expect(ColorLabelNames.matchingPreset(ColorLabelNamePreset.photoMechanic.names) == .photoMechanic)
+    }
+
+    @Test("Both presets round-trip every label")
+    func presetsRoundTrip() {
+        for preset in ColorLabelNamePreset.allCases {
+            let names = preset.names
+            for label in ColorLabelNames.namedLabels {
+                #expect(ColorLabel.fromMetadataLabel(names[label], names: names) == label)
+            }
+        }
+    }
+
+    @Test("Custom names read back, win over built-in aliases, and other apps' names still read")
+    func customNamesReading() {
+        var names = ColorLabelNamePreset.photoMechanic.names
+        names[.red] = "Pick"
+        names[.green] = "Approved"
+        names[.yellow] = "Red"
+        #expect(ColorLabel.fromMetadataLabel("pick", names: names) == .red)
+        // Renamed labels shadow the alias with the same text, as in Bridge.
+        #expect(ColorLabel.fromMetadataLabel("Approved", names: names) == .green)
+        #expect(ColorLabel.fromMetadataLabel("Red", names: names) == .yellow)
+        // Unclaimed aliases from either app keep working.
+        #expect(ColorLabel.fromMetadataLabel("Select", names: names) == .red)
+        #expect(ColorLabel.fromMetadataLabel("Review", names: names) == .blue)
+    }
+
+    @Test("Empty, duplicate and over-long names are refused and never stored")
+    func validation() throws {
+        let suiteName = "ColorLabelTests.validation.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        var names = ColorLabelNamePreset.photoMechanic.names
+        names[.blue] = "   "
+        #expect(ColorLabelNames.validationProblem(names) == .empty(.blue))
+        #expect(!ColorLabelNames.save(names, in: defaults))
+
+        names[.blue] = "to-do"
+        names[.purple] = "To Do"
+        #expect(ColorLabelNames.validationProblem(names) == .duplicate(.blue, .purple))
+        #expect(!ColorLabelNames.save(names, in: defaults))
+
+        names[.blue] = String(repeating: "x", count: ColorLabelNames.maximumLength + 1)
+        #expect(ColorLabelNames.validationProblem(names) == .tooLong(.blue))
+        #expect(defaults.object(forKey: UserDefaultsKeys.colorLabelNames) == nil)
+        #expect(ColorLabelNames.current(in: defaults) == ColorLabelNamePreset.photoMechanic.names)
+    }
+
+    @Test("Saving stores custom names, trims them, and removes the key for the default preset")
+    func saving() throws {
+        let suiteName = "ColorLabelTests.saving.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(ColorLabelNames.save(ColorLabelNamePreset.bridge.names, in: defaults))
+        #expect(ColorLabelNames.name(for: .red, in: defaults) == "Select")
+        #expect(ColorLabelNames.name(for: .none, in: defaults) == nil)
+
+        var names = ColorLabelNamePreset.bridge.names
+        names[.red] = "  Pick  "
+        #expect(ColorLabelNames.save(names, in: defaults))
+        #expect(ColorLabelNames.name(for: .red, in: defaults) == "Pick")
+        #expect(ColorLabelNames.matchingPreset(ColorLabelNames.current(in: defaults)) == nil)
+
+        #expect(ColorLabelNames.save(ColorLabelNamePreset.photoMechanic.names, in: defaults))
+        #expect(defaults.object(forKey: UserDefaultsKeys.colorLabelNames) == nil)
+    }
+
+    @Test("A corrupt or ambiguous stored set falls back to Photo Mechanic names")
+    func corruptStoreFallsBack() {
+        #expect(ColorLabelNames.resolved(stored: ["Red": ""]) == ColorLabelNamePreset.photoMechanic.names)
+        #expect(ColorLabelNames.resolved(stored: ["Red": "Blue"]) == ColorLabelNamePreset.photoMechanic.names)
+        var partial = ColorLabelNamePreset.photoMechanic.names
+        partial[.red] = "Select"
+        #expect(ColorLabelNames.resolved(stored: ["Red": "Select"]) == partial)
     }
 
     // MARK: - Shortcut index

@@ -599,6 +599,9 @@ struct ContentView: View {
     @State private var isShowingDeadlineProfileManager = false
     @State private var navigationSplitViewVisibility: NavigationSplitViewVisibility = .all
     @State private var navigationSplitViewVisibilityBeforeAnalysis: NavigationSplitViewVisibility?
+    /// Set while the expanded face view keeps the sidebar it hid on opening; cleared when the
+    /// user shows the sidebar again there, so closing the view leaves their choice alone.
+    @State private var navigationSplitViewVisibilityBeforeFaceManagement: NavigationSplitViewVisibility?
     /// Defers the Develop transition until the separate full-screen window has
     /// actually been ordered out. Building the editor underneath that key,
     /// always-on-top window can leave AppKit focus handling wedged.
@@ -1751,6 +1754,12 @@ struct ContentView: View {
         // Kept off the long `base`/`body` modifier chains (type-checker budget).
         .background(MainWindowCloseObserver(onWillClose: handleMainWindowWillClose))
         .background(MainWindowTabCloseKeyMonitor(handleCommandW: handleMainWindowCommandW))
+        .onChange(of: navigationSplitViewVisibility) { _, visibility in
+            // The user showed the sidebar in the expanded face view: theirs from now on.
+            if mainViewMode == .faceManagement, visibility != .detailOnly {
+                navigationSplitViewVisibilityBeforeFaceManagement = nil
+            }
+        }
     }
 
     @ViewBuilder
@@ -3163,17 +3172,33 @@ struct ContentView: View {
         }
         let oldUsesFocused = Self.usesFocusedWorkspace(mainViewMode)
         let newUsesFocused = Self.usesFocusedWorkspace(newMode)
-        let targetVisibility: NavigationSplitViewVisibility?
-        if !oldUsesFocused, newUsesFocused {
-            navigationSplitViewVisibilityBeforeAnalysis = navigationSplitViewVisibility
-            targetVisibility = .detailOnly
-        } else if oldUsesFocused, !newUsesFocused {
-            let restored = navigationSplitViewVisibilityBeforeAnalysis ?? .all
+        let leavesFaceManagement = mainViewMode == .faceManagement && newMode != .faceManagement
+        let entersFaceManagement = mainViewMode != .faceManagement && newMode == .faceManagement
+        var visibility = navigationSplitViewVisibility
+        var changesVisibility = false
+        // Leaving first, so a workspace entered next remembers the sidebar as it is restored.
+        if oldUsesFocused, !newUsesFocused {
+            visibility = navigationSplitViewVisibilityBeforeAnalysis ?? .all
             navigationSplitViewVisibilityBeforeAnalysis = nil
-            targetVisibility = restored
-        } else {
-            targetVisibility = nil
+            changesVisibility = true
         }
+        if leavesFaceManagement, let restored = navigationSplitViewVisibilityBeforeFaceManagement {
+            visibility = restored
+            navigationSplitViewVisibilityBeforeFaceManagement = nil
+            changesVisibility = true
+        }
+        if !oldUsesFocused, newUsesFocused {
+            navigationSplitViewVisibilityBeforeAnalysis = visibility
+            visibility = .detailOnly
+            changesVisibility = true
+        }
+        // The expanded face view wants the width; only a sidebar it hid itself comes back.
+        if entersFaceManagement, visibility != .detailOnly {
+            navigationSplitViewVisibilityBeforeFaceManagement = visibility
+            visibility = .detailOnly
+            changesVisibility = true
+        }
+        let targetVisibility = changesVisibility ? visibility : nil
 
         if let targetVisibility {
             var transaction = Transaction()

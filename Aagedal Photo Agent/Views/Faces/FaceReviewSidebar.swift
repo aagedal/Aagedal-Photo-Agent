@@ -13,7 +13,7 @@ let reviewQueueExpandedKey = "reviewQueueExpanded"
 struct FaceReviewSidebar: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let selectionState: FaceSelectionState
-    /// The browser's photos and folder, for the names' write status and Append Names.
+    /// The browser's photos and folder, for the names' write status and Write Names.
     var images: [ImageFile] = []
     var folderURL: URL?
     /// For the Person Shown list in the name field's suggestions.
@@ -709,7 +709,7 @@ private struct FaceReviewRow: View {
                 if let face = focusFace {
                     FacePhotoContext(viewModel: viewModel, face: face, maxHeight: 420, jerseyMarks: jerseyMarks)
                         .frame(maxWidth: .infinity)
-                        .onTapGesture(count: 2) { onOpenFullScreen?(face.imageURL, face.id) }
+                        .reviewCardClick(activate: onActivate) { onOpenFullScreen?(face.imageURL, face.id) }
                         .help("Double-click to open the photo")
                 }
             }
@@ -754,13 +754,11 @@ private struct FaceReviewRow: View {
     /// on the face shows it; the wide queue shows the photo beside the card already.
     @ViewBuilder
     private func subjectFace(size: CGFloat) -> some View {
-        let button = Button {
-            if let face = focusFace { onOpenFullScreen?(face.imageURL, face.id) }
-        } label: {
-            FaceFrameThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: size)
-        }
-        .buttonStyle(.plain)
-        .help("Open the photo (Space)")
+        let button = FaceFrameThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: size)
+            .reviewCardClick(activate: onActivate) {
+                if let face = focusFace { onOpenFullScreen?(face.imageURL, face.id) }
+            }
+            .help("Double-click to open the photo (Space)")
         if isExpanded {
             button
         } else {

@@ -16,6 +16,8 @@
 		C12700000000000000000302 /* RedactAnonymizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12700000000000000000301 /* RedactAnonymizer.swift */; };
 		0C1ADAD92A3144D7BA24FF49 /* PendingMetadataWriteServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7C63B9D939F4E40B0B04647 /* PendingMetadataWriteServiceTests.swift */; };
 		1A021A74D4587B8447E8AE88 /* Aagedal Photo Agent/Models/ColorLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB6C665C6B4E6610CF7F7E00 /* Aagedal Photo Agent/Models/ColorLabel.swift */; };
+		CA1B00000000000000000002 /* Aagedal Photo Agent/Models/ColorLabelNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1B00000000000000000001 /* Aagedal Photo Agent/Models/ColorLabelNames.swift */; };
+		CA1B00000000000000000004 /* ColorLabelNames+MCP.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1B00000000000000000003 /* ColorLabelNames+MCP.swift */; };
 		1A6E32000000000000000002 /* ImageMemoryCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A6E32000000000000000001 /* ImageMemoryCoordinatorTests.swift */; };
 		1B9FF71903054DC7BE54A5E5 /* VariableConflictRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44DB9A574351475E9494B2BF /* VariableConflictRecoveryTests.swift */; };
 		1C7A6B9BA3F2E2C3F90503C1 /* IPTCMetadataTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38D2DABC30701F41BE3F6B54 /* IPTCMetadataTests.swift */; };
@@ -640,6 +642,8 @@
 		E7EC01020000000000000001 /* RenameOriginalFilenameTransactionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RenameOriginalFilenameTransactionTests.swift; sourceTree = "<group>"; };
 		EA2F2D420DFF041C26EFC59B /* Aagedal Photo Agent/Services/IPTCMetadataParsing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Services/IPTCMetadataParsing.swift"; sourceTree = SOURCE_ROOT; };
 		EB6C665C6B4E6610CF7F7E00 /* Aagedal Photo Agent/Models/ColorLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/ColorLabel.swift"; sourceTree = SOURCE_ROOT; };
+		CA1B00000000000000000001 /* Aagedal Photo Agent/Models/ColorLabelNames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/ColorLabelNames.swift"; sourceTree = SOURCE_ROOT; };
+		CA1B00000000000000000003 /* ColorLabelNames+MCP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ColorLabelNames+MCP.swift"; sourceTree = "<group>"; };
 		EC0F10000000000000000001 /* EditorialContainerFixtureTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EditorialContainerFixtureTests.swift; sourceTree = "<group>"; };
 		ECAE1A87A0CB4E66967B1E62 /* Aagedal Photo Agent/Models/MetadataFieldID.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/MetadataFieldID.swift"; sourceTree = SOURCE_ROOT; };
 		ED1700000000000000000001 /* EditorialImageSupplierTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EditorialImageSupplierTests.swift; sourceTree = "<group>"; };
@@ -1010,6 +1014,7 @@
 			isa = PBXGroup;
 			children = (
 				C5A000000000000000000001 /* main.swift */,
+				CA1B00000000000000000003 /* ColorLabelNames+MCP.swift */,
 				C5A000000000000000000005 /* MCPServerCore.swift */,
 				C12100000000000000000101 /* AutomationNativeInvocationChannel.swift */,
 				C12200000000000000000101 /* UITestNativeInvocationConfiguration.swift */,
@@ -1060,6 +1065,7 @@
 				37108B4911300101BB5C3B67 /* Aagedal Photo Agent/Models/EditorialImageSupplier.swift */,
 				69CE82C5D54008AFB2CEAAC0 /* Aagedal Photo Agent/Models/UserDefaultsKeys.swift */,
 				EB6C665C6B4E6610CF7F7E00 /* Aagedal Photo Agent/Models/ColorLabel.swift */,
+				CA1B00000000000000000001 /* Aagedal Photo Agent/Models/ColorLabelNames.swift */,
 				7CC1DE18EC165558A3A53DC5 /* Aagedal Photo Agent/Models/MetadataFieldKey.swift */,
 				ECAE1A87A0CB4E66967B1E62 /* Aagedal Photo Agent/Models/MetadataFieldID.swift */,
 				D9E0E29069BB020EC6997748 /* Aagedal Photo Agent/Models/MetadataSidecar.swift */,
@@ -1587,6 +1593,8 @@
 				8F97448B587181440275097A /* Aagedal Photo Agent/Models/EditorialImageSupplier.swift in Sources */,
 				336FE8FEED13D97CB310C181 /* Aagedal Photo Agent/Models/UserDefaultsKeys.swift in Sources */,
 				1A021A74D4587B8447E8AE88 /* Aagedal Photo Agent/Models/ColorLabel.swift in Sources */,
+				CA1B00000000000000000002 /* Aagedal Photo Agent/Models/ColorLabelNames.swift in Sources */,
+				CA1B00000000000000000004 /* ColorLabelNames+MCP.swift in Sources */,
 				DD5FDACD1A42E920D0219776 /* Aagedal Photo Agent/Models/MetadataFieldKey.swift in Sources */,
 				77EC73DD3CDDF758E2863489 /* Aagedal Photo Agent/Models/MetadataFieldID.swift in Sources */,
 				2C7398777E1B755B39AC0B58 /* Aagedal Photo Agent/Models/MetadataSidecar.swift in Sources */,

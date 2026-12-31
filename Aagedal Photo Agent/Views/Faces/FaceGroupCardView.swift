@@ -80,7 +80,6 @@ final class FaceThumbnailSubview: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityHelp(String(localized: "Press to select this face; double-click or press Space to preview photo; use arrow keys to move between faces"))
-        toolTip = String(localized: "Double-click or press Space to preview photo")
         layer?.cornerRadius = 4
         layer?.masksToBounds = true
 
@@ -171,8 +170,9 @@ final class FaceThumbnailSubview: NSView {
     }
 
     private func updateFaceHelp() {
-        let hint = String(localized: "Double-click or press Space to preview photo")
-        toolTip = doubt.map { String(localized: "\($0.explanation)\nRight-click if it’s right.\n\(hint)") } ?? hint
+        // No plain "double-click to preview" tooltip: it opened over the hover loupe and hid it.
+        // A doubt still explains itself, since nothing else on the thumbnail says why.
+        toolTip = doubt.map { String(localized: "\($0.explanation)\nRight-click if it’s right.") }
         let help = String(localized: "Press to select this face; double-click or press Space to preview photo; use arrow keys to move between faces")
         setAccessibilityHelp(doubt.map { "\($0.explanation) \(help)" } ?? help)
     }
