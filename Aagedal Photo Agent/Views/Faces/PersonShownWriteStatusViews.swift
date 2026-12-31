@@ -5,16 +5,16 @@ import SwiftUI
 /// Text for the face names' write status, shared by the face bar, the expanded face view and the
 /// review queue.
 extension FaceRecognitionViewModel.PersonShownWriteStatus {
-    /// Tooltip for an Append Names button. Confirmed jersey players are not tracked, so with them
+    /// Tooltip for a Write Names button. Confirmed jersey players are not tracked, so with them
     /// around "All names are written" would be a promise the status cannot keep.
     func appendHelp(isScanning: Bool, hasUntrackedPlayers: Bool) -> String {
         if isScanning {
-            return String(localized: "Wait for the scan to finish, then click Append Names to write names to photos")
+            return String(localized: "Wait for the scan to finish, then click Write Names to write names to photos")
         }
         if pendingPhotoCount == 0, hasUntrackedPlayers {
-            return String(localized: "Append all named faces to photo metadata (Person Shown)")
+            return String(localized: "Write all named faces to photo metadata (Person Shown)")
         }
-        return statusHelp ?? String(localized: "Append all named faces to photo metadata (Person Shown)")
+        return statusHelp ?? String(localized: "Write all named faces to photo metadata (Person Shown)")
     }
 
     private var statusHelp: String? {
@@ -73,7 +73,7 @@ struct PersonShownWriteBadge: View {
     }
 }
 
-/// Append Names for views outside the face bar: the expanded face view's toolbar and the empty
+/// Write Names for views outside the face bar: the expanded face view's toolbar and the empty
 /// review queue. Same write path and guards as the face bar's button, but it only offers itself
 /// while something is waiting (or, with the Sports lens, confirmed players whose writes are not
 /// tracked may still be written).
@@ -100,7 +100,7 @@ struct AppendNamesButton: View {
                 } else if style == .toolbar {
                     Image(systemName: "person.badge.plus")
                 }
-                Text("Append Names")
+                Text("Write Names")
             }
         }
         .controlSize(style == .compact ? .small : .regular)
@@ -111,13 +111,13 @@ struct AppendNamesButton: View {
         }
         .disabled(isScanning || isApplying || !viewModel.canApplyAllNames || !hasWork)
         .help(status.appendHelp(isScanning: isScanning, hasUntrackedPlayers: viewModel.hasConfirmedPlayersToAppend))
-        .accessibilityLabel(Text("Append Names"))
+        .accessibilityLabel(Text("Write Names"))
         .accessibilityValue(status.accessibilityValue)
         .accessibilityIdentifier("face.appendNames")
     }
 }
 
-/// The face bar's Append Names badge, tooltip and accessibility text. Reads the browser images
+/// The face bar's Write Names badge, tooltip and accessibility text. Reads the browser images
 /// in its own body, so only this decoration (not the whole bar) follows browser row edits.
 struct AppendNamesStatusDecoration: ViewModifier {
     let viewModel: FaceRecognitionViewModel
@@ -133,7 +133,7 @@ struct AppendNamesStatusDecoration: ViewModifier {
                     .allowsHitTesting(false)
             }
             .help(status.appendHelp(isScanning: isScanning, hasUntrackedPlayers: viewModel.hasConfirmedPlayersToAppend))
-            .accessibilityLabel(Text("Append Names"))
+            .accessibilityLabel(Text("Write Names"))
             .accessibilityValue(status.accessibilityValue)
     }
 }

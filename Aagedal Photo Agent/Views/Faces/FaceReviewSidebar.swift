@@ -13,7 +13,7 @@ let reviewQueueExpandedKey = "reviewQueueExpanded"
 struct FaceReviewSidebar: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let selectionState: FaceSelectionState
-    /// The browser's photos and folder, for the names' write status and Append Names.
+    /// The browser's photos and folder, for the names' write status and Write Names.
     var images: [ImageFile] = []
     var folderURL: URL?
     /// For the Person Shown list in the name field's suggestions.

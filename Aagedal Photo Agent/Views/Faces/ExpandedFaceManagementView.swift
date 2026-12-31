@@ -1387,7 +1387,7 @@ private struct SportsReviewSidebar: View {
         HStack(spacing: 6) {
             Image(systemName: "tray.full").font(.caption2).foregroundStyle(.secondary)
             Text("Review queue").font(.caption.weight(.semibold))
-            Text("nothing written until confirmed")
+            Text("Write Names puts confirmed names on photos")
                 .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
             Spacer()
             if viewModel.reviewPhotoScope != nil {

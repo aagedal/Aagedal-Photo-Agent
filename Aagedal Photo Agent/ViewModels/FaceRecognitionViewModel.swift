@@ -194,27 +194,27 @@ final class FaceRecognitionViewModel {
     }
 
     /// How far the face names have reached the photos' Person Shown, for the browser's photos.
-    /// Face groups only: confirmed jersey players are written by Append Names too, but nothing
+    /// Face groups only: confirmed jersey players are written by Write Names too, but nothing
     /// records which of their names already landed, so they cannot be counted as written or pending.
     struct PersonShownWriteStatus: Equatable, Sendable {
         /// Distinct names of named, non-excluded groups with a face in the browser's photos.
         var namedPeopleCount = 0
-        /// Photos where every group name Append Names would write is already written.
+        /// Photos where every group name Write Names would write is already written.
         var writtenPhotoCount = 0
-        /// Photos with at least one group name Append Names would still write.
+        /// Photos with at least one group name Write Names would still write.
         var pendingPhotoCount = 0
 
         var hasNames: Bool { namedPeopleCount > 0 }
         static let empty = PersonShownWriteStatus()
     }
 
-    /// Sports confirmed players Append Names writes. Their writes are not tracked, so they are
+    /// Sports confirmed players Write Names writes. Their writes are not tracked, so they are
     /// never counted as written or pending in `PersonShownWriteStatus`.
     var hasConfirmedPlayersToAppend: Bool {
         activeLens == .sports && !confirmedPlayerCards.isEmpty
     }
 
-    /// True from Append Names until its write finishes, whichever view started it.
+    /// True from Write Names until its write finishes, whichever view started it.
     var isAppendingAllNames: Bool { appendAllNamesWriteCount > 0 }
     private var appendAllNamesWriteCount = 0
     @ObservationIgnored private var personShownWriteStatusCache: (faceRevision: UInt64, imagesKey: Int, status: PersonShownWriteStatus)?
