@@ -112,6 +112,101 @@ nonisolated enum TeamSport: String, Codable, Sendable, CaseIterable {
         case .other: "sportscourt"
         }
     }
+
+    /// Whether this sport is played team against team, so a match has an opponent. Athletics and
+    /// cycling are individual events with one start list. `.other` (and teams whose sport was
+    /// never set) counts as a team sport, matching Match Setup's default two-team mode.
+    var isTeamSport: Bool {
+        switch self {
+        case .athletics, .cycling: false
+        default: true
+        }
+    }
+}
+
+/// The gender category a team or start list competes in. Kept as data instead of being typed
+/// into the team name ("Norge (Kvinner)"), so captions can say it in the delivery language.
+/// Optional on `Team`; `nil` means unspecified.
+nonisolated enum TeamCategory: String, Codable, Sendable, CaseIterable {
+    case women
+    case men
+    case mixed
+
+    /// UI label in the app language.
+    var displayName: String {
+        switch self {
+        case .women: String(localized: "Women", comment: "Team category: women's team")
+        case .men: String(localized: "Men", comment: "Team category: men's team")
+        case .mixed: String(localized: "Mixed", comment: "Team category: mixed team")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .women: "figure.stand.dress"
+        case .men: "figure.stand"
+        case .mixed: "figure.2"
+        }
+    }
+
+    /// The word written into metadata by `{teamCategory}` / `{teamCategory:LANG}`. Metadata stays
+    /// in the data language, not the UI language, so the language is chosen in the template.
+    /// Unknown or missing languages fall back to English.
+    func metadataWord(languageCode: String?) -> String {
+        let code = (languageCode ?? "en")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "_", with: "-")
+        let base = code.split(separator: "-").first.map(String.init) ?? code
+        let words: (women: String, men: String, mixed: String)
+        switch base {
+        case "nb", "no", "nn": words = ("kvinner", "menn", "mixed")
+        case "sv": words = ("damer", "herrar", "mixed")
+        case "da": words = ("kvinder", "mænd", "mixed")
+        case "de": words = ("Frauen", "Männer", "Mixed")
+        case "fr": words = ("femmes", "hommes", "mixte")
+        case "es": words = ("mujeres", "hombres", "mixto")
+        case "zh": words = ("女子", "男子", "混合")
+        default: words = ("women", "men", "mixed")
+        }
+        switch self {
+        case .women: return words.women
+        case .men: return words.men
+        case .mixed: return words.mixed
+        }
+    }
+
+    /// Language codes `{teamCategory:LANG}` knows, for documentation.
+    static let metadataLanguageCodes = ["en", "nb", "nn", "sv", "da", "de", "fr", "es", "zh"]
+
+    /// Recognizes a category typed at the end of a team name, e.g. "Norge (Kvinner)" or
+    /// "Norway Women", returning the name without it. Only a trailing, clearly delimited word
+    /// matches, so names such as "Manchester United" are never touched.
+    static func splitTrailingCategory(from name: String) -> (name: String, category: TeamCategory)? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffixes: [(String, TeamCategory)] = [
+            ("kvinner", .women), ("damer", .women), ("women", .women), ("woman", .women),
+            ("ladies", .women), ("kvinder", .women), ("frauen", .women), ("femmes", .women),
+            ("menn", .men), ("herrer", .men), ("herrar", .men), ("men", .men), ("mænd", .men),
+            ("männer", .men), ("hommes", .men),
+            ("mixed", .mixed), ("mix", .mixed), ("mixte", .mixed),
+        ]
+        let folded = trimmed.folding(options: [.caseInsensitive], locale: nil)
+        for (word, category) in suffixes {
+            for (open, close) in [("(", ")"), ("[", "]"), ("", "")] {
+                let suffix = open.isEmpty ? " \(word)" : "\(open)\(word)\(close)"
+                guard folded.hasSuffix(suffix) else { continue }
+                var base = String(trimmed.dropLast(suffix.count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if base.hasSuffix("-") || base.hasSuffix("–") || base.hasSuffix(",") {
+                    base = String(base.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                guard !base.isEmpty else { continue }
+                return (base, category)
+            }
+        }
+        return nil
+    }
 }
 
 /// A team in the reusable, iCloud-synced Teams library.
@@ -130,6 +225,9 @@ nonisolated struct Team: Codable, Equatable, Identifiable, Sendable {
     var goalkeeperColor: TeamKitColor?
     /// Sport category for search/filter. Optional for backwards compatibility; `nil` ⇒ `.other`.
     var sport: TeamSport?
+    /// Women / men / mixed. Optional for backwards compatibility; `nil` ⇒ unspecified. Absent in
+    /// team files written before categories existed.
+    var category: TeamCategory?
     /// Optional 2–4 letter custom prefix for `@` mention tagging (e.g. `"vg"` → `@vg7`).
     /// Requires 2–4 ASCII letters so it never overlaps single-letter `h`/`a` (home/away) or `f` (face).
     var taggingKey: String?
@@ -149,6 +247,7 @@ nonisolated struct Team: Codable, Equatable, Identifiable, Sendable {
         secondaryColor: TeamKitColor? = nil,
         goalkeeperColor: TeamKitColor? = nil,
         sport: TeamSport? = nil,
+        category: TeamCategory? = nil,
         taggingKey: String? = nil,
         roster: [RosterPlayer] = [],
         staff: [TeamStaffMember]? = nil,
@@ -162,6 +261,7 @@ nonisolated struct Team: Codable, Equatable, Identifiable, Sendable {
         self.secondaryColor = secondaryColor
         self.goalkeeperColor = goalkeeperColor
         self.sport = sport
+        self.category = category
         self.taggingKey = Self.sanitizedTaggingKey(taggingKey)
         self.roster = roster
         self.staff = staff?.isEmpty == true ? nil : staff

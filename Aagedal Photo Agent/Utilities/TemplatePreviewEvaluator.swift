@@ -122,7 +122,8 @@ nonisolated enum TemplatePreviewSamplePreset: String, CaseIterable, Identifiable
                 gpsCity: "Oslo",
                 gpsCountry: "Norway",
                 voiceMemoTranscript: "Haaland celebrates after scoring in the second half.",
-                sportsNumber: "9"
+                sportsNumber: "9",
+                sportsMatch: SportsMatchVariables(team1: "Norway", team2: "Italy", category: .men)
             )
         }
     }
@@ -159,6 +160,8 @@ nonisolated struct TemplatePreviewSampleInput: Equatable, Sendable {
     var gpsCountry: String
     var voiceMemoTranscript: String
     var sportsNumber: String
+    /// Sample match setup for `{team1}`, `{team2}`, `{match}` and `{teamCategory…}`.
+    var sportsMatch: SportsMatchVariables = .empty
 
     /// Fallback sample titles for `{persons:title*}` tokens when the user's real Structured Person
     /// Shown list doesn't already define titles for the sample names.
@@ -383,7 +386,7 @@ enum TemplatePreviewEvaluator {
                 out = out
                     .replacingOccurrences(of: "(number)", with: sportsNumber)
                     .replacingOccurrences(of: "{number}", with: sportsNumber)
-                return out
+                return sample.sportsMatch.resolving(in: out)
             }
             for key in MetadataVariableProvenance.nonProseTrackedFieldKeys {
                 let raw = MetadataVariableProvenance.fieldText(for: key, in: workingMetadata)
@@ -486,6 +489,7 @@ enum TemplatePreviewEvaluator {
                     replaceMissingVoiceMemoTranscriptWithEmpty: true,
                     gpsPlace: gpsPlace,
                     sportsNumber: sportsNumber,
+                    sportsMatch: sample.sportsMatch,
                     globalAffixes: [],
                     fieldAffixOverrides: nil,
                     applyAffixes: false,
@@ -513,6 +517,7 @@ enum TemplatePreviewEvaluator {
                     replaceMissingVoiceMemoTranscriptWithEmpty: true,
                     gpsPlace: gpsPlace,
                     sportsNumber: sportsNumber,
+                    sportsMatch: sample.sportsMatch,
                     globalAffixes: globalAffixes,
                     fieldAffixOverrides: fieldAffixesByKey[key],
                     applyAffixes: true,
@@ -543,6 +548,7 @@ enum TemplatePreviewEvaluator {
                     replaceMissingVoiceMemoTranscriptWithEmpty: true,
                     gpsPlace: gpsPlace,
                     sportsNumber: sportsNumber,
+                    sportsMatch: sample.sportsMatch,
                     globalAffixes: [],
                     fieldAffixOverrides: nil,
                     applyAffixes: false,

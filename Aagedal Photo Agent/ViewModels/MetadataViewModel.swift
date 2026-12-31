@@ -4369,7 +4369,7 @@ final class MetadataViewModel {
         )
     }
 
-    private static let variablePattern = /(?:\{(date|date:[^{}]+|dateCreated|dateCreated:[^{}]+|dateCaptured|dateCaptured:[^{}]+|filename|initials|persons:titleFirst|persons:titleAfter|persons:title|persons|keywords|voiceMemoTranscript|number|gps|gps:city|gps:country|latitude|longitude|field:[^{}]+|seq|seq:\d+)\}|\(number\))/
+    private static let variablePattern = /(?:\{(date|date:[^{}]+|dateCreated|dateCreated:[^{}]+|dateCaptured|dateCaptured:[^{}]+|filename|initials|persons:titleFirst|persons:titleAfter|persons:title|persons|keywords|voiceMemoTranscript|number|team1|team2|match|teamCategory|teamCategory:[A-Za-z]{2,3}(?:[-_][A-Za-z]{2,4})?|gps|gps:city|gps:country|latitude|longitude|field:[^{}]+|seq|seq:\d+)\}|\(number\))/
 
     /// Checks whether any text field, keyword, or person in editingMetadata contains variable placeholders.
     var hasVariables: Bool {
@@ -7522,6 +7522,9 @@ final class MetadataViewModel {
         let upstreamNeedsNumber = upstreamProv.map {
             VariableSpanResolver.containsSportsNumberToken(in: nil, provenance: $0)
         } ?? false
+        let upstreamNeedsMatch = upstreamProv.map {
+            VariableSpanResolver.containsSportsMatchToken(in: nil, provenance: $0)
+        } ?? false
         let upstreamNeedsVoiceMemo = upstreamProv.map {
             VariableSpanResolver.containsVoiceMemoTranscriptToken(in: nil, provenance: $0)
         } ?? false
@@ -7552,6 +7555,16 @@ final class MetadataViewModel {
                     )
                 } else {
                     sportsNumber = ""
+                }
+            }
+
+            var sportsMatch: SportsMatchVariables? = nil
+            if SportsMatchVariables.isMatchToken(targetSpan.variableToken) || upstreamNeedsMatch {
+                let roster = await MatchRosterService.shared.load(
+                    for: imageURL.deletingLastPathComponent(), requestID: UUID()
+                )
+                if case .loaded(let rosterSnapshot) = roster {
+                    sportsMatch = SportsMatchVariables(roster: rosterSnapshot.roster)
                 }
             }
 
@@ -7587,6 +7600,7 @@ final class MetadataViewModel {
                     replaceMissingVoiceMemoTranscriptWithEmpty: true,
                     gpsPlace: gpsPlace,
                     sportsNumber: sportsNumber,
+                    sportsMatch: sportsMatch,
                     globalAffixes: upstreamApplyAffixes ? options.globalAffixes : [],
                     fieldAffixOverrides: nil,
                     applyAffixes: upstreamApplyAffixes,
@@ -7615,6 +7629,7 @@ final class MetadataViewModel {
                 replaceMissingVoiceMemoTranscriptWithEmpty: true,
                 gpsPlace: gpsPlace,
                 sportsNumber: sportsNumber,
+                sportsMatch: sportsMatch,
                 globalAffixes: applyAffixes ? options.globalAffixes : [],
                 fieldAffixOverrides: nil,
                 applyAffixes: applyAffixes,

@@ -444,6 +444,7 @@ nonisolated enum MetadataTemplatePlaceholderDetector {
         let range = NSRange(value.startIndex..<value.endIndex, in: value)
         return expression.firstMatch(in: value, range: range) != nil
             || extendedPlaceholderExpression.firstMatch(in: value, range: range) != nil
+            || SportsMatchVariables.containsToken(in: value)
     }
 
     private static let anyToken = try! NSRegularExpression(pattern: #"\{[^{}\s]*\}"#)
@@ -458,7 +459,8 @@ nonisolated enum MetadataTemplatePlaceholderDetector {
         return anyToken.matches(in: value, range: range).compactMap { match in
             guard let tokenRange = Range(match.range, in: value) else { return nil }
             let token = String(value[tokenRange])
-            guard !additionalVariableTokens.contains(token) else { return nil }
+            guard !additionalVariableTokens.contains(token),
+                  !SportsMatchVariables.isMatchToken(token) else { return nil }
             let tokenNSRange = NSRange(token.startIndex..<token.endIndex, in: token)
             if let full = expression.firstMatch(in: token, range: tokenNSRange), full.range == tokenNSRange {
                 return nil

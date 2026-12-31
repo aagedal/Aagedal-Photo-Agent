@@ -148,6 +148,43 @@ nonisolated struct MCPTeamLibrary: Sendable {
         .object(["type": .string("string"), "enum": .array(TeamSport.allCases.map { .string($0.rawValue) })])
     }
 
+    /// Wire value for a team without a category.
+    static let unspecifiedCategory = "unspecified"
+
+    private static var categoryValues: [MCPJSONValue] {
+        TeamCategory.allCases.map { .string($0.rawValue) } + [.string(unspecifiedCategory)]
+    }
+
+    private static var categorySchema: MCPJSONValue {
+        .object([
+            "type": .string("string"),
+            "enum": .array(categoryValues),
+            "description": .string("Optional gender category: women, men, mixed or unspecified (the default). Keep it out of the team name: use name \"Norway\" with category \"women\", not \"Norway (Women)\"."),
+        ])
+    }
+
+    private static var nullableCategorySchema: MCPJSONValue {
+        .object([
+            "type": .array([.string("string"), .string("null")]),
+            "enum": .array(categoryValues + [.null]),
+            "description": .string("Gender category: women, men or mixed. unspecified (or null) clears it; omit it to leave the category unchanged. Keep it out of the team name."),
+        ])
+    }
+
+    /// Parses a category argument. `"unspecified"` means no category; JSON null is accepted only
+    /// where the caller allows it (update).
+    private static func parseCategory(_ value: MCPJSONValue) throws -> TeamCategory? {
+        guard let string = value.stringValue else { throw Failure.invalidArguments }
+        if string == unspecifiedCategory { return nil }
+        guard let category = TeamCategory(rawValue: string) else { throw Failure.invalidArguments }
+        return category
+    }
+
+    /// The category as returned by the read tools.
+    static func categoryJSON(_ category: TeamCategory?) -> MCPJSONValue {
+        .string(category?.rawValue ?? unspecifiedCategory)
+    }
+
     private static var rosterArraySchema: MCPJSONValue {
         .object([
             "type": .string("array"), "maxItems": .integer(1_000),
@@ -187,6 +224,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             "teamID": .object(["type": .string("string"), "format": .string("uuid"), "description": .string("Client-generated UUID; reuse the same ID and content when retrying.")]),
             "name": nameSchema,
             "sport": sportSchema,
+            "category": categorySchema,
             "primaryColor": colorSchema,
             "secondaryColor": colorSchema,
             "goalkeeperColor": colorSchema,
@@ -215,6 +253,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             "expectedRevision": .object(["type": .string("string"), "description": .string("Optional sha256 revision from list_teams or get_team to guard against concurrent edits.")]),
             "name": nameSchema,
             "sport": sportSchema,
+            "category": nullableCategorySchema,
             "primaryColor": colorSchema,
             "secondaryColor": nullableColorSchema,
             "goalkeeperColor": nullableColorSchema,
@@ -361,6 +400,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             secondaryColor: arguments["secondaryColor"].map { try parseColor($0) },
             goalkeeperColor: arguments["goalkeeperColor"].map { try parseColor($0) },
             sport: sport,
+            category: try arguments["category"].flatMap { try parseCategory($0) },
             roster: roster,
             staff: arguments["staff"].map { value in
                 try parseStaffRows(value).map {
@@ -472,6 +512,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
                   let bytes = try handle.read(upToCount: 2_097_153), bytes.count <= 2_097_152,
                   let saved = try? JSONDecoder().decode(Team.self, from: bytes) else { throw Failure.storageUnavailable }
             guard saved.id == team.id, saved.name == team.name, saved.sport == team.sport,
+                  saved.category == team.category,
                   saved.primaryColor == team.primaryColor, saved.secondaryColor == team.secondaryColor,
                   saved.goalkeeperColor == team.goalkeeperColor,
                   saved.roster.sorted(by: { $0.number < $1.number }).map({ "\($0.number):\($0.playerName)" }) == team.roster.map({ "\($0.number):\($0.playerName)" }),
@@ -508,6 +549,8 @@ nonisolated struct MCPTeamLibrary: Sendable {
         let expectedRevision: String?
         let name: String?
         let sport: TeamSport?
+        /// nil leaves the category alone; `.some(nil)` clears it.
+        let category: TeamCategory??
         let primaryColor: TeamKitColor?
         let secondaryColor: OptionalColorPatch
         let goalkeeperColor: OptionalColorPatch
@@ -555,6 +598,10 @@ nonisolated struct MCPTeamLibrary: Sendable {
             sport = parsed
         } else {
             sport = nil
+        }
+        let category: TeamCategory?? = try arguments["category"].map { raw in
+            if case .null = raw { return nil }
+            return try parseCategory(raw)
         }
         let primaryColor = try arguments["primaryColor"].map { try parseColor($0) }
 
@@ -607,7 +654,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             return Set(try items.map { staffKey(try parseName($0)) })
         }
 
-        let hasAnyChange = name != nil || sport != nil || primaryColor != nil
+        let hasAnyChange = name != nil || sport != nil || category != nil || primaryColor != nil
             || !{ if case .unchanged = secondaryColor { true } else { false } }()
             || !{ if case .unchanged = goalkeeperColor { true } else { false } }()
             || emblem != nil
@@ -620,6 +667,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             expectedRevision: expectedRevision,
             name: name,
             sport: sport,
+            category: category,
             primaryColor: primaryColor,
             secondaryColor: secondaryColor,
             goalkeeperColor: goalkeeperColor,
@@ -760,6 +808,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             secondaryColor: updatedSecondary,
             goalkeeperColor: updatedGoalkeeper,
             sport: patch.sport ?? existing.effectiveSport,
+            category: patch.category ?? existing.category,
             taggingKey: existing.effectiveTaggingKey,
             roster: finalRoster,
             staff: finalStaff,
@@ -878,6 +927,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             "teamID": .string(outcome.team.id.uuidString.lowercased()),
             "name": .string(outcome.team.name),
             "sport": .string(outcome.team.effectiveSport.rawValue),
+            "category": Self.categoryJSON(outcome.team.category),
             "playerCount": .integer(Int64(outcome.team.roster.count)),
             "staffCount": .integer(Int64(outcome.team.effectiveStaff.count)),
             "updated": .bool(true),
@@ -1066,6 +1116,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
         ]
         if let secondary = team.secondaryColor { object["secondaryColor"] = colorJSON(secondary) }
         if let goalkeeper = team.goalkeeperColor { object["goalkeeperColor"] = colorJSON(goalkeeper) }
+        object["category"] = Self.categoryJSON(team.category)
         return .object(object)
     }
 
@@ -1093,6 +1144,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
         ]
         if let secondary = team.secondaryColor { object["secondaryColor"] = colorJSON(secondary) }
         if let goalkeeper = team.goalkeeperColor { object["goalkeeperColor"] = colorJSON(goalkeeper) }
+        object["category"] = Self.categoryJSON(team.category)
         if let emblem = team.emblem { object["emblem"] = emblemJSON(emblem) }
         return object
     }
@@ -1102,6 +1154,7 @@ nonisolated struct MCPTeamLibrary: Sendable {
             "teamID": .string(team.id.uuidString.lowercased()),
             "name": .string(team.name),
             "sport": .string(team.effectiveSport.rawValue),
+            "category": Self.categoryJSON(team.category),
             "playerCount": .integer(Int64(team.roster.count)),
             "staffCount": .integer(Int64(team.effectiveStaff.count)),
             "created": .bool(created),
@@ -1179,7 +1232,9 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
             team.secondaryColor.map { "\($0.r),\($0.g),\($0.b)" } ?? "",
             team.goalkeeperColor.map { "\($0.r),\($0.g),\($0.b)" } ?? "",
             team.roster.sorted { $0.number < $1.number }.map { "\($0.number):\($0.playerName)" }.joined(separator: "|"),
-        ] + (staff.isEmpty ? [] : [staff])).joined(separator: "\n")
+        ] + (staff.isEmpty ? [] : [staff])
+          // Appended only when set, so proposals queued before categories existed keep their IDs.
+          + (team.category.map { ["category:\($0.rawValue)"] } ?? [])).joined(separator: "\n")
     }
 
     func acceptedUpdateResult(
@@ -1329,6 +1384,7 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
                 secondaryColor: team.secondaryColor,
                 goalkeeperColor: team.goalkeeperColor,
                 sport: team.effectiveSport,
+                category: team.category,
                 taggingKey: team.effectiveTaggingKey,
                 roster: team.roster.map { RosterPlayer(id: $0.id, number: $0.number, playerName: $0.playerName, knownPersonID: nil) },
                 staff: team.staff,

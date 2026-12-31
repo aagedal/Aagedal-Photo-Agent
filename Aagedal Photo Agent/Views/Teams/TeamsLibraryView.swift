@@ -384,6 +384,7 @@ struct TeamsLibraryContent: View {
                 HStack(spacing: 5) {
                     Text(team.name.isEmpty ? String(localized: "Untitled Team") : team.name)
                         .lineLimit(1)
+                    TeamCategoryBadge(category: team.category)
                     if let key = team.effectiveTaggingKey {
                         Text("@\(key)")
                             .font(.system(.caption2, design: .monospaced).weight(.semibold))
@@ -501,6 +502,7 @@ private struct TeamEditorView: View {
         let id: UUID
         let name: String
         let sport: TeamSport
+        let category: TeamCategory?
         let taggingKey: String?
         let primary: TeamKitColor
         let secondary: TeamKitColor?
@@ -522,6 +524,7 @@ private struct TeamEditorView: View {
     @State private var createdAt: Date
     @State private var name: String
     @State private var sport: TeamSport
+    @State private var category: TeamCategory?
     @State private var taggingKey: String
     @State private var primary: Color
     @State private var hasSecondary: Bool
@@ -570,6 +573,7 @@ private struct TeamEditorView: View {
         _createdAt = State(initialValue: team.createdAt)
         _name = State(initialValue: team.name)
         _sport = State(initialValue: initialSport)
+        _category = State(initialValue: team.category)
         _taggingKey = State(initialValue: initialTaggingKey)
         _primary = State(initialValue: initialPrimary)
         _hasSecondary = State(initialValue: initialHasSecondary)
@@ -585,6 +589,7 @@ private struct TeamEditorView: View {
             id: team.id,
             name: team.name,
             sport: initialSport,
+            category: team.category,
             taggingKey: Team.sanitizedTaggingKey(initialTaggingKey),
             primary: initialPrimary.teamKitColor,
             secondary: initialHasSecondary ? initialSecondary.teamKitColor : nil,
@@ -607,6 +612,24 @@ private struct TeamEditorView: View {
                 Picker("Sport", selection: $sport) {
                     ForEach(TeamSport.allCases, id: \.self) { sport in
                         Label(sport.displayName, systemImage: sport.symbolName).tag(sport)
+                    }
+                }
+                Picker("Category", selection: $category) {
+                    Text("Unspecified", comment: "Team category: not set").tag(TeamCategory?.none)
+                    ForEach(TeamCategory.allCases, id: \.self) { category in
+                        Label(category.displayName, systemImage: category.symbolName).tag(TeamCategory?.some(category))
+                    }
+                }
+                .help("Women, men or mixed. Captions can write it with {teamCategory}, so keep it out of the team name.")
+                if let category, let split = TeamCategory.splitTrailingCategory(from: name), split.category == category {
+                    HStack(spacing: 6) {
+                        Image(systemName: "lightbulb")
+                            .foregroundStyle(.secondary)
+                        Text("The name still says the category.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("Rename to “\(split.name)”") { name = split.name }
+                            .controlSize(.small)
                     }
                 }
                 HStack(spacing: 8) {
@@ -727,6 +750,7 @@ private struct TeamEditorView: View {
         }
         .onChange(of: name) { markDirtyAndScheduleSave() }
         .onChange(of: sport) { markDirtyAndScheduleSave() }
+        .onChange(of: category) { markDirtyAndScheduleSave() }
         .onChange(of: taggingKey) { markDirtyAndScheduleSave() }
         .onChange(of: primary) { markDirtyAndScheduleSave() }
         .onChange(of: hasSecondary) { markDirtyAndScheduleSave() }
@@ -971,6 +995,7 @@ private struct TeamEditorView: View {
             id: loadedTeamID,
             name: name,
             sport: sport,
+            category: category,
             taggingKey: Team.sanitizedTaggingKey(taggingKey),
             primary: primary.teamKitColor,
             secondary: hasSecondary ? secondary.teamKitColor : nil,
@@ -1058,6 +1083,7 @@ private struct TeamEditorView: View {
         let persistedMatches = current.id == updatedTeam.id
             && current.name == updatedTeam.name
             && current.effectiveSport == updatedTeam.effectiveSport
+            && current.category == updatedTeam.category
             && current.effectiveTaggingKey == updatedTeam.effectiveTaggingKey
             && sameColor(current.primaryColor, updatedTeam.primaryColor)
             && sameColor(current.secondaryColor, updatedTeam.secondaryColor)
@@ -1091,6 +1117,7 @@ private struct TeamEditorView: View {
         createdAt = nextTeam.createdAt
         name = nextTeam.name
         sport = nextSport
+        category = nextTeam.category
         taggingKey = nextTaggingKey
         primary = nextPrimary
         hasSecondary = nextHasSecondary
@@ -1105,6 +1132,7 @@ private struct TeamEditorView: View {
             id: nextTeam.id,
             name: nextTeam.name,
             sport: nextSport,
+            category: nextTeam.category,
             taggingKey: Team.sanitizedTaggingKey(nextTaggingKey),
             primary: nextPrimary.teamKitColor,
             secondary: nextHasSecondary ? nextSecondary.teamKitColor : nil,
@@ -1193,6 +1221,7 @@ private struct TeamEditorView: View {
             secondaryColor: hasSecondary ? secondary.teamKitColor : nil,
             goalkeeperColor: hasGoalkeeper ? goalkeeper.teamKitColor : nil,
             sport: sport,
+            category: category,
             taggingKey: Team.sanitizedTaggingKey(taggingKey),
             roster: cleaned,
             staff: staff.filter { !$0.trimmedName.isEmpty },

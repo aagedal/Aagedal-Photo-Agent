@@ -239,6 +239,14 @@ struct VariableAffixRulesEditor: View {
         onChanged?()
     }
 
+    private static var sampleTeam1: String {
+        String(localized: "Norway", comment: "Example value shown in the conditional prefix/suffix preview")
+    }
+
+    private static var sampleTeam2: String {
+        String(localized: "Denmark", comment: "Example value shown in the conditional prefix/suffix preview")
+    }
+
     private static func sampleValue(for token: String) -> String {
         switch VariableAffixRule.canonicalToken(token) {
         case "{persons}": return "Ada Nilsen"
@@ -250,6 +258,10 @@ struct VariableAffixRulesEditor: View {
         case "{field:event}": return String(localized: "Press Conference", comment: "Example value shown in the conditional prefix/suffix preview")
         case "{voiceMemoTranscript}": return String(localized: "Mayor opens the new library.", comment: "Example value shown in the conditional prefix/suffix preview")
         case "(number)": return "9"
+        case SportsMatchVariables.team1Token: return sampleTeam1
+        case SportsMatchVariables.team2Token: return sampleTeam2
+        case SportsMatchVariables.matchToken: return "\(sampleTeam1) – \(sampleTeam2)"
+        case SportsMatchVariables.categoryToken: return TeamCategory.women.metadataWord(languageCode: nil)
         case "{keywords}": return String(localized: "news, politics", comment: "Example value shown in the conditional prefix/suffix preview")
         case "{filename}": return "IMG_4023"
         default: return String(localized: "Value", comment: "Example value shown in the conditional prefix/suffix preview")

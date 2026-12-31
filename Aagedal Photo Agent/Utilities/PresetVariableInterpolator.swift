@@ -32,6 +32,14 @@ nonisolated struct PresetVariableInterpolator: Sendable {
         }
     }
 
+    /// Resolves the match variables (`{team1}`, `{team2}`, `{match}`, `{teamCategory}`,
+    /// `{teamCategory:LANG}`) from the folder's match setup, like the number token above.
+    func resolvingSportsMatchVariables(in metadata: IPTCMetadata, values: SportsMatchVariables) -> IPTCMetadata {
+        mapStringFields(in: metadata) { value in
+            value.map { values.resolving(in: $0) }
+        }
+    }
+
     /// Resolves the two place-name variables with one reverse-geocode lookup, then returns a
     /// metadata copy that can continue through the normal synchronous variable interpolator.
     /// On lookup failure the tokens are deliberately preserved so processing can be retried.

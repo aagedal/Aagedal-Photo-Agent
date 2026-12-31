@@ -14,6 +14,9 @@ nonisolated struct VariableSpanResolutionContext: Sendable {
     var gpsPlace: (city: String, country: String)? = nil
     /// Confirmed sports jersey/bib number for `(number)` / `{number}`.
     var sportsNumber: String? = nil
+    /// Team names and category from the folder's match setup for `{team1}`, `{team2}`, `{match}`
+    /// and `{teamCategory…}`. `nil` means not looked up: existing spans keep their value.
+    var sportsMatch: SportsMatchVariables? = nil
     /// Global conditional prefix/suffix rules from Settings (applied only to Description & Extended Description).
     var globalAffixes: [VariableAffixRule] = []
     /// Optional per-template field overrides for conditional prefix/suffix.
@@ -41,7 +44,7 @@ nonisolated struct VariableSpanResolver: Sendable {
 
     /// Matches every supported variable token in one pass.
     private static func makeTokenPattern() -> Regex<(Substring, Substring?)> {
-        /(?:\{(date|date:[^{}]+|dateCreated|dateCreated:[^{}]+|dateCaptured|dateCaptured:[^{}]+|filename|initials|persons:titleFirst|persons:titleAfter|persons:title|persons|keywords|voiceMemoTranscript|number|gps|gps:city|gps:country|latitude|longitude|field:[^{}]+|seq|seq:\d+)\}|\(number\))/
+        /(?:\{(date|date:[^{}]+|dateCreated|dateCreated:[^{}]+|dateCaptured|dateCaptured:[^{}]+|filename|initials|persons:titleFirst|persons:titleAfter|persons:title|persons|keywords|voiceMemoTranscript|number|team1|team2|match|teamCategory|teamCategory:[A-Za-z]{2,3}(?:[-_][A-Za-z]{2,4})?|gps|gps:city|gps:country|latitude|longitude|field:[^{}]+|seq|seq:\d+)\}|\(number\))/
     }
 
     private let interpolator = PresetVariableInterpolator()
@@ -235,6 +238,15 @@ nonisolated struct VariableSpanResolver: Sendable {
                 : .stale(newRawValue: sportsNumber, newRenderedText: newRendered)
         }
 
+        // Match variables need the folder's match setup; without it a span keeps its value.
+        if SportsMatchVariables.isMatchToken(token) {
+            let value = context.sportsMatch?.value(for: token) ?? span.resolvedValue
+            let newRendered = value.isEmpty ? "" : "\(affix.prefix)\(value)\(affix.suffix)"
+            return renderedMatchesExistingSpan(newRawValue: value, newRendered: newRendered, span: span, affix: affix)
+                ? .fresh
+                : .stale(newRawValue: value, newRenderedText: newRendered)
+        }
+
         var syncContext = context
         syncContext.replaceMissingVoiceMemoTranscriptWithEmpty = true
         let resolved = resolveToken(token, context: syncContext)
@@ -297,6 +309,10 @@ nonisolated struct VariableSpanResolver: Sendable {
             return true
         }
         return false
+    }
+
+    static func containsSportsMatchToken(in text: String?, provenance: FieldVariableProvenance?) -> Bool {
+        SportsMatchVariables.containsToken(in: text) || provenance?.containsSportsMatchSpan == true
     }
 
     static func containsVoiceMemoTranscriptToken(in text: String?, provenance: FieldVariableProvenance?) -> Bool {
@@ -447,6 +463,14 @@ nonisolated struct VariableSpanResolver: Sendable {
                 keepLiteral: false,
                 sourceCoordinate: nil
             )
+        }
+
+        if SportsMatchVariables.isMatchToken(token) {
+            guard let match = context.sportsMatch else {
+                // Not looked up (live editor paths): keep the token rather than writing "".
+                return TokenResolution(value: "", keepLiteral: true, sourceCoordinate: nil)
+            }
+            return TokenResolution(value: match.value(for: token) ?? "", keepLiteral: false, sourceCoordinate: nil)
         }
 
         if token == Self.voiceMemoTranscriptToken {

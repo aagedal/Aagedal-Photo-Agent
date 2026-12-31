@@ -3277,6 +3277,17 @@ struct ContentView: View {
         if mainViewMode == .faceManagement {
             ToolbarSpacer(.flexible, placement: .automatic)
 
+            // The group sort and sharpness filter belong to the people lenses' groups.
+            if faceRecognitionViewModel.activeLens.isPeopleLens {
+                ToolbarItemGroup(placement: .automatic) {
+                    FaceSharpnessToolbarControl(viewModel: faceRecognitionViewModel)
+                }
+
+                ToolbarItemGroup(placement: .automatic) {
+                    FaceGroupSortMenu(viewModel: faceRecognitionViewModel)
+                }
+            }
+
             ToolbarItemGroup(placement: .automatic) {
                 compactFilterControls
             }

@@ -768,6 +768,84 @@ struct MCPServerCoreTests {
         #expect(replaced.player(forNumber: 2)?.knownPersonID == secondLinkedID)
     }
 
+    @Test("MCP team tools create, read, update, keep and clear the team category, and reject unknown values")
+    func teamCategoryRoundTrip() throws {
+        let root = try temporaryTeamFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = store()
+        var config = MCPAuthorizationConfiguration()
+        config.isEnabled = true
+        config.allowsTeamCreation = true
+        try store.save(config)
+        let library = MCPTeamLibrary(authorizationStore: store, resolveDirectory: { root })
+        let tools = MCPFoundationTools(authorizationStore: store, teamLibrary: library)
+        let teamID = UUID()
+        let file = root.appendingPathComponent("\(teamID.uuidString).json")
+        func saved() throws -> Team { try JSONDecoder().decode(Team.self, from: Data(contentsOf: file)) }
+
+        // The schemas offer the category on both write tools.
+        #expect(MCPTeamLibrary.properties["category"] != nil)
+        #expect(MCPTeamLibrary.updateProperties["category"] != nil)
+
+        // Create with a category.
+        var arguments = teamArguments(id: teamID)
+        arguments["category"] = .string("women")
+        let created = tools.callTool(name: "create_team", arguments: arguments)
+        #expect(created.objectValue?["isError"] == .bool(false))
+        #expect(created.objectValue?["structuredContent"]?.objectValue?["category"] == .string("women"))
+        #expect(try saved().category == .women)
+        // A retry with the same content is idempotent; a different category is a different team.
+        #expect(try library.create(arguments: arguments)["created"] == .bool(false))
+        var otherCategory = arguments
+        otherCategory["category"] = .string("men")
+        #expect(throws: MCPTeamLibrary.Failure.teamAlreadyExists) { try library.create(arguments: otherCategory) }
+
+        // Read tools return it.
+        let listed = tools.callTool(name: "list_teams", arguments: [:])
+        let listedTeam = try #require(listed.objectValue?["structuredContent"]?.objectValue?["teams"]?.arrayValue?.first)
+        #expect(listedTeam.objectValue?["category"] == .string("women"))
+        let fetched = tools.callTool(name: "get_team", arguments: ["teamID": .string(teamID.uuidString)])
+        #expect(fetched.objectValue?["structuredContent"]?.objectValue?["category"] == .string("women"))
+
+        // Updating something else leaves the category alone.
+        _ = try library.update(arguments: ["teamID": .string(teamID.uuidString), "name": .string("Norway")])
+        #expect(try saved().name == "Norway")
+        #expect(try saved().category == .women)
+
+        // Update the category.
+        let updated = tools.callTool(name: "update_team", arguments: [
+            "teamID": .string(teamID.uuidString), "category": .string("mixed"),
+        ])
+        #expect(updated.objectValue?["isError"] == .bool(false))
+        #expect(updated.objectValue?["structuredContent"]?.objectValue?["category"] == .string("mixed"))
+        #expect(try saved().category == .mixed)
+
+        // Clear it, with "unspecified" and with null.
+        _ = try library.update(arguments: ["teamID": .string(teamID.uuidString), "category": .string("unspecified")])
+        #expect(try saved().category == nil)
+        let readBack = tools.callTool(name: "get_team", arguments: ["teamID": .string(teamID.uuidString)])
+        #expect(readBack.objectValue?["structuredContent"]?.objectValue?["category"] == .string("unspecified"))
+        _ = try library.update(arguments: ["teamID": .string(teamID.uuidString), "category": .string("men")])
+        #expect(try saved().category == .men)
+        _ = try library.update(arguments: ["teamID": .string(teamID.uuidString), "category": .null])
+        #expect(try saved().category == nil)
+
+        // Unknown values are rejected on both tools, and nothing changes.
+        let before = try Data(contentsOf: file)
+        #expect(throws: MCPTeamLibrary.Failure.invalidArguments) {
+            try library.update(arguments: ["teamID": .string(teamID.uuidString), "category": .string("Kvinner")])
+        }
+        #expect(throws: MCPTeamLibrary.Failure.invalidArguments) {
+            try library.update(arguments: ["teamID": .string(teamID.uuidString), "category": .integer(1)])
+        }
+        var invalidCreate = teamArguments()
+        invalidCreate["category"] = .string("ladies")
+        #expect(throws: MCPTeamLibrary.Failure.invalidArguments) { try library.create(arguments: invalidCreate) }
+        invalidCreate["category"] = .null
+        #expect(throws: MCPTeamLibrary.Failure.invalidArguments) { try library.create(arguments: invalidCreate) }
+        #expect(try Data(contentsOf: file) == before)
+    }
+
     @Test("MCP update_team queues iCloud updates for in-app review and preserves linked faces on approval")
     @MainActor
     func cloudTeamUpdateReviewFlow() async throws {

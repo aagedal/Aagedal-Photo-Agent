@@ -150,6 +150,9 @@ nonisolated enum MatchTeamFilter {
 struct MatchSetupView: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let folderURL: URL?
+    /// Opens on this mode instead of the saved one, e.g. `.event` from the match row's
+    /// "Start list for athletes…" entry.
+    var initialMode: MatchMode? = nil
 
     @State private var store = RosterStore.shared
     @State private var mode: MatchMode = .team
@@ -501,7 +504,7 @@ struct MatchSetupView: View {
             guard let folderURL else { return }
             let roster = await viewModel.loadMatchRoster(for: folderURL)
             guard !Task.isCancelled else { return }
-            mode = roster?.effectiveMode ?? .team
+            mode = initialMode ?? roster?.effectiveMode ?? .team
             let validIDs = Set(store.allTeams().map(\.id))
             homeID = roster?.homeTeamID.flatMap { validIDs.contains($0) ? $0 : nil }
             awayID = roster?.awayTeamID.flatMap { validIDs.contains($0) ? $0 : nil }
@@ -519,6 +522,10 @@ struct MatchSetupView: View {
             // creator immediately so the user doesn't face empty dropdowns.
             if store.allTeams().isEmpty && activeCreationSlot == nil {
                 startInlineCreation(for: mode == .team ? .home : .event)
+            } else if initialMode == .event, eventID == nil, activeCreationSlot == nil,
+                      !store.allTeams().contains(where: { !$0.effectiveSport.isTeamSport }) {
+                // Asked for a start list and there is none yet: open the creator for one.
+                startInlineCreation(for: .event)
             }
         }
         .task(id: matchup) {

@@ -1774,3 +1774,252 @@ struct JerseyConfirmGroupingTests {
         #expect(model.confirmedPlayerCards.map(\.name) == ["Ida"])
     }
 }
+
+// MARK: - Team category, match row quick pick and match variables
+
+@Suite struct TeamCategoryTests {
+    @Test("Team files written before categories decode with no category")
+    func legacyTeamDecodesWithoutCategory() throws {
+        let legacy = """
+        {"id":"\(UUID().uuidString)","name":"Norge (Kvinner)","primaryColor":{"r":0.8,"g":0.1,"b":0.1},
+         "sport":"handball","roster":[{"id":"\(UUID().uuidString)","number":7,"playerName":"Ada"}],
+         "createdAt":0,"updatedAt":0}
+        """
+        let team = try JSONDecoder().decode(Team.self, from: Data(legacy.utf8))
+        #expect(team.category == nil)
+        // Names are never migrated automatically.
+        #expect(team.name == "Norge (Kvinner)")
+        #expect(team.effectiveSport == .handball)
+    }
+
+    @Test("The category round-trips through JSON and the sharing bundle")
+    func categoryRoundTrips() throws {
+        for category in TeamCategory.allCases {
+            let team = Team(name: "Norge", primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball, category: category)
+            let decoded = try JSONDecoder().decode(Team.self, from: JSONEncoder().encode(team))
+            #expect(decoded.category == category)
+            #expect(TeamLibraryBundle.sanitizedForSharing(team).category == category)
+            let bundle = try TeamLibraryBundle.exportData(for: [team])
+            #expect(try TeamLibraryBundle.decodeTeams(from: bundle).first?.category == category)
+        }
+        let unset = Team(name: "Norge", primaryColor: TeamKitColor(r: 1, g: 0, b: 0))
+        let json = String(decoding: try JSONEncoder().encode(unset), as: UTF8.self)
+        #expect(!json.contains("category"))
+    }
+
+    @Test("Importing an older bundle keeps a local category, and women's and men's teams stay apart")
+    func importKeepsCategory() {
+        let local = Team(name: "Norge", primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball, category: .women)
+        let incoming = Team(name: "Norge", primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball)
+        let merged = TeamLibraryBundle.prepareImport(
+            [incoming], existing: [local], strategy: .updateExistingPreservingFaces
+        )
+        #expect(merged.first?.id == local.id)
+        #expect(merged.first?.category == .women)
+
+        let men = Team(name: "Norge", primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball, category: .men)
+        #expect(TeamLibraryBundle.matchingExistingTeam(for: men, in: [local]) == nil)
+    }
+
+    @Test("A trailing category in a team name is recognised, other names are left alone")
+    func splitsTrailingCategory() {
+        #expect(TeamCategory.splitTrailingCategory(from: "Norge (Kvinner)")?.name == "Norge")
+        #expect(TeamCategory.splitTrailingCategory(from: "Norge (Kvinner)")?.category == .women)
+        #expect(TeamCategory.splitTrailingCategory(from: "Montenegro (Women) ")?.category == .women)
+        #expect(TeamCategory.splitTrailingCategory(from: "Brann Herrer")?.name == "Brann")
+        #expect(TeamCategory.splitTrailingCategory(from: "Brann Herrer")?.category == .men)
+        #expect(TeamCategory.splitTrailingCategory(from: "Norway Men")?.category == .men)
+        #expect(TeamCategory.splitTrailingCategory(from: "Norway Women")?.category == .women)
+        #expect(TeamCategory.splitTrailingCategory(from: "Manchester United") == nil)
+        #expect(TeamCategory.splitTrailingCategory(from: "Yemen") == nil)
+        #expect(TeamCategory.splitTrailingCategory(from: "(Women)") == nil)
+    }
+
+    @Test("Category words follow the language chosen in the template, falling back to English")
+    func categoryMetadataWords() {
+        #expect(TeamCategory.women.metadataWord(languageCode: nil) == "women")
+        #expect(TeamCategory.women.metadataWord(languageCode: "nb") == "kvinner")
+        #expect(TeamCategory.men.metadataWord(languageCode: "no") == "menn")
+        #expect(TeamCategory.men.metadataWord(languageCode: "nb-NO") == "menn")
+        #expect(TeamCategory.women.metadataWord(languageCode: "de") == "Frauen")
+        #expect(TeamCategory.mixed.metadataWord(languageCode: "fr") == "mixte")
+        #expect(TeamCategory.women.metadataWord(languageCode: "xx") == "women")
+    }
+}
+
+@Suite struct MatchTeamQuickPickTests {
+    private let folder = URL(fileURLWithPath: "/tmp/match")
+    private func team(_ name: String, _ sport: TeamSport?, _ category: TeamCategory? = nil) -> Team {
+        Team(name: name, primaryColor: TeamKitColor(r: 0.2, g: 0.4, b: 0.9), sport: sport, category: category)
+    }
+
+    @Test("Team 2 shows for team sports and legacy teams, not for individual events")
+    func secondTeamFollowsSport() {
+        for sport in [TeamSport.football, .handball, .basketball, .iceHockey, .volleyball, .rugby, .americanFootball, .other] {
+            #expect(sport.isTeamSport)
+            let roster = MatchRoster(folderURL: folder, homeTeamSnapshot: team("A", sport), mode: .team)
+            #expect(MatchTeamQuickPick.showsSecondTeam(roster))
+        }
+        #expect(MatchTeamQuickPick.showsSecondTeam(MatchRoster(folderURL: folder, homeTeamSnapshot: team("A", nil))))
+        for sport in [TeamSport.athletics, .cycling] {
+            #expect(!sport.isTeamSport)
+            let roster = MatchRoster(folderURL: folder, homeTeamSnapshot: team("Start list", sport), mode: .team)
+            #expect(!MatchTeamQuickPick.showsSecondTeam(roster))
+        }
+        #expect(!MatchTeamQuickPick.showsSecondTeam(nil))
+        #expect(!MatchTeamQuickPick.showsSecondTeam(MatchRoster(folderURL: folder)))
+        #expect(!MatchTeamQuickPick.showsSecondTeam(
+            MatchRoster(folderURL: folder, homeTeamSnapshot: team("Marathon", .athletics), mode: .event)))
+        // An away team already set stays visible.
+        #expect(MatchTeamQuickPick.showsSecondTeam(MatchRoster(folderURL: folder, awayTeamSnapshot: team("B", .football))))
+    }
+
+    @Test("Picks produce the same setup calls as Match Setup")
+    func picksMapToSetupCalls() {
+        let norway = team("Norge", .handball, .women)
+        let montenegro = team("Montenegro", .handball, .women)
+        let brann = team("Brann", .football)
+        let marathon = team("Oslo Marathon", .athletics)
+        let roster = MatchRoster(folderURL: folder, homeTeamID: norway.id, awayTeamID: montenegro.id,
+                                 homeTeamSnapshot: norway, awayTeamSnapshot: montenegro, mode: .team,
+                                 clusterMappingConfirmed: true, clusterFlipped: true)
+
+        // Re-picking the same pairing keeps the shirt-colour swap.
+        #expect(MatchTeamQuickPick.change(picking: norway, for: .team1, in: roster)
+                == .teams(home: norway.id, away: montenegro.id, swapsShirtColors: true))
+        // A different Team 2 starts unswapped.
+        let denmark = team("Danmark", .handball)
+        #expect(MatchTeamQuickPick.change(picking: denmark, for: .team2, in: roster)
+                == .teams(home: norway.id, away: denmark.id, swapsShirtColors: false))
+        // A Team 1 from another sport drops the incompatible opponent.
+        #expect(MatchTeamQuickPick.change(picking: brann, for: .team1, in: roster)
+                == .teams(home: brann.id, away: nil, swapsShirtColors: false))
+        // An individual-sport start list switches to an event.
+        #expect(MatchTeamQuickPick.change(picking: marathon, for: .team1, in: roster) == .eventStartlist(marathon.id))
+        // Clearing.
+        #expect(MatchTeamQuickPick.change(picking: nil, for: .team2, in: roster)
+                == .teams(home: norway.id, away: nil, swapsShirtColors: false))
+        #expect(MatchTeamQuickPick.change(picking: nil, for: .team1, in: roster)
+                == .teams(home: nil, away: montenegro.id, swapsShirtColors: false))
+        // Team 2 can never be Team 1 itself.
+        #expect(MatchTeamQuickPick.change(picking: norway, for: .team2, in: roster)
+                == .teams(home: norway.id, away: nil, swapsShirtColors: false))
+        // From an event, picking a team sport team starts a fresh match.
+        let event = MatchRoster(folderURL: folder, homeTeamID: marathon.id, homeTeamSnapshot: marathon, mode: .event)
+        #expect(MatchTeamQuickPick.change(picking: norway, for: .team1, in: event)
+                == .teams(home: norway.id, away: nil, swapsShirtColors: false))
+    }
+
+    @Test("Candidates: Team 1 lists teams and start lists; Team 2 only compatible opponents")
+    func candidatesFilter() {
+        let norway = team("Norge", .handball, .women)
+        let montenegro = team("Montenegro", .handball)
+        let brann = team("Brann", .football)
+        let marathon = team("Oslo Marathon", .athletics)
+        let library = [norway, montenegro, brann, marathon]
+        let roster = MatchRoster(folderURL: folder, homeTeamID: norway.id, homeTeamSnapshot: norway)
+
+        let first = MatchTeamQuickPick.candidates(for: .team1, library: library, roster: roster, query: "")
+        #expect(Set(first.teams.map(\.id)) == [norway.id, montenegro.id, brann.id])
+        #expect(first.startLists.map(\.id) == [marathon.id])
+        let second = MatchTeamQuickPick.candidates(for: .team2, library: library, roster: roster, query: "")
+        #expect(second.teams.map(\.id) == [montenegro.id])
+        #expect(second.startLists.isEmpty)
+        let searched = MatchTeamQuickPick.candidates(for: .team1, library: library, roster: roster, query: "mon")
+        #expect(searched.teams.map(\.id) == [montenegro.id])
+    }
+
+    @Test("A team created from the search text takes its category from the name or the opponent")
+    func newTeamFromSearchText() throws {
+        let norway = team("Norge", .handball, .women)
+        let roster = MatchRoster(folderURL: folder, homeTeamID: norway.id, homeTeamSnapshot: norway)
+        let typed = try #require(MatchTeamQuickPick.newTeam(named: "Montenegro (Kvinner)", for: .team2, roster: roster))
+        #expect(typed.name == "Montenegro")
+        #expect(typed.category == .women)
+        #expect(typed.sport == .handball)
+        let borrowed = try #require(MatchTeamQuickPick.newTeam(named: "Danmark", for: .team2, roster: roster))
+        #expect(borrowed.name == "Danmark")
+        #expect(borrowed.category == .women)
+        #expect(MatchTeamQuickPick.newTeam(named: "  ", for: .team1, roster: roster) == nil)
+        #expect(MatchTeamQuickPick.hasExactMatch("norge", in: [norway]))
+    }
+}
+
+@Suite struct SportsMatchVariablesTests {
+    private let folder = URL(fileURLWithPath: "/tmp/match")
+    private func roster(category: TeamCategory? = .women) -> MatchRoster {
+        let norway = Team(name: "Norge", primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball, category: category)
+        let montenegro = Team(name: "Montenegro ", primaryColor: TeamKitColor(r: 0, g: 0, b: 1), sport: .handball, category: category)
+        return MatchRoster(folderURL: folder, homeTeamID: norway.id, awayTeamID: montenegro.id,
+                           homeTeamSnapshot: norway, awayTeamSnapshot: montenegro, mode: .team)
+    }
+
+    @Test("Match variables resolve from the folder's match setup")
+    func resolvesFromRoster() {
+        let values = SportsMatchVariables(roster: roster())
+        #expect(values.resolving(in: "{team1}") == "Norge")
+        #expect(values.resolving(in: "{team2}") == "Montenegro")
+        #expect(values.resolving(in: "{match} ({teamCategory:nb})") == "Norge – Montenegro (kvinner)")
+        #expect(values.resolving(in: "{teamCategory}") == "women")
+        #expect(values.resolving(in: "{teamCategory:de} {unknown}") == "Frauen {unknown}")
+
+        let unspecified = SportsMatchVariables(roster: roster(category: nil))
+        #expect(unspecified.resolving(in: "{match}|{teamCategory}") == "Norge – Montenegro|")
+
+        let event = MatchRoster(folderURL: folder,
+                                homeTeamSnapshot: Team(name: "Holmenkollstafetten", primaryColor: TeamKitColor(r: 0, g: 1, b: 0), sport: .athletics, category: .mixed),
+                                mode: .event)
+        let eventValues = SportsMatchVariables(roster: event)
+        #expect(eventValues.match == "Holmenkollstafetten")
+        #expect(eventValues.team2 == "")
+        #expect(eventValues.resolving(in: "{teamCategory:nb}") == "mixed")
+        #expect(SportsMatchVariables(roster: nil).resolving(in: "{match}{team1}") == "")
+    }
+
+    @Test("Match tokens are recognised as variables, not typos")
+    func tokensAreRecognised() {
+        for token in ["{team1}", "{team2}", "{match}", "{teamCategory}", "{teamCategory:nb}", "{teamCategory:nb-NO}"] {
+            #expect(SportsMatchVariables.isMatchToken(token))
+            #expect(MetadataTemplatePlaceholderDetector.containsPlaceholder("Caption \(token)"))
+            #expect(MetadataTemplatePlaceholderDetector.unrecognizedTokens(in: token).isEmpty)
+        }
+        #expect(!SportsMatchVariables.isMatchToken("{team3}"))
+        #expect(!SportsMatchVariables.isMatchToken("{teamCategory:}"))
+    }
+
+    @Test("The span resolver writes match values with provenance, and keeps the token when not looked up")
+    func spanResolver() {
+        let resolver = VariableSpanResolver()
+        var context = VariableSpanResolutionContext()
+        context.applyAffixes = false
+        context.sportsMatch = SportsMatchVariables(roster: roster())
+        let result = resolver.resolveTemplate("{match}, {teamCategory:nb}", context: context)
+        #expect(result.text == "Norge – Montenegro, kvinner")
+        #expect(result.provenance.spans.map(\.variableToken) == ["{match}", "{teamCategory:nb}"])
+
+        var notLookedUp = context
+        notLookedUp.sportsMatch = nil
+        #expect(resolver.resolveTemplate("{team1}", context: notLookedUp).text == "{team1}")
+
+        // A later change of teams makes the span stale only when the setup was looked up.
+        let span = result.provenance.spans[0]
+        var changed = context
+        changed.sportsMatch = SportsMatchVariables(team1: "Norge", team2: "Danmark", category: .women)
+        #expect(resolver.evaluateStaleness(for: span, context: changed).isStale)
+        #expect(!resolver.evaluateStaleness(for: span, context: notLookedUp).isStale)
+    }
+
+    @Test("Metadata-wide interpolation resolves match variables in every text field")
+    func interpolatorResolvesFields() {
+        var metadata = IPTCMetadata()
+        metadata.title = "{match}"
+        metadata.event = "Handball {teamCategory}"
+        metadata.keywords = ["{team1}", "{team2}"]
+        let resolved = PresetVariableInterpolator().resolvingSportsMatchVariables(
+            in: metadata, values: SportsMatchVariables(roster: roster())
+        )
+        #expect(resolved.title == "Norge – Montenegro")
+        #expect(resolved.event == "Handball women")
+        #expect(resolved.keywords == ["Norge", "Montenegro"])
+    }
+}
