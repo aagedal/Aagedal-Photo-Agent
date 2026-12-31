@@ -550,7 +550,8 @@ struct MetadataFieldMutationWriteServiceTests {
         #expect(result.failure != nil)
         #expect(result.installedSidecar?.pendingChanges == true)
         #expect(result.installedSidecar?.metadata.label == "")
-        #expect(result.installedSidecar?.imageMetadataSnapshot?.label == "Select")
+        // A Bridge "Select" in the file reads back as the red label's current written name.
+        #expect(result.installedSidecar?.imageMetadataSnapshot?.label == ColorLabel.red.xmpLabelValue)
         #expect(XMPSidecarService().loadSidecar(for: image)?.label == "")
         #expect(try Data(contentsOf: image) == sourceBytes)
     }
