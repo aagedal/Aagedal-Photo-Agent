@@ -24,7 +24,7 @@ Chinese. It follows your macOS language order by default. Choose another languag
 **Settings › General › Language** and press **Restart Now**, or set it per app in System Settings ›
 General › Language & Region. Only the interface changes: metadata written to photos, keyword lists,
 Person Names and file names never follow the interface language. (The "From left:" phrase follows the
-caption language chosen in the Description Assistant.)
+language chosen under **Settings › Metadata › Variables › Left-to-Right Names**.)
 
 ## Choose colour label names
 
@@ -180,27 +180,6 @@ variables straight away; IPTC fields are unchanged. **Cancel Transcription** in 
 Drafts already saved remain available in Caption, even if the
 batch fails or is cancelled. An uncertain save stops the remaining photos and requires inspection
 before retrying. The current empty transcript panel reloads a saved batch draft without replacing an existing transcript.
-
-## Improve descriptions with a local model
-
-Open the wand beside **Description**, or use batch description improvement for a fixed
-selection. Choose **Settings → Description Assistant → Provider**:
-
-- **Local GGUF / MLX model** downloads or selects local weights; Gemma 4 12B is the
-  recommended download. Existing local model choices remain saved when switching providers.
-- **Apple Foundation Models** uses Apple’s on-device model on macOS 27 or later, without
-  a Photo Agent model download. It requires an eligible Mac, Apple Intelligence enabled,
-  and Apple’s model ready. Use **Check Availability** after changing Apple Intelligence
-  settings. Supported caption languages are shown for this Mac; choose a local model for
-  a language Apple’s model does not support.
-
-**Correct grammar** and **Improve wording** work from the existing description and editorial
-prompt only; they do not look at the image. **Write from image** drafts a new description from
-the photo itself plus its metadata. It needs Apple Foundation Models with image support or a
-vision-capable MLX model folder; the GGUF runner cannot receive images. Review and edit each suggestion before
-**Apply to Description** or **Queue Reviewed Description**. A changed original description
-or editor load refuses stale application. Cancellation discards unfinished output; a batch
-retains completed suggestions for review. Provider failures do not switch models automatically.
 
 ## Connect a local automation client
 

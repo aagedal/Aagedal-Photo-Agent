@@ -19,7 +19,7 @@ If you sync through iCloud, update every Mac to 3.0. See [known limitations](doc
 - Sports: a Teams library with team sheets and emblems, match setup in a few clicks, players suggested from shirt numbers, and Person Names linked to Known People and teams.
 - Caption Workspace: work through a folder with a field navigator, validation, Save & Next, Write & Next, Copy Previous and Fix Next Issue.
 - Voice memos: Sony camera voice memos stay paired with their photos, play in Caption, and can be transcribed on this Mac with Apple Speech or Whisper, one photo or a batch at a time.
-- Description Assistant: fix grammar, improve wording, draft a caption from the image or dictate one in Bokmål, Nynorsk or English, using a local model or Apple Foundation Models. You always review before it is applied.
+- Dictate a description with Apple Speech or Whisper, in any language Apple dictation supports. The text goes in at the cursor.
 - Image Analysis: pixel views, metadata and content-credential inspection, annotations and measurement, timeline and map context with sun direction, and PDF reports.
 - Compare two photos side by side, stacked or with a wipe, and keep named Develop versions of a photo.
 - Batch Rename with reusable recipes; RAW+JPEG pairs, XMP sidecars and voice memos keep their names together.
@@ -46,6 +46,7 @@ If you sync through iCloud, update every Mac to 3.0. See [known limitations](doc
 ### Not in 3.0
 
 - Deadline Workspace moves to 3.1. Normal FTP/FTPS upload is unchanged.
+- The Description Assistant (AI grammar, wording and captions from the image, and its model downloads) moves to 3.1. Dictating a description is unchanged.
 
 ### Changes since 3.0.0-rc.3
 
@@ -70,6 +71,8 @@ If you sync through iCloud, update every Mac to 3.0. See [known limitations](doc
 - Picking teams or editing a team sheet no longer takes away Command-Z in the review queues when Known People names groups again, and switching folders no longer matches Known People before the new folder's team sheets have loaded.
 - Approving a team update from an automation client keeps a category or emblem you set while it was waiting, unless the update changes them.
 - What's New mentions the new languages, face review, Teams and the colour label names.
+- The Description Assistant is hidden until 3.1: the wand beside Description, Improve Descriptions with AI…, its two Settings pages, and the vision model in Advanced Auto Draft. Dictating a description still works, and downloaded models and presets are kept.
+- The language of the "From left:" phrase is now chosen under Settings › Metadata › Variables › Left-to-Right Names.
 
 ## 3.0.0-rc.3 — 2026-12-30
 

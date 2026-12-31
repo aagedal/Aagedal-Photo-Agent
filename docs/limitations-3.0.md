@@ -20,6 +20,9 @@ features work, see the [3.0 feature guide](feature-help-3.0.md).
 
 - **Deadline Workspace** (frozen, staged deadline delivery) is hidden until 3.1. Normal FTP/FTPS upload
   is unaffected. Saved Deadline profiles and history are kept.
+- **Description Assistant** (AI grammar and wording fixes, captions written from the image, batch
+  improvement, and its model downloads) is hidden until 3.1. Advanced Auto Draft doesn't use a
+  vision model. Dictating a description works. Downloaded models and presets are kept.
 - **Expression and Red Carpet face lenses** are still turned off. The normal Face lens and the Sports
   lens (jersey numbers) are available.
 - **No AI-origin detection.** Image Analysis has no AI-image detector, no automatic copy-move
@@ -96,8 +99,7 @@ features work, see the [3.0 feature guide](feature-help-3.0.md).
 
 ## Requirements
 
-- macOS 26 or later on Apple Silicon. Apple Foundation Models in the Description Assistant needs
-  macOS 27 with Apple Intelligence; otherwise the Description Assistant uses a downloaded local model.
+- macOS 26 or later on Apple Silicon.
 - Face recognition needs the AuraFace model, which the app downloads from Hugging Face (about
   130 MB) on first use. Until the download has finished, or without an internet connection on first
   use, face recognition is unavailable.
