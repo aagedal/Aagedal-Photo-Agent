@@ -273103,6 +273103,40 @@
         }
       }
     },
+    "Used when you type @lr in a caption. Leave the fields empty to use the usual words in the language above." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird verwendet, wenn du @lr in eine Bildunterschrift eingibst. Lasse die Felder leer, um die üblichen Wörter der oben gewählten Sprache zu verwenden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se usa cuando escribes @lr en un pie de foto. Deja los campos vacíos para usar las palabras habituales del idioma de arriba."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilisé lorsque vous saisissez @lr dans une légende. Laissez les champs vides pour utiliser les mots habituels de la langue ci-dessus."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brukes når du skriver @lr i en bildetekst. La feltene stå tomme for å bruke de vanlige ordene på språket ovenfor."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在说明中输入 @lr 时使用。将字段留空则使用上方所选语言的常用词语。"
+          }
+        }
+      }
+    },
     "User Assertion" : {
       "comment" : "Analysis evidence class",
       "localizations" : {

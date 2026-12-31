@@ -85,15 +85,16 @@ struct WhatsNewContent: View {
              detail: String(localized: "Work through a folder field by field with checks, Save & Next and Copy Previous.")),
         Item(symbol: "waveform", title: String(localized: "Voice memos"),
              detail: String(localized: "Sony voice memos stay with their photos, play in Caption and can be transcribed on this Mac.")),
-        Item(symbol: "sparkles", title: String(localized: "Description Assistant"),
-             detail: String(localized: "Fix grammar or draft a caption in Bokmål, Nynorsk or English. You review every suggestion.")),
         Item(symbol: "magnifyingglass", title: String(localized: "Image Analysis"),
              detail: String(localized: "Inspect pixels, metadata and content credentials, with map, timeline and PDF reports.")),
         Item(symbol: "square.split.2x1", title: String(localized: "Compare and named versions"),
              detail: String(localized: "Compare two photos side by side and keep alternative Develop versions of a photo.")),
         Item(symbol: "character.cursor.ibeam", title: String(localized: "Batch Rename"),
              detail: String(localized: "Reusable rename recipes that keep RAW+JPEG pairs, sidecars and voice memos together.")),
-    ]
+    ] + (DescriptionAssistantAvailability.isAvailable ? [
+        Item(symbol: "sparkles", title: String(localized: "Description Assistant"),
+             detail: String(localized: "Fix grammar or draft a caption in Bokmål, Nynorsk or English. You review every suggestion.")),
+    ] : [])
 
     private let changes = [
         String(localized: "Face scans default to Fast. Choose Thorough in Settings ▸ Face Recognition for small or turned faces."),

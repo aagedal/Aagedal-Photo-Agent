@@ -625,12 +625,14 @@ final class ThumbnailCollectionView: NSCollectionView {
             && viewModel.selectedImages.allSatisfy(\.isImageFile)
         menu.addItem(transcriptionItem)
 
-        let descriptionItem = NSMenuItem(title: String(localized: "Improve Descriptions with AI…"), action: #selector(contextImproveDescriptions(_:)), keyEquivalent: "")
-        descriptionItem.target = self
-        descriptionItem.isEnabled = onImproveDescriptions != nil
-            && !viewModel.selectedImages.isEmpty
-            && viewModel.selectedImages.allSatisfy(\.isImageFile)
-        menu.addItem(descriptionItem)
+        if DescriptionAssistantAvailability.isAvailable {
+            let descriptionItem = NSMenuItem(title: String(localized: "Improve Descriptions with AI…"), action: #selector(contextImproveDescriptions(_:)), keyEquivalent: "")
+            descriptionItem.target = self
+            descriptionItem.isEnabled = onImproveDescriptions != nil
+                && !viewModel.selectedImages.isEmpty
+                && viewModel.selectedImages.allSatisfy(\.isImageFile)
+            menu.addItem(descriptionItem)
+        }
 
         let autoDraftEligibleCount = viewModel.autoDraftEligibleCountForSelection()
         let isQueueRunning = viewModel.isRunningAutoDevelopBatch

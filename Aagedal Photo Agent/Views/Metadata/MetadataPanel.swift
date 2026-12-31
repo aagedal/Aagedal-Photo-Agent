@@ -2732,6 +2732,7 @@ struct MetadataPanel: View {
                         MultipleValuesIndicator()
                     }
                     Spacer()
+                    if DescriptionAssistantAvailability.isAvailable {
                     Button {
                         guard flushBufferedFields(), let imageURL = viewModel.selectedURLs.first else { return }
                         descriptionAssistantSource = DescriptionAssistantRequest(
@@ -2766,6 +2767,7 @@ struct MetadataPanel: View {
                             commitEdits()
                             return true
                         }
+                    }
                     }
 
                     Button {
