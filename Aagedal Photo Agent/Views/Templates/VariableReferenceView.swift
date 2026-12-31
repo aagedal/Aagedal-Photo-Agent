@@ -13,6 +13,7 @@ enum VariableCatalog {
     static let categoryOrder = [
         String(localized: "Date", comment: "Template variable category"),
         String(localized: "Shortcuts", comment: "Template variable category"),
+        String(localized: "Sports", comment: "Template variable category"),
         String(localized: "Field Reference", comment: "Template variable category"),
     ]
     static let all: [VariableDefinition] = [
@@ -170,12 +171,6 @@ enum VariableCatalog {
         example: String(localized: "The approved spoken caption")
     ),
     VariableDefinition(
-        variable: "(number)",
-        category: String(localized: "Shortcuts", comment: "Template variable category"),
-        description: String(localized: "Confirmed jersey or bib number for the current photo. Multiple trusted numbers are comma-separated. {number} is accepted as an alias."),
-        example: "9"
-    ),
-    VariableDefinition(
         variable: "{gps}",
         category: String(localized: "Shortcuts", comment: "Template variable category"),
         description: String(localized: "GPS latitude and longitude from the current metadata in decimal degrees."),
@@ -228,6 +223,44 @@ enum VariableCatalog {
         category: String(localized: "Shortcuts", comment: "Template variable category"),
         description: String(localized: "Zero-padded sequence number. The number after the colon sets the minimum width."),
         example: "001, 002, 003, …"
+    ),
+
+    // Sports: from the folder's match setup (Faces › Match Setup)
+    VariableDefinition(
+        variable: "(number)",
+        category: String(localized: "Sports", comment: "Template variable category"),
+        description: String(localized: "Confirmed jersey or bib number for the current photo. Multiple trusted numbers are comma-separated. {number} is accepted as an alias."),
+        example: "9"
+    ),
+    VariableDefinition(
+        variable: "{match}",
+        category: String(localized: "Sports", comment: "Template variable category"),
+        description: String(localized: "The match set up for this folder: Team 1 – Team 2, or the one team or start list that is set. Empty without a match setup."),
+        example: "Norge – Montenegro"
+    ),
+    VariableDefinition(
+        variable: "{team1}",
+        category: String(localized: "Sports", comment: "Template variable category"),
+        description: String(localized: "Name of Team 1 (the home team) in this folder's match setup, or the start list in an individual event."),
+        example: "Norge"
+    ),
+    VariableDefinition(
+        variable: "{team2}",
+        category: String(localized: "Sports", comment: "Template variable category"),
+        description: String(localized: "Name of Team 2 (the away team) in this folder's match setup. Empty in an individual event."),
+        example: "Montenegro"
+    ),
+    VariableDefinition(
+        variable: "{teamCategory}",
+        category: String(localized: "Sports", comment: "Template variable category"),
+        description: String(localized: "The teams' category (women, men or mixed) in English. Set it on the team in Settings › Teams. Empty when unspecified."),
+        example: "women"
+    ),
+    VariableDefinition(
+        variable: "{teamCategory:nb}",
+        category: String(localized: "Sports", comment: "Template variable category"),
+        description: String(localized: "The teams' category in the language after the colon, for the language you deliver in: en, nb, nn, sv, da, de, fr, es or zh. Other codes fall back to English."),
+        example: "kvinner"
     ),
 
     // Field references

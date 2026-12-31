@@ -223,6 +223,15 @@ enum VariableMetadataResolver {
         let number = needsNumber ? await sportsNumber(for: input.imageURL) : ""
         try Task.checkCancellation()
 
+        let trackedNeedsMatch = allTrackedKeys.contains { key in
+            let text = MetadataVariableProvenance.fieldText(for: key, in: input.metadata)
+            let prov = input.existingProvenance?.fieldProvenance(for: key)
+            return VariableSpanResolver.containsSportsMatchToken(in: text, provenance: prov)
+        }
+        let needsMatch = trackedNeedsMatch || listStrings.contains { SportsMatchVariables.containsToken(in: $0) }
+        let sportsMatch = needsMatch ? await sportsMatchVariables(for: input.imageURL) : SportsMatchVariables.empty
+        try Task.checkCancellation()
+
         // First resolve list/localized/non-scalar fields via existing interpolator path.
         let resolvedGPSPlace = cachedGPSPlace
         let gpsBase = await interpolator.resolvingGPSPlaceVariables(
@@ -231,7 +240,10 @@ enum VariableMetadataResolver {
                 ? { _, _ in resolvedGPSPlace }
                 : sharedPlaceLookup
         )
-        let referenceBase = interpolator.resolvingSportsNumberVariables(in: gpsBase, number: number)
+        let referenceBase = interpolator.resolvingSportsMatchVariables(
+            in: interpolator.resolvingSportsNumberVariables(in: gpsBase, number: number),
+            values: sportsMatch
+        )
         var resolved = resolveText(referenceBase, input: input)
 
         // Now resolve all tracked scalar fields through VariableSpanResolver so provenance spans
@@ -267,6 +279,7 @@ enum VariableMetadataResolver {
                 replaceMissingVoiceMemoTranscriptWithEmpty: true,
                 gpsPlace: cachedGPSPlace,
                 sportsNumber: number,
+                sportsMatch: sportsMatch,
                 globalAffixes: [],
                 fieldAffixOverrides: nil,
                 applyAffixes: false,
@@ -332,6 +345,7 @@ enum VariableMetadataResolver {
                 replaceMissingVoiceMemoTranscriptWithEmpty: true,
                 gpsPlace: cachedGPSPlace,
                 sportsNumber: number,
+                sportsMatch: sportsMatch,
                 globalAffixes: input.options.globalAffixes,
                 fieldAffixOverrides: input.fieldAffixOverridesByFieldKey[key],
                 applyAffixes: true,
@@ -448,6 +462,14 @@ enum VariableMetadataResolver {
         guard let data = try? JSONEncoder().encode(metadata),
               let document = String(data: data, encoding: .utf8) else { return false }
         return document.contains("{voiceMemoTranscript}")
+    }
+
+    /// Team names and category from the folder's match setup. No setup resolves to empty values.
+    private static func sportsMatchVariables(for imageURL: URL) async -> SportsMatchVariables {
+        let folder = imageURL.deletingLastPathComponent()
+        let roster = await MatchRosterService.shared.load(for: folder, requestID: UUID())
+        guard !Task.isCancelled, case .loaded(let rosterSnapshot) = roster else { return .empty }
+        return SportsMatchVariables(roster: rosterSnapshot.roster)
     }
 
     private static func sportsNumber(for imageURL: URL) async -> String {

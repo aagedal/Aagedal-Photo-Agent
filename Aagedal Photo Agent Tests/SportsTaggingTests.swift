@@ -1846,3 +1846,82 @@ struct JerseyConfirmGroupingTests {
         #expect(TeamCategory.women.metadataWord(languageCode: "xx") == "women")
     }
 }
+
+@Suite struct SportsMatchVariablesTests {
+    private let folder = URL(fileURLWithPath: "/tmp/match")
+    private func roster(category: TeamCategory? = .women) -> MatchRoster {
+        let norway = Team(name: "Norge", primaryColor: TeamKitColor(r: 1, g: 0, b: 0), sport: .handball, category: category)
+        let montenegro = Team(name: "Montenegro ", primaryColor: TeamKitColor(r: 0, g: 0, b: 1), sport: .handball, category: category)
+        return MatchRoster(folderURL: folder, homeTeamID: norway.id, awayTeamID: montenegro.id,
+                           homeTeamSnapshot: norway, awayTeamSnapshot: montenegro, mode: .team)
+    }
+
+    @Test("Match variables resolve from the folder's match setup")
+    func resolvesFromRoster() {
+        let values = SportsMatchVariables(roster: roster())
+        #expect(values.resolving(in: "{team1}") == "Norge")
+        #expect(values.resolving(in: "{team2}") == "Montenegro")
+        #expect(values.resolving(in: "{match} ({teamCategory:nb})") == "Norge – Montenegro (kvinner)")
+        #expect(values.resolving(in: "{teamCategory}") == "women")
+        #expect(values.resolving(in: "{teamCategory:de} {unknown}") == "Frauen {unknown}")
+
+        let unspecified = SportsMatchVariables(roster: roster(category: nil))
+        #expect(unspecified.resolving(in: "{match}|{teamCategory}") == "Norge – Montenegro|")
+
+        let event = MatchRoster(folderURL: folder,
+                                homeTeamSnapshot: Team(name: "Holmenkollstafetten", primaryColor: TeamKitColor(r: 0, g: 1, b: 0), sport: .athletics, category: .mixed),
+                                mode: .event)
+        let eventValues = SportsMatchVariables(roster: event)
+        #expect(eventValues.match == "Holmenkollstafetten")
+        #expect(eventValues.team2 == "")
+        #expect(eventValues.resolving(in: "{teamCategory:nb}") == "mixed")
+        #expect(SportsMatchVariables(roster: nil).resolving(in: "{match}{team1}") == "")
+    }
+
+    @Test("Match tokens are recognised as variables, not typos")
+    func tokensAreRecognised() {
+        for token in ["{team1}", "{team2}", "{match}", "{teamCategory}", "{teamCategory:nb}", "{teamCategory:nb-NO}"] {
+            #expect(SportsMatchVariables.isMatchToken(token))
+            #expect(MetadataTemplatePlaceholderDetector.containsPlaceholder("Caption \(token)"))
+            #expect(MetadataTemplatePlaceholderDetector.unrecognizedTokens(in: token).isEmpty)
+        }
+        #expect(!SportsMatchVariables.isMatchToken("{team3}"))
+        #expect(!SportsMatchVariables.isMatchToken("{teamCategory:}"))
+    }
+
+    @Test("The span resolver writes match values with provenance, and keeps the token when not looked up")
+    func spanResolver() {
+        let resolver = VariableSpanResolver()
+        var context = VariableSpanResolutionContext()
+        context.applyAffixes = false
+        context.sportsMatch = SportsMatchVariables(roster: roster())
+        let result = resolver.resolveTemplate("{match}, {teamCategory:nb}", context: context)
+        #expect(result.text == "Norge – Montenegro, kvinner")
+        #expect(result.provenance.spans.map(\.variableToken) == ["{match}", "{teamCategory:nb}"])
+
+        var notLookedUp = context
+        notLookedUp.sportsMatch = nil
+        #expect(resolver.resolveTemplate("{team1}", context: notLookedUp).text == "{team1}")
+
+        // A later change of teams makes the span stale only when the setup was looked up.
+        let span = result.provenance.spans[0]
+        var changed = context
+        changed.sportsMatch = SportsMatchVariables(team1: "Norge", team2: "Danmark", category: .women)
+        #expect(resolver.evaluateStaleness(for: span, context: changed).isStale)
+        #expect(!resolver.evaluateStaleness(for: span, context: notLookedUp).isStale)
+    }
+
+    @Test("Metadata-wide interpolation resolves match variables in every text field")
+    func interpolatorResolvesFields() {
+        var metadata = IPTCMetadata()
+        metadata.title = "{match}"
+        metadata.event = "Handball {teamCategory}"
+        metadata.keywords = ["{team1}", "{team2}"]
+        let resolved = PresetVariableInterpolator().resolvingSportsMatchVariables(
+            in: metadata, values: SportsMatchVariables(roster: roster())
+        )
+        #expect(resolved.title == "Norge – Montenegro")
+        #expect(resolved.event == "Handball women")
+        #expect(resolved.keywords == ["Norge", "Montenegro"])
+    }
+}
