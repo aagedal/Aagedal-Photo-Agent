@@ -102,6 +102,15 @@ nonisolated struct DeliveryReceiptAssembler: Sendable {
             throw DeliveryReceiptAssemblyError.completionTimestampPrecedesEvidence
         }
 
+        let warningIdentifiers = Self.receiptWarningIdentifiers(for: plan.preflight.issues)
+        var batchWarningIdentifiers: [String] = []
+        for issueID in plan.acceptedWarningIDs {
+            guard let identifier = warningIdentifiers[issueID] else {
+                throw DeliveryReceiptAssemblyError.invalidPlan
+            }
+            batchWarningIdentifiers.append(identifier)
+        }
+
         var receiptItems: [DeliveryReceiptItem] = []
         receiptItems.reserveCapacity(plan.items.count)
         for planItem in plan.items {
@@ -136,7 +145,9 @@ nonisolated struct DeliveryReceiptAssembler: Sendable {
                     itemIndex: index
                 ),
                 acceptedWarningIdentifiers: plan.preflight.issues.compactMap { issue in
-                    issue.severity == .warning && issue.imageIndex == index ? issue.id : nil
+                    issue.severity == .warning && issue.imageIndex == index
+                        ? warningIdentifiers[issue.id]
+                        : nil
                 },
                 voiceMemo: try voiceMemoReceipt(
                     planItem: planItem,
@@ -159,7 +170,7 @@ nonisolated struct DeliveryReceiptAssembler: Sendable {
                 path: plan.destination.resolvedRemotePath,
                 transportSecurity: transportSecurity(plan.destination.connectionIdentifier)
             ),
-            acceptedWarningIdentifiers: plan.acceptedWarningIDs,
+            acceptedWarningIdentifiers: batchWarningIdentifiers,
             voiceMemoDeliveryPolicy: plan.profile.voiceMemoDeliveryPolicy,
             items: receiptItems
         )
@@ -524,6 +535,29 @@ nonisolated struct DeliveryReceiptAssembler: Sendable {
 
     private static func percent(_ value: Double) -> Int {
         Int((value * 100).rounded())
+    }
+
+    /// Preflight issue IDs are `"<image path or batch>|<checkRank>|<occurrence>"`. They are
+    /// fine in memory but must never reach a receipt: receipts exclude source paths by design,
+    /// and `|`, `/` and spaces fail the receipt identifier rule, so persisting any accepted
+    /// warning would refuse the whole receipt. Map each to a path-free identifier built from
+    /// the image index, check rank and report-wide occurrence counter (unique per report).
+    static func receiptWarningIdentifiers(
+        for issues: [DeliveryPreflightIssueSnapshot]
+    ) -> [String: String] {
+        var result: [String: String] = [:]
+        for (position, issue) in issues.enumerated() {
+            let scope = issue.imageIndex.map { "image-\($0)" } ?? "batch"
+            let parts = issue.id.split(separator: "|", omittingEmptySubsequences: false)
+            if parts.count >= 3,
+               let checkRank = Int(parts[parts.count - 2]),
+               let occurrence = Int(parts[parts.count - 1]) {
+                result[issue.id] = "warning.\(scope).\(checkRank).\(occurrence)"
+            } else {
+                result[issue.id] = "warning.\(scope).issue-\(position)"
+            }
+        }
+        return result
     }
 
     private static func isLowercaseSHA256(_ value: String) -> Bool {
