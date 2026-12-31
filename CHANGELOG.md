@@ -5,6 +5,23 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 ## Unreleased
 
 - The app is now available in Norwegian (Bokmål), German, French, Spanish and Simplified Chinese, in addition to English. It follows your macOS language order by default. Choose another language in Settings › General › Language (restart required), or per app in System Settings › General › Language & Region. Only the interface changes; metadata written to photos, keyword lists, Person Names and file names are never translated.
+- Settings that follow the system language (the caption language before you pick one, IPTC Media Topics and geocoded place names) follow your Mac's language order, not the app's language, so changing the app's language never changes what is written to photos.
+- Colour labels are now written with Photo Mechanic's names (Red, Yellow, Green, Blue, Purple, Cyan, Brown, Trash) by default. Settings › Metadata › General › Color Labels switches to Adobe Bridge's names (Select, Second, Approved, Review, To Do) or your own. Labels written by either app are still read as the right colour, as are Photo Mechanic's older Winner … Extras names (#188).
+- "Not ‹Name›" on a face tells Known People that the face is not that person. Look-alikes, such as teammates with the same hair and kit, are then no longer named as that person. "No" answers in the face review queue are remembered the same way, and a person's Known People page lists the rejected faces so they can be removed (#178).
+- Automatic face grouping is stricter, so look-alike teammates are less often put in one group. It applies to new scans and rescans (#177).
+- Move to New Group and Name… (Shift-Command-G) moves the selected faces to a new group and opens its name field (#177).
+- Describing a photo by voice is quicker: recording starts when the dictation strip opens above the microphone button, Return inserts the text at the cursor instead of replacing the description, and Esc cancels. Whisper dictation works again, and every language Apple dictation supports can be chosen (#179).
+- Applying a Develop Template or pasting Develop settings from a RAW file onto a JPEG (or the other way round) no longer leaves the Temperature and Tint sliders without effect (#180).
+- Correcting a number in the jersey review queue always saves. Deleting face data keeps the match setup and number corrections, and jersey data can be deleted separately from face data (#181).
+- Face management: Match Setup is in the toolbar, the preview (eye) button is gone (Space and double-click still preview), and while a review queue is open the external clean feed shows the photo being reviewed (#182).
+- Scanning faces and jerseys together no longer asks for confirmation first.
+- Review queues keep their order while you work and stay on the next item after a decision. L moves a question to the end of the queue for now, and P names a player who wears a number nobody on the team sheet has. The face review queue marks the group a "Yes" would change, and team-sheet players are suggested ahead of other Known People (#183).
+- Teams can have an emblem (up to three colours in one of twelve flag layouts), shown in the team lists, Match Setup and the jersey queue. The Teams manager is larger, and pending team imports show a badge instead of a Review Imports button (#183).
+- The face review queue offers players whose shirt numbers are in the photo as answers (keys 2–4), shows a larger preview of any face when the pointer rests on it, and shows more around each face (#184).
+- The expanded face view shows how many photos still need names written to Person Shown, and has its own Write Names button. "Append Names" is now called "Write Names" (#187, #191).
+- The expanded face view has a match row: pick Team 1 and Team 2 (or a start list) from a searchable list, or create a team by typing its name. Sharpness and Sort Groups moved to the window toolbar. The sidebar hides while the expanded face view is open (#189, #191).
+- Teams have a Women, Men or Mixed category instead of carrying it in the name. New metadata variables {team1}, {team2}, {match} and {teamCategory} insert the current match (#189).
+- In the review queues, a click on a card's pictures selects it and a double-click opens the photo. Confirming answers is faster in large folders (#191).
 
 ## 3.0.0-rc.3 — 2026-12-30
 
