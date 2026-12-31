@@ -191,7 +191,7 @@ struct FaceBarView: View {
                                 Image(systemName: "person.badge.plus")
                                     .font(.system(size: 15))
                             }
-                            Text("Append\nNames")
+                            Text("Write\nNames")
                                 .font(.system(size: 9))
                                 .multilineTextAlignment(.center)
                                 .lineSpacing(-1)

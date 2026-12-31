@@ -250,7 +250,7 @@ nonisolated extension DetectedFace {
     }
 
     /// Photo identity for the "one person appears once per photo" rule.
-    var photoKey: String { imageURL.standardizedFileURL.path }
+    var photoKey: String { StandardizedPath.of(imageURL) }
 }
 
 nonisolated struct FaceGroup: Codable, Identifiable {

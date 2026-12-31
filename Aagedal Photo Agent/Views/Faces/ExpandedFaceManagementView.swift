@@ -1387,7 +1387,7 @@ private struct SportsReviewSidebar: View {
         HStack(spacing: 6) {
             Image(systemName: "tray.full").font(.caption2).foregroundStyle(.secondary)
             Text("Review queue").font(.caption.weight(.semibold))
-            Text("nothing written until confirmed")
+            Text("Write Names puts confirmed names on photos")
                 .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
             Spacer()
             if viewModel.reviewPhotoScope != nil {
@@ -1925,7 +1925,7 @@ private struct SportsReviewSidebarRow: View {
                         maxHeight: 440
                     )
                     .frame(maxWidth: .infinity)
-                    .onTapGesture(count: 2) { onOpenFullScreen?(item.detection.imageURL, item.detection.id) }
+                    .reviewCardClick(activate: onActivate) { onOpenFullScreen?(item.detection.imageURL, item.detection.id) }
                     .help("Double-click to open the photo")
                 }
             } else {
@@ -1980,25 +1980,23 @@ private struct SportsReviewSidebarRow: View {
     private var cardContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             if isActive {
-                Button {
-                    onOpenFullScreen?(item.detection.imageURL, item.detection.id)
-                } label: {
-                    ActiveNumberContextImage(detection: item.detection)
-                        .overlay(alignment: .bottomTrailing) {
-                            if item.detection.isUncertainReading {
-                                UncertainReadingMark().padding(5)
-                            }
+                ActiveNumberContextImage(detection: item.detection)
+                    .overlay(alignment: .bottomTrailing) {
+                        if item.detection.isUncertainReading {
+                            UncertainReadingMark().padding(5)
                         }
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering = $0 }
-                .popover(isPresented: hoverPreview, arrowEdge: .leading) {
-                    NumberContextPreview(
-                        detection: item.detection,
-                        otherDetections: siblingDetections
-                    ).padding(8)
-                }
-                .help("Detected number with surrounding context — hover for full frame, click to open the photo")
+                    }
+                    .reviewCardClick(activate: onActivate) {
+                        onOpenFullScreen?(item.detection.imageURL, item.detection.id)
+                    }
+                    .onHover { hovering = $0 }
+                    .popover(isPresented: hoverPreview, arrowEdge: .leading) {
+                        NumberContextPreview(
+                            detection: item.detection,
+                            otherDetections: siblingDetections
+                        ).padding(8)
+                    }
+                    .help("Detected number with surrounding context — hover for full frame, double-click to open the photo")
 
                 if isLarge {
                     largeTitle
@@ -2016,25 +2014,23 @@ private struct SportsReviewSidebarRow: View {
                 }
             } else {
                 HStack(alignment: .top, spacing: 8) {
-                    Button {
-                        onOpenFullScreen?(item.detection.imageURL, item.detection.id)
-                    } label: {
-                        NumberCropThumbnail(detection: item.detection, size: 48)
-                            .overlay(alignment: .bottomTrailing) {
-                                if item.detection.isUncertainReading {
-                                    UncertainReadingMark().padding(2)
-                                }
+                    NumberCropThumbnail(detection: item.detection, size: 48)
+                        .overlay(alignment: .bottomTrailing) {
+                            if item.detection.isUncertainReading {
+                                UncertainReadingMark().padding(2)
                             }
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { hovering = $0 }
-                    .popover(isPresented: hoverPreview, arrowEdge: .leading) {
-                        NumberContextPreview(
-                            detection: item.detection,
-                            otherDetections: siblingDetections
-                        ).padding(8)
-                    }
-                    .help("Detected number in context — hover to preview, click to open the photo")
+                        }
+                        .reviewCardClick(activate: onActivate) {
+                            onOpenFullScreen?(item.detection.imageURL, item.detection.id)
+                        }
+                        .onHover { hovering = $0 }
+                        .popover(isPresented: hoverPreview, arrowEdge: .leading) {
+                            NumberContextPreview(
+                                detection: item.detection,
+                                otherDetections: siblingDetections
+                            ).padding(8)
+                        }
+                        .help("Detected number in context — hover to preview, double-click to open the photo")
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(titleText)

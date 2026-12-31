@@ -141,3 +141,18 @@ private struct HoverPreviewAnchor: NSViewRepresentable {
         }
     }
 }
+
+extension View {
+    /// Review queue cards: a click on a close-up or the photo makes the card active straight
+    /// away, and the second click of a double-click opens the photo. One single-tap gesture reads
+    /// the click count rather than pairing a single and a double tap, which would hold the first
+    /// click back until the double-click time ran out.
+    func reviewCardClick(activate: @escaping () -> Void, open: @escaping () -> Void) -> some View {
+        contentShape(Rectangle())
+            .onTapGesture {
+                if (NSApp.currentEvent?.clickCount ?? 1) >= 2 { open() } else { activate() }
+            }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { open() }
+    }
+}
