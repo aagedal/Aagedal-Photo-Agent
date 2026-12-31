@@ -13,6 +13,9 @@ let reviewQueueExpandedKey = "reviewQueueExpanded"
 struct FaceReviewSidebar: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let selectionState: FaceSelectionState
+    /// The browser's photos and folder, for the names' write status and Append Names.
+    var images: [ImageFile] = []
+    var folderURL: URL?
     /// For the Person Shown list in the name field's suggestions.
     var settingsViewModel: SettingsViewModel?
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
@@ -126,7 +129,8 @@ struct FaceReviewSidebar: View {
     private func content(items: [FaceRecognitionViewModel.FaceReviewItem],
                          lastStep: FaceRecognitionViewModel.FaceReviewStep?,
                          hiddenByFilter: Int) -> some View {
-        VStack(spacing: 0) {
+        let writeStatus = items.isEmpty ? viewModel.personShownWriteStatus(images: images) : .empty
+        return VStack(spacing: 0) {
             if let lastStep {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.caption)
@@ -149,7 +153,22 @@ struct FaceReviewSidebar: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(20).frame(maxWidth: .infinity)
+                    .padding(.horizontal, 20).padding(.top, 20)
+                    .padding(.bottom, writeStatus.hasNames ? 8 : 20)
+                    .frame(maxWidth: .infinity)
+                if writeStatus.hasNames {
+                    VStack(spacing: 8) {
+                        Text(writeStatus.summary)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if writeStatus.pendingPhotoCount > 0 {
+                            AppendNamesButton(viewModel: viewModel, images: images, folderURL: folderURL, style: .compact)
+                        }
+                    }
+                    .padding(.horizontal, 20).padding(.bottom, 20)
+                    .frame(maxWidth: .infinity)
+                }
             }
             ScrollViewReader { proxy in
                 ScrollView {

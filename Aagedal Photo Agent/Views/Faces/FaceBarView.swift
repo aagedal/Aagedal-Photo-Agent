@@ -170,6 +170,7 @@ struct FaceBarView: View {
     private var expandedBar: some View {
         let namedGroups = viewModel.namedGroups
         let unnamedGroups = viewModel.unnamedGroups
+        let isApplyingAllNames = isApplyingAllNames || viewModel.isAppendingAllNames
         let canApplyAllNames = viewModel.canApplyAllNames && !isScanningCurrentFolder && !isApplyingAllNames
 
         VStack(spacing: 0) {
@@ -201,9 +202,8 @@ struct FaceBarView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!canApplyAllNames)
-                    .help(isScanningCurrentFolder
-                          ? String(localized: "Wait for the scan to finish, then click Append Names to write names to photos")
-                          : String(localized: "Append all named faces to photo metadata (Person Shown)"))
+                    .modifier(AppendNamesStatusDecoration(viewModel: viewModel, images: images,
+                                                          isScanning: isScanningCurrentFolder))
 
                     if let onOpenPeopleDatabase {
                         Button {
