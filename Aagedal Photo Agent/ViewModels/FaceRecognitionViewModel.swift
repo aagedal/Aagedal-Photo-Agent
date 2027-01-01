@@ -733,9 +733,10 @@ final class FaceRecognitionViewModel {
 
     /// Numbers with no player on the team sheets, by photo. Often a misread number of someone who
     /// is on them, so they are reviewed too. Skipped when the face already has a name, and before
-    /// any team is set up, when no number could match.
+    /// any team is set up, when no number could match — unless the photographer chose to review
+    /// without teams, when these are the numbers still to name.
     private var unlistedReviewPhotoGroups: [SportsReviewPhotoGroup] {
-        guard matchRoster?.isReady == true else { return [] }
+        guard matchRoster?.resolutionRoster != nil else { return [] }
         let ambiguousIDs = Set(ambiguousNumberDetections.map(\.id))
         let items = (faceData?.numberDetections ?? []).compactMap { det -> SportsReviewItem? in
             guard det.effectiveClaimState == .suggested, det.resolvedPlayerName?.isEmpty != false,
@@ -4092,7 +4093,7 @@ final class FaceRecognitionViewModel {
     /// The roster jersey number for an already-identified group: by the linked
     /// known-person id, else by matching the group name to a roster player.
     private func rosterNumber(forGroup groupID: UUID, group: FaceGroup) -> Int? {
-        guard let match = matchRoster else { return nil }
+        guard let match = matchRoster?.resolutionRoster else { return nil }
         let teams = [match.team(for: .home), match.team(for: .away)].compactMap { $0 }
         guard !teams.isEmpty else { return nil }
 
@@ -4278,6 +4279,59 @@ final class FaceRecognitionViewModel {
         return await persistMatchRoster(roster)
     }
 
+    /// "Continue without match": review the folder's jersey numbers with no teams chosen. Numbers
+    /// can still be corrected and rejected, and naming one ("Name player…") adds it to the folder's
+    /// own list, so every reading of that number then suggests the name. Choosing teams later
+    /// takes over; the folder's names stay saved but are no longer used.
+    @discardableResult
+    func continueWithoutMatch(folderURL: URL) async -> Bool {
+        var roster = matchRoster ?? MatchRoster(folderURL: folderURL)
+        roster.folderURL = folderURL
+        roster.reviewsWithoutTeams = true
+        roster.lastUpdated = Date()
+        matchRoster = roster
+        let saved = await persistMatchRoster(roster)
+        runSportsResolution()
+        return saved
+    }
+
+    /// The jersey queue asks for the match first: the folder has numbers (or a scan is reading
+    /// them), no team is chosen, and the photographer hasn't chosen to go on without one.
+    var jerseyQueueNeedsMatch: Bool {
+        matchRoster?.isReady != true && !isReviewingJerseysWithoutMatch
+            && (folderHasJerseyData || isScanningCurrentFolderWithJerseys)
+    }
+
+    /// Whether the jersey queue is reviewing with the folder's own names, with no teams chosen.
+    var isReviewingJerseysWithoutMatch: Bool {
+        matchRoster?.isReviewingWithoutTeams == true
+    }
+
+    /// The folder's own number → name list while reviewing without teams, by number.
+    var folderPlayers: [RosterPlayer] {
+        (matchRoster?.folderPlayers ?? []).sorted { ($0.number, $0.playerName) < ($1.number, $1.playerName) }
+    }
+
+    /// Adds who wears `number` to the folder's own list (reviewing without teams), then
+    /// re-resolves: every reading of the number now suggests the name, still for review.
+    @discardableResult
+    func addFolderPlayer(name: String, number: Int) async -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, var roster = matchRoster, roster.isReviewingWithoutTeams else { return false }
+        var players = roster.folderPlayers ?? []
+        if let wearer = players.first(where: { $0.number == number }) {
+            errorMessage = String(localized: "\(wearer.playerName) already wears #\(number) in this folder. If both teams have a #\(number), set up the match so shirt colours can tell them apart.")
+            return false
+        }
+        players.append(RosterPlayer(number: number, playerName: trimmed))
+        roster.folderPlayers = players.sorted { $0.number < $1.number }
+        roster.lastUpdated = Date()
+        matchRoster = roster
+        await persistMatchRoster(roster)
+        runSportsResolution()
+        return true
+    }
+
     /// Set a single startlist for an individual-sport event (bib mode). Bib numbers resolve
     /// directly to athletes — no team colour. The startlist is held
     /// in the home slot; away stays empty.
@@ -4310,7 +4364,7 @@ final class FaceRecognitionViewModel {
     /// Assign detections to the two teams by shirt colour and resolve their names. Match Setup
     /// shows how well the kit colours fit; every resolved name still waits for review.
     func runSportsResolution(isAutomatic: Bool = false) {
-        guard faceData != nil, let match = matchRoster, match.isReady else { return }
+        guard faceData != nil, let match = matchRoster?.resolutionRoster else { return }
 
         // No colour clustering when there's nothing to tell apart: an individual event (bib →
         // athlete) or a match with only one team configured. Each claim resolves by number alone
@@ -4332,7 +4386,7 @@ final class FaceRecognitionViewModel {
     /// recognised face naming the same player, which auto-confirm. Ambiguous numbers
     /// are bucketed for manual side assignment.
     private func applyResolution(cluster: TeamColorClusterer.ClusterResult?, flipped: Bool, isAutomatic: Bool) {
-        guard var data = faceData, let match = matchRoster else { return }
+        guard var data = faceData, let match = matchRoster?.resolutionRoster else { return }
 
         // Assign team sides from sampled colours (faces keep a side for the overlay).
         for i in data.faces.indices {
@@ -4506,7 +4560,7 @@ final class FaceRecognitionViewModel {
     /// All roster players wearing `number` on the current match roster (0, 1, or 2 in team mode;
     /// 0 or 1 in event mode). Prefers each player's linked Known Person name when present.
     func rosterMatches(forNumber number: Int) -> [RosterNumberMatch] {
-        guard let match = matchRoster else { return [] }
+        guard let match = matchRoster?.resolutionRoster else { return [] }
         if match.effectiveMode == .event {
             guard let startlist = match.eventStartlist,
                   let player = startlist.player(forNumber: number) else { return [] }
@@ -4538,7 +4592,7 @@ final class FaceRecognitionViewModel {
     /// The player name a (number, side) resolves to in the current match, for previewing the
     /// "Name from team sheet" action. `nil` if there's no match or the number is ambiguous/unknown.
     func rosterName(forNumber number: Int, side: TeamSide?) -> String? {
-        guard let match = matchRoster else { return nil }
+        guard let match = matchRoster?.resolutionRoster else { return nil }
         let effectiveSide = match.effectiveMode == .event ? .home : side
         guard case .resolved(let player, _) = playerResolver.resolve(number: number, side: effectiveSide, match: match)
         else { return nil }
@@ -4550,7 +4604,7 @@ final class FaceRecognitionViewModel {
     /// photographer can't place by name. Records the Known-People link when the roster player has one.
     @discardableResult
     func nameGroup(_ groupID: UUID, fromNumber number: Int, side: TeamSide?) -> Bool {
-        guard let match = matchRoster else { return false }
+        guard let match = matchRoster?.resolutionRoster else { return false }
         let effectiveSide = match.effectiveMode == .event ? .home : side
         guard case .resolved(let player, _) = playerResolver.resolve(number: number, side: effectiveSide, match: match)
         else { return false }
@@ -4560,7 +4614,7 @@ final class FaceRecognitionViewModel {
 
     /// The current match's team sheets for picking a name, or nil without a match setup.
     func teamSheet() -> TeamSheet? {
-        matchRoster.map { TeamSheet(match: $0, displayName: resolvedDisplayName) }
+        matchRoster?.resolutionRoster.map { TeamSheet(match: $0, displayName: resolvedDisplayName) }
     }
 
     /// Name a face group as a player picked from the team sheet.
@@ -4581,7 +4635,7 @@ final class FaceRecognitionViewModel {
     }
 
     private func applySide(_ side: TeamSide, toNumberDetection detectionID: UUID) {
-        guard var data = faceData, let match = matchRoster, var detections = data.numberDetections,
+        guard var data = faceData, let match = matchRoster?.resolutionRoster, var detections = data.numberDetections,
               let i = detections.firstIndex(where: { $0.id == detectionID }) else { return }
         detections[i].teamSide = side
         detections[i].manualTeamSide = side
@@ -4634,6 +4688,9 @@ final class FaceRecognitionViewModel {
     @discardableResult
     func addPlayerToTeamSheet(name: String, number: Int, side: TeamSide) async -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if matchRoster?.isReviewingWithoutTeams == true {
+            return await addFolderPlayer(name: trimmed, number: number)
+        }
         guard !trimmed.isEmpty, let match = matchRoster,
               let teamID = side == .home ? match.homeTeamID : match.awayTeamID,
               var team = RosterStore.shared.team(byID: teamID) ?? match.team(for: side) else { return false }
@@ -4764,7 +4821,7 @@ final class FaceRecognitionViewModel {
 
     /// The team-sheet player a claim names, for the Known People link when naming a group.
     private func rosterPlayer(for detection: NumberDetection) -> RosterPlayer? {
-        guard let match = matchRoster else { return nil }
+        guard let match = matchRoster?.resolutionRoster else { return nil }
         let side = match.effectiveMode == .event ? .home : (detection.manualTeamSide ?? detection.teamSide)
         guard case .resolved(let player, _) = playerResolver.resolve(number: detection.number, side: side, match: match),
               resolvedDisplayName(for: player) == detection.resolvedPlayerName else { return nil }
@@ -4877,7 +4934,7 @@ final class FaceRecognitionViewModel {
 
         let side = detections[i].teamSide
         ambiguousNumberDetections.removeAll { $0.id == detectionID }
-        if let match = matchRoster, match.isReady {
+        if let match = matchRoster?.resolutionRoster {
             switch playerResolver.resolve(number: newNumber, side: side, match: match) {
             case .resolved(let player, _):
                 detections[i].resolvedPlayerName = resolvedDisplayName(for: player)
@@ -6714,6 +6771,8 @@ extension FaceRecognitionViewModel {
             case knownPerson(KnownPersonSuggestion)
             /// Two groups that may be the same person.
             case possibleMerge(groupID: UUID, otherGroupID: UUID, similarity: Float)
+            /// A group nobody has named yet, nothing else to ask about: "who is this?"
+            case unnamed(groupID: UUID)
         }
 
         let kind: Kind
@@ -6755,6 +6814,7 @@ extension FaceRecognitionViewModel {
             case .autoNamed(let groupID, _): "named:\(groupID.uuidString)"
             case .knownPerson(let suggestion): "person:\(suggestion.id)"
             case .possibleMerge(let a, let b, _): "merge:\(a.uuidString)-\(b.uuidString)"
+            case .unnamed(let groupID): "unnamed:\(groupID.uuidString)"
             }
         }
 
@@ -6762,7 +6822,7 @@ extension FaceRecognitionViewModel {
         var groupID: UUID {
             switch kind {
             case .uncertainFace(_, let groupID, _), .autoNamed(let groupID, _),
-                 .possibleMerge(let groupID, _, _): groupID
+                 .possibleMerge(let groupID, _, _), .unnamed(let groupID): groupID
             case .knownPerson(let suggestion): suggestion.groupID
             }
         }
@@ -6831,7 +6891,7 @@ extension FaceRecognitionViewModel {
                 candidates.dropFirst().map { Alternative(name: $0.name, target: .group($0.groupID)) }
             case .knownPerson(let suggestion):
                 suggestion.alternatives.map { Alternative(name: $0.personName, target: .knownPerson($0)) }
-            case .uncertainFace(_, _, .weakResemblance), .autoNamed, .possibleMerge:
+            case .uncertainFace(_, _, .weakResemblance), .autoNamed, .possibleMerge, .unnamed:
                 []
             }
         }
@@ -6845,12 +6905,18 @@ extension FaceRecognitionViewModel {
             case .autoNamed(let groupID, _): groupID
             case .knownPerson(let suggestion): suggestion.targetGroupID ?? suggestion.groupID
             case .possibleMerge(_, let otherGroupID, _): otherGroupID
+            case .unnamed(let groupID): groupID
             }
         }
 
         /// Whether the question is about one face rather than a whole group.
         var isAboutOneFace: Bool {
             if case .uncertainFace = kind { true } else { false }
+        }
+
+        /// A group still to name, listed after the questions.
+        var isUnnamedGroup: Bool {
+            if case .unnamed = kind { true } else { false }
         }
     }
 
@@ -6882,6 +6948,52 @@ extension FaceRecognitionViewModel {
         let all = allFaceReviewItems
         guard reviewPhotoScope != nil else { return all }
         return all.filter(isInReviewScope)
+    }
+
+    /// The face queue as the sidebar lists it: the questions, then the groups still to name.
+    var faceReviewQueue: [FaceReviewItem] {
+        faceReviewItems + unnamedReviewItems
+    }
+
+    /// Groups still to name in the photos the browser's filters let through.
+    var unnamedReviewItems: [FaceReviewItem] {
+        let all = allUnnamedReviewItems
+        guard reviewPhotoScope != nil else { return all }
+        return all.filter(isInReviewScope)
+    }
+
+    /// Every unnamed group the sharpness filter shows, whatever the browser's filters, that no
+    /// question already covers: groups with the most faces first, then single faces, sharpest
+    /// first. Naming them one by one is quicker than finding each in the grid.
+    var allUnnamedReviewItems: [FaceReviewItem] {
+        guard let data = faceData, activeLens.isPeopleLens else { return [] }
+        // Groups a question already asks about (cheaper than building the questions again): a
+        // possible known person, an unmatched face that may be someone, a possible merge.
+        var covered = Set(knownPersonSuggestions.map(\.groupID))
+        for (faceID, doubt) in matchDoubts {
+            if case .couldBe = doubt, let groupID = faceLookup[faceID]?.groupID { covered.insert(groupID) }
+        }
+        if activeLens == .face {
+            for suggestion in mergeSuggestions {
+                covered.insert(suggestion.group1ID)
+                covered.insert(suggestion.group2ID)
+            }
+        }
+        let candidates: [(group: FaceGroup, faces: Int, quality: Float)] = data.groups.compactMap { group in
+            guard !group.isExcludedFromPersonShown, !covered.contains(group.id),
+                  group.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true else { return nil }
+            let visible = group.faceIDs.compactMap { faceLookup[$0] }.filter(isVisibleByQuality)
+            guard !visible.isEmpty else { return nil }
+            return (group, visible.count, visible.map { $0.qualityScore ?? 0 }.max() ?? 0)
+        }
+        let items = candidates
+            .sorted { lhs, rhs in
+                if lhs.faces != rhs.faces { return lhs.faces > rhs.faces }
+                if lhs.quality != rhs.quality { return lhs.quality > rhs.quality }
+                return lhs.group.id.uuidString < rhs.group.id.uuidString
+            }
+            .map { FaceReviewItem(kind: .unnamed(groupID: $0.group.id)) }
+        return attachingJerseyHints(to: items)
     }
 
     /// Everything waiting for a decision, whatever the browser's filters, most consequential
@@ -7053,7 +7165,7 @@ extension FaceRecognitionViewModel {
         case .knownPerson(let suggestion): suggestion.personName
         case .uncertainFace(_, _, .couldBe(let candidates)): candidates.first?.name
         case .uncertainFace(_, let groupID, _): groupName(groupID)
-        case .possibleMerge: nil
+        case .possibleMerge, .unnamed: nil
         }
     }
 
@@ -7071,7 +7183,7 @@ extension FaceRecognitionViewModel {
             switch item.kind {
             case .uncertainFace(let faceID, _, _):
                 subject = [faceID]
-            case .autoNamed, .knownPerson:
+            case .autoNamed, .knownPerson, .unnamed:
                 // The face the card shows first, so its number is the one shown.
                 subject = groupLookup[item.groupID].map { faces(in: $0).map(\.id) } ?? []
                 subject.removeAll { $0 == focusID }
@@ -7151,6 +7263,9 @@ extension FaceRecognitionViewModel {
                     Set([$0.group1ID, $0.group2ID]) == Set([groupID, otherGroupID])
                 }
             }
+        case .unnamed:
+            // Nothing to say yes to: the answer is a name.
+            break
         }
     }
 
@@ -7172,6 +7287,11 @@ extension FaceRecognitionViewModel {
             recordingFaceReviewStep(String(localized: "Not \(suggestion.personName)", comment: "Undo step: the face is not this person")) { dismissKnownPersonSuggestion(suggestion) }
         case .possibleMerge(let groupID, let otherGroupID, _):
             recordingFaceReviewStep(String(localized: "Kept groups apart")) { markNotSamePerson(groupID, otherGroupID) }
+        case .unnamed(let groupID):
+            // Not someone to name, such as a referee or a passer-by.
+            recordingFaceReviewStep(String(localized: "Left out of Person Shown")) {
+                setExcludedFromPersonShown(true, forGroup: groupID)
+            }
         }
     }
 
@@ -7238,6 +7358,8 @@ extension FaceRecognitionViewModel {
             case (true, false): .otherName
             case (false, _): nil
             }
+        case .unnamed(let groupID):
+            isUnnamedGroup(groupID) ? .nameGroup : nil
         }
     }
 
@@ -7331,6 +7453,11 @@ extension FaceRecognitionViewModel {
                     nameOrMerge(groupID, name: name, into: existing)
                 }
             }
+
+        case .unnamed(let groupID):
+            let summary = existing.map { $0.id != groupID } == true
+                ? String(localized: "Merged into \(name)") : String(localized: "Named \(name)")
+            recordingFaceReviewStep(summary) { nameOrMerge(groupID, name: name, into: existing) }
         }
     }
 

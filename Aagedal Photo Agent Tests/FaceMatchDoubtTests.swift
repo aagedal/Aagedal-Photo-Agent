@@ -1043,4 +1043,77 @@ private func planar(_ degrees: Double) -> [Float] {
         #expect(isRed(frame, x: 110, top: 97))
         #expect(!isRed(frame, x: 110, top: 104))
     }
+
+    // MARK: Groups still to name
+
+    @Test func unnamedGroupsFollowTheQuestionsMostFacesFirst() throws {
+        let pairID = UUID(), soloID = UUID(), namedID = UUID(), blurryID = UUID(), leftOutID = UUID()
+        let p1 = face(0, photo: "a", groupID: pairID), p2 = face(2, photo: "b", groupID: pairID)
+        let solo = face(90, photo: "c", groupID: soloID)
+        let named = face(180, photo: "d", groupID: namedID)
+        let blurry = face(270, photo: "e", groupID: blurryID, quality: 0.01)
+        let leftOut = face(45, photo: "f", groupID: leftOutID)
+        var excluded = FaceGroup(id: leftOutID, name: nil, representativeFaceID: leftOut.id, faceIDs: [leftOut.id])
+        excluded.excludedFromPersonShown = true
+        let model = model(groups: [
+            FaceGroup(id: soloID, name: nil, representativeFaceID: solo.id, faceIDs: [solo.id]),
+            FaceGroup(id: pairID, name: nil, representativeFaceID: p1.id, faceIDs: [p1.id, p2.id]),
+            FaceGroup(id: namedID, name: "Ola", representativeFaceID: named.id, faceIDs: [named.id]),
+            FaceGroup(id: blurryID, name: nil, representativeFaceID: blurry.id, faceIDs: [blurry.id]),
+            excluded,
+        ], faces: [p1, p2, solo, named, blurry, leftOut])
+
+        // The questions are unchanged; the groups to name come after them.
+        #expect(model.faceReviewItems.isEmpty)
+        let unnamed = model.unnamedReviewItems
+        #expect(unnamed.map(\.kind) == [.unnamed(groupID: pairID), .unnamed(groupID: soloID)],
+                "named, left-out and hidden-by-sharpness groups aren't offered")
+        #expect(model.faceReviewQueue.map(\.id) == unnamed.map(\.id))
+        #expect(unnamed.allSatisfy { $0.isUnnamedGroup && !$0.isAboutOneFace })
+        #expect(model.faceReviewNaming(for: unnamed[0]) == .nameGroup)
+    }
+
+    @Test func namingAnUnnamedGroupNamesOrMergesItAndCanBeUndone() throws {
+        let soloID = UUID(), otherID = UUID(), olaID = UUID()
+        let solo = face(0, photo: "a", groupID: soloID)
+        let other = face(90, photo: "b", groupID: otherID)
+        let ola = face(180, photo: "c", groupID: olaID)
+        let model = model(groups: [
+            FaceGroup(id: soloID, name: nil, representativeFaceID: solo.id, faceIDs: [solo.id]),
+            FaceGroup(id: otherID, name: nil, representativeFaceID: other.id, faceIDs: [other.id]),
+            FaceGroup(id: olaID, name: "Ola", representativeFaceID: ola.id, faceIDs: [ola.id]),
+        ], faces: [solo, other, ola])
+
+        let first = try #require(model.unnamedReviewItems.first { $0.groupID == soloID })
+        model.nameFaceReviewItem(first, name: "Kari")
+        #expect(model.group(byID: soloID)?.name == "Kari")
+        #expect(!model.unnamedReviewItems.contains { $0.groupID == soloID })
+        #expect(model.lastFaceReviewStep?.summary == "Named Kari")
+
+        model.undoLastFaceReviewStep()
+        #expect(model.group(byID: soloID)?.name == nil)
+        #expect(model.unnamedReviewItems.contains { $0.groupID == soloID })
+
+        // A name another group has is that person: the group merges into it.
+        let second = try #require(model.unnamedReviewItems.first { $0.groupID == otherID })
+        model.nameFaceReviewItem(second, name: "ola")
+        #expect(model.group(byID: olaID)?.faceIDs.contains(other.id) == true)
+        #expect(model.group(byID: otherID) == nil)
+    }
+
+    @Test func leavingOutAnUnnamedGroupExcludesItFromPersonShown() throws {
+        let groupID = UUID()
+        let f = face(0, photo: "a", groupID: groupID)
+        let model = model(groups: [FaceGroup(id: groupID, name: nil, representativeFaceID: f.id, faceIDs: [f.id])],
+                          faces: [f])
+        let item = try #require(model.unnamedReviewItems.first)
+        model.acceptFaceReviewItem(item)
+        #expect(model.unnamedReviewItems.count == 1, "there is nothing to say yes to; the answer is a name")
+
+        model.rejectFaceReviewItem(item)
+        #expect(model.group(byID: groupID)?.isExcludedFromPersonShown == true)
+        #expect(model.unnamedReviewItems.isEmpty)
+        model.undoLastFaceReviewStep()
+        #expect(model.group(byID: groupID)?.isExcludedFromPersonShown == false)
+    }
 }

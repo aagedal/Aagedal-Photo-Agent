@@ -318,10 +318,16 @@ struct ExpandedFaceManagementView: View {
             }
             // Review queue lives in a dedicated right-side bar in the Sports lens, so the triage
             // list is vertical, roomier, and keyboard-drivable. Confirmed players stay in the strip.
-            if viewModel.activeLens == .sports {
+            // Once the numbers are done, the Sports lens shows the face queue instead, so the
+            // faces still to name can be named there too.
+            if viewModel.activeLens == .sports, showsJerseyQueue {
                 SportsReviewSidebar(viewModel: viewModel,
                                     selectionState: selectionState,
                                     onSetUpMatch: { openMatchSetup(nil) },
+                                    onContinueWithoutMatch: {
+                                        guard let folderURL else { return }
+                                        Task { await viewModel.continueWithoutMatch(folderURL: folderURL) }
+                                    },
                                     onOpenFullScreen: onOpenFullScreen,
                                     acceptsUndoShortcut: !isFullScreenOpen && !editingPausedForScan,
                                     onResizingChanged: { sidebarResizing = $0 })
@@ -773,6 +779,18 @@ struct ExpandedFaceManagementView: View {
     }
 
     /// Opens the full Match Setup sheet, optionally starting in a given mode.
+    /// Whether the Sports lens shows the jersey queue: while it has numbers to review, the match
+    /// still needs setting up, a scan is adding numbers, the browser's filters hide some, or its
+    /// last decision can still be undone with no face questions waiting. Otherwise the face queue
+    /// takes its place.
+    private var showsJerseyQueue: Bool {
+        !viewModel.sportsReviewItems.isEmpty
+            || viewModel.jerseyQueueNeedsMatch
+            || viewModel.isScanningCurrentFolderWithJerseys
+            || (viewModel.reviewPhotoScope != nil && !viewModel.allSportsReviewPhotoGroups.isEmpty)
+            || (viewModel.lastReviewStep != nil && viewModel.faceReviewQueue.isEmpty)
+    }
+
     private func openMatchSetup(_ mode: MatchMode?) {
         matchSetupInitialMode = mode
         showMatchSetup = true
@@ -999,6 +1017,8 @@ private struct SportsReviewSidebar: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let selectionState: FaceSelectionState
     var onSetUpMatch: () -> Void
+    /// Reviews the numbers with no teams chosen.
+    var onContinueWithoutMatch: () -> Void = {}
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
     /// False while something else owns ⌘Z, such as the full-screen viewer.
     var acceptsUndoShortcut = true
@@ -1057,6 +1077,7 @@ private struct SportsReviewSidebar: View {
         let homeUpdated: Date?
         let awayUpdated: Date?
         let flipped: Bool
+        let reviewsWithoutTeams: Bool
     }
 
     private var matchSetupKey: MatchSetupKey {
@@ -1064,16 +1085,16 @@ private struct SportsReviewSidebar: View {
         return MatchSetupKey(
             homeTeamID: roster?.homeTeamID, awayTeamID: roster?.awayTeamID,
             homeUpdated: roster?.homeTeamSnapshot?.updatedAt, awayUpdated: roster?.awayTeamSnapshot?.updatedAt,
-            flipped: roster?.clusterFlipped ?? false
+            flipped: roster?.clusterFlipped ?? false,
+            reviewsWithoutTeams: roster?.isReviewingWithoutTeams ?? false
         )
     }
 
     private var isScanning: Bool { viewModel.isScanningCurrentFolderWithJerseys }
 
-    /// Numbers can't be matched to players before the teams are chosen.
-    private var needsMatch: Bool {
-        viewModel.matchRoster?.isReady != true && (viewModel.folderHasJerseyData || isScanning)
-    }
+    /// Numbers can't be matched to players before the teams are chosen, unless the photographer
+    /// chose to go on without them.
+    private var needsMatch: Bool { viewModel.jerseyQueueNeedsMatch }
 
     var body: some View {
         let groups = displayedGroups
@@ -1167,6 +1188,7 @@ private struct SportsReviewSidebar: View {
             }
             header(reviewCount: review.count, hiddenByFilter: hiddenByFilter)
             Divider()
+            if viewModel.isReviewingJerseysWithoutMatch { withoutMatchBanner }
             if review.isEmpty { emptyState(hiddenByFilter: hiddenByFilter) }
             ScrollViewReader { proxy in
                 ScrollView {
@@ -1260,6 +1282,12 @@ private struct SportsReviewSidebar: View {
                     .foregroundStyle(.secondary)
                 Button("Set Up Match…", action: onSetUpMatch)
                     .buttonStyle(.borderedProminent)
+                if count > 0 {
+                    Button("Continue Without Match", action: onContinueWithoutMatch)
+                        .buttonStyle(.link)
+                        .font(.caption)
+                        .help("Review the numbers without choosing teams: correct or reject them, and name who wears each number. Every reading of a named number then suggests that name.")
+                }
             }
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
@@ -1281,6 +1309,34 @@ private struct SportsReviewSidebar: View {
                 .multilineTextAlignment(.center)
                 .padding(20)
                 .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// Reviewing without teams: what naming does here, and the way back to a proper match.
+    private var withoutMatchBanner: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "tshirt").font(.caption).foregroundStyle(.secondary)
+                Text(Self.withoutMatchText(namedCount: viewModel.folderPlayers.count))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button("Set Up Match…", action: onSetUpMatch)
+                    .controlSize(.small)
+                    .help("Choose the teams, so the numbers are matched to their team sheets")
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            Divider()
+        }
+    }
+
+    private static func withoutMatchText(namedCount: Int) -> String {
+        let base = String(localized: "No teams chosen. Name a number (P) and every reading of it suggests that name.")
+        switch namedCount {
+        case 0: return base
+        case 1: return base + " " + String(localized: "1 number named in this folder.")
+        default: return base + " " + String(localized: "\(namedCount) numbers named in this folder.")
         }
     }
 
@@ -1345,7 +1401,11 @@ private struct SportsReviewSidebar: View {
                 legendItem("⏎", "confirm")
                 legendItem("⌫", "reject")
                 legendItem("E", "edit #")
-                legendItem("H/A", "side")
+                if viewModel.isReviewingJerseysWithoutMatch {
+                    legendItem("P", "name")
+                } else {
+                    legendItem("H/A", "side")
+                }
                 legendItem("X", "expand")
                 Spacer()
             }
@@ -1513,6 +1573,9 @@ private struct SportsReviewSidebar: View {
         case .return:
             if current.canConfirm {
                 confirm(current)
+            } else if current.reason == .notOnTeamSheet, viewModel.isReviewingJerseysWithoutMatch {
+                // Without teams, naming who wears the number is what the card is for.
+                namingPlayerForID = current.id
             } else if current.reason == .notOnTeamSheet {
                 editingNumberInitialText = nil
                 editingNumberForID = current.id
@@ -1538,7 +1601,8 @@ private struct SportsReviewSidebar: View {
         case "a": if current.reason == .ambiguousSide { assign(.away, to: current) }; return .handled
         case "t": switchTeam(current); return .handled
         case "p":
-            if current.reason == .notOnTeamSheet, viewModel.matchRoster?.isReady == true {
+            if current.reason == .notOnTeamSheet,
+               viewModel.matchRoster?.isReady == true || viewModel.isReviewingJerseysWithoutMatch {
                 namingPlayerForID = current.id
             }
             return .handled
@@ -1831,7 +1895,10 @@ private struct SportsReviewSidebarRow: View {
         case .numberOnly: String(localized: "number only — no face. Could be a supporter.")
         case .unconfirmedFace: String(localized: "face not yet identified — verify the number.")
         case .ambiguousSide: String(localized: "on both teams — pick a side.")
-        case .notOnTeamSheet: String(localized: "nobody on the team sheet has this number. Correct it if it was misread.")
+        case .notOnTeamSheet:
+            viewModel.isReviewingJerseysWithoutMatch
+                ? String(localized: "not named yet. Name who wears it (P), or correct the number if it was misread.")
+                : String(localized: "nobody on the team sheet has this number. Correct it if it was misread.")
         }
     }
 
@@ -1974,7 +2041,20 @@ private struct SportsReviewSidebarRow: View {
                 teamRow(current: teams.current, otherTeam: teams.other, otherPlayer: otherTeam)
             }
             // Someone the team sheet is missing: name them, and every reading of the number follows.
-            if isActive, item.reason == .notOnTeamSheet, let match = viewModel.matchRoster, match.isReady {
+            if isActive, item.reason == .notOnTeamSheet, viewModel.isReviewingJerseysWithoutMatch {
+                PlayerNamingButton(
+                    number: item.detection.number,
+                    teams: [],
+                    initialSide: .home,
+                    keyHint: "⏎",
+                    hasKeyboard: hasKeyboard,
+                    isLarge: isLarge,
+                    isPresented: isNamingPlayer,
+                    onDismiss: onEndNumberEdit
+                ) { name, _ in
+                    Task { await viewModel.addFolderPlayer(name: name, number: item.detection.number) }
+                }
+            } else if isActive, item.reason == .notOnTeamSheet, let match = viewModel.matchRoster, match.isReady {
                 PlayerNamingButton(
                     number: item.detection.number,
                     teams: [TeamSide.home, .away].compactMap { side in match.team(for: side).map { (side, $0) } },
@@ -2026,7 +2106,9 @@ private struct SportsReviewSidebarRow: View {
                 Spacer(minLength: 0)
                 NumberCorrectionButton(
                     current: item.detection.number,
-                    keyHint: isActive ? (item.reason == .notOnTeamSheet ? "⏎" : "E") : nil,
+                    keyHint: isActive
+                        ? (item.reason == .notOnTeamSheet && !viewModel.isReviewingJerseysWithoutMatch ? "⏎" : "E")
+                        : nil,
                     isLarge: isLarge,
                     externalPresented: $isEditingNumber,
                     initialText: initialNumberEditText,
@@ -2522,10 +2604,12 @@ private struct PlayerNamingButton: View {
         .buttonStyle(.bordered)
         .controlSize(isLarge ? .large : .small)
         .fixedSize()
-        .help("Add who wears #\(number) to the team sheet\(keyHint.map { " (\($0))" } ?? "")")
+        .help(teams.isEmpty
+              ? String(localized: "Name who wears #\(number) in this folder\(keyHint.map { " (\($0))" } ?? "")")
+              : String(localized: "Add who wears #\(number) to the team sheet\(keyHint.map { " (\($0))" } ?? "")"))
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: isLarge ? 12 : 8) {
-                Text("Add #\(number) to the team sheet")
+                Text(teams.isEmpty ? String(localized: "Who wears #\(number)?") : String(localized: "Add #\(number) to the team sheet"))
                     .font(isLarge ? .title3.weight(.semibold) : .caption.weight(.medium))
                 if teams.count > 1 {
                     Picker("Team", selection: Binding(get: { chosenSide }, set: { side = $0 })) {
@@ -2554,7 +2638,13 @@ private struct PlayerNamingButton: View {
                         .controlSize(isLarge ? .large : .regular)
                         .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                if let team = teams.first(where: { $0.side == chosenSide })?.team {
+                if teams.isEmpty {
+                    Text("Every #\(number) in this folder then suggests this name, still for you to confirm.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: isLarge ? 320 : 240, alignment: .leading)
+                } else if let team = teams.first(where: { $0.side == chosenSide })?.team {
                     Text("Every #\(number) read for \(team.name) then names this player, still for you to confirm.")
                         .font(.caption)
                         .foregroundStyle(.secondary)

@@ -46,8 +46,9 @@ struct FaceReviewSidebar: View {
     private var widthRange: ClosedRange<Double> { isExpanded ? 560...1400 : 280...540 }
 
     var body: some View {
-        let items = ordered(viewModel.faceReviewItems)
-        let hiddenByFilter = viewModel.reviewPhotoScope == nil ? 0 : viewModel.allFaceReviewItems.count - items.count
+        let items = ordered(viewModel.faceReviewQueue)
+        let hiddenByFilter = viewModel.reviewPhotoScope == nil
+            ? 0 : viewModel.allFaceReviewItems.count - items.count { !$0.isUnnamedGroup }
         let lastStep = viewModel.lastFaceReviewStep
         // Where the focused question's answer points, marked in the grid with what a Yes does.
         let reviewTarget = items.first { $0.id == focusedID }.map(Self.reviewTarget(for:))
@@ -129,7 +130,10 @@ struct FaceReviewSidebar: View {
     private func content(items: [FaceRecognitionViewModel.FaceReviewItem],
                          lastStep: FaceRecognitionViewModel.FaceReviewStep?,
                          hiddenByFilter: Int) -> some View {
-        let writeStatus = items.isEmpty ? viewModel.personShownWriteStatus(images: images) : .empty
+        let questionCount = items.count { !$0.isUnnamedGroup }
+        let unnamedCount = items.count - questionCount
+        let firstUnnamedID = items.first(where: \.isUnnamedGroup)?.id
+        let writeStatus = questionCount == 0 ? viewModel.personShownWriteStatus(images: images) : .empty
         return VStack(spacing: 0) {
             if let lastStep {
                 HStack(spacing: 8) {
@@ -144,12 +148,12 @@ struct FaceReviewSidebar: View {
                 .id(lastStep.id)
                 Divider()
             }
-            header(count: items.count, hiddenByFilter: hiddenByFilter)
+            header(count: questionCount, unnamedCount: unnamedCount, hiddenByFilter: hiddenByFilter)
             Divider()
-            if items.isEmpty {
+            if questionCount == 0 {
                 Text(hiddenByFilter > 0
                      ? "Nothing to review in the photos the browser's filters show. \(ReviewQueueFilterBadge.questionsAboutOtherPhotos(hiddenByFilter))"
-                     : "Nothing left to review.")
+                     : unnamedCount > 0 ? "No questions left. Name the faces below, or leave them out." : "Nothing left to review.")
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -174,6 +178,9 @@ struct FaceReviewSidebar: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
                         ForEach(items) { item in
+                            if item.id == firstUnnamedID {
+                                unnamedSectionHeader(count: unnamedCount, isFirst: questionCount == 0)
+                            }
                             FaceReviewRow(
                                 item: item,
                                 viewModel: viewModel,
@@ -227,7 +234,7 @@ struct FaceReviewSidebar: View {
         .focusable()
         .focusEffectDisabled()
         .focused($keyboardFocused)
-        .onKeyPress { handleKey($0, items: ordered(viewModel.faceReviewItems)) }
+        .onKeyPress { handleKey($0, items: ordered(viewModel.faceReviewQueue)) }
     }
 
     /// The queue tucked away: a thin strip with the number of open questions.
@@ -258,7 +265,22 @@ struct FaceReviewSidebar: View {
         .background(.bar)
     }
 
-    private func header(count: Int, hiddenByFilter: Int) -> some View {
+    /// Above the groups still to name, after the questions.
+    private func unnamedSectionHeader(count: Int, isFirst: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text("Not named yet").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text("\(count)")
+                .font(.caption2.monospacedDigit().weight(.semibold))
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .background(.quaternary, in: Capsule())
+            Spacer(minLength: 0)
+        }
+        .padding(.top, isFirst ? 0 : 10)
+        .padding(.horizontal, 2)
+        .help("Groups nobody has named yet, most faces first. Return or E names one; Backspace leaves it out of Person Shown.")
+    }
+
+    private func header(count: Int, unnamedCount: Int = 0, hiddenByFilter: Int) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "person.crop.square.badge.camera").font(.caption2).foregroundStyle(.secondary)
             Text("Face review").font(.caption.weight(.semibold))
@@ -275,6 +297,14 @@ struct FaceReviewSidebar: View {
                     .padding(.horizontal, 6).padding(.vertical, 1)
                     .background(.tint, in: Capsule())
                     .foregroundStyle(.white)
+                    .help("Questions to check")
+            }
+            if unnamedCount > 0 {
+                Text("\(unnamedCount)")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(.quaternary, in: Capsule())
+                    .help("Groups not named yet")
             }
             ReviewQueueExpandButton(isExpanded: $isExpanded)
             Button {
@@ -328,31 +358,36 @@ struct FaceReviewSidebar: View {
         }
     }
 
-    /// The queue as shown: questions put off with "Decide later" wait at the end.
+    /// The queue as shown: items put off with "Decide later" wait at the end of their section
+    /// (the questions, then the groups still to name).
     private func ordered(_ items: [FaceRecognitionViewModel.FaceReviewItem]) -> [FaceRecognitionViewModel.FaceReviewItem] {
         guard !deferredIDs.isEmpty else { return items }
         let deferred = Set(deferredIDs)
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return items.filter { !deferred.contains($0.id) } + deferredIDs.compactMap { byID[$0] }
+        func section(_ unnamed: Bool) -> [FaceRecognitionViewModel.FaceReviewItem] {
+            items.filter { $0.isUnnamedGroup == unnamed && !deferred.contains($0.id) }
+                + deferredIDs.compactMap { byID[$0] }.filter { $0.isUnnamedGroup == unnamed }
+        }
+        return section(false) + section(true)
     }
 
     /// L: puts the question at the end of the queue and moves on to the one that takes its place.
     private func decideLater(_ item: FaceRecognitionViewModel.FaceReviewItem) {
-        let items = ordered(viewModel.faceReviewItems)
+        let items = ordered(viewModel.faceReviewQueue)
         guard let index = items.firstIndex(where: { $0.id == item.id }), items.count > 1 else { return }
         deferredIDs.removeAll { $0 == item.id }
         deferredIDs.append(item.id)
-        let after = ordered(viewModel.faceReviewItems)
+        let after = ordered(viewModel.faceReviewQueue)
         focusedID = after[min(index, after.count - 1)].id
         keyboardFocused = true
     }
 
     private func decide(_ item: FaceRecognitionViewModel.FaceReviewItem,
                         _ action: (FaceRecognitionViewModel.FaceReviewItem) -> Void) {
-        let items = ordered(viewModel.faceReviewItems)
+        let items = ordered(viewModel.faceReviewQueue)
         let index = items.firstIndex { $0.id == item.id }
         action(item)
-        let remaining = ordered(viewModel.faceReviewItems)
+        let remaining = ordered(viewModel.faceReviewQueue)
         if let index, !remaining.isEmpty {
             focusedID = remaining[min(index, remaining.count - 1)].id
         } else {
@@ -402,13 +437,14 @@ struct FaceReviewSidebar: View {
         case .knownPerson(let suggestion):
             suggestion.targetGroupID == nil ? "→ \(suggestion.personName)" : String(localized: "+ merges a group")
         case .possibleMerge: String(localized: "+ merges a group")
+        case .unnamed: String(localized: "to name", comment: "Review target note: this group is the one to name")
         }
         return .group(item.targetGroupID, note: note)
     }
 
     /// Scrolls the face groups on the left to the group the answer points to, which is marked.
     private func revealFocusedGroup() {
-        guard let item = viewModel.faceReviewItems.first(where: { $0.id == focusedID }) else { return }
+        guard let item = viewModel.faceReviewQueue.first(where: { $0.id == focusedID }) else { return }
         selectionState.revealGroup(item.targetGroupID)
     }
 
@@ -428,7 +464,9 @@ struct FaceReviewSidebar: View {
         switch press.key {
         case .upArrow: focusedID = items[max(0, index - 1)].id; return .handled
         case .downArrow: focusedID = items[min(items.count - 1, index + 1)].id; return .handled
-        case .return: decide(current, viewModel.acceptFaceReviewItem); return .handled
+        case .return:
+            if current.isUnnamedGroup { startNaming(current) } else { decide(current, viewModel.acceptFaceReviewItem) }
+            return .handled
         // The Backspace key sends U+007F, while SwiftUI's `.delete` is U+0008.
         case .delete, .deleteForward, KeyEquivalent("\u{7F}"):
             decide(current, decline); return .handled
@@ -438,7 +476,9 @@ struct FaceReviewSidebar: View {
         switch press.characters.lowercased() {
         case "k": focusedID = items[max(0, index - 1)].id; return .handled
         case "j": focusedID = items[min(items.count - 1, index + 1)].id; return .handled
-        case "y", "1": decide(current, viewModel.acceptFaceReviewItem); return .handled
+        case "y", "1":
+            if current.isUnnamedGroup { startNaming(current) } else { decide(current, viewModel.acceptFaceReviewItem) }
+            return .handled
         case "n": decide(current, decline); return .handled
         case "u":
             if current.isAboutOneFace { decide(current, viewModel.rejectFaceReviewItem) }
@@ -503,6 +543,7 @@ private struct FaceReviewRow: View {
         case .knownPerson(let suggestion): String(localized: "Is this \(suggestion.personName)?")
         case .possibleMerge(_, let other, _):
             viewModel.group(byID: other)?.name.map { String(localized: "Is this also \($0)?") } ?? String(localized: "Same person?")
+        case .unnamed: String(localized: "Who is this?")
         case .uncertainFace(_, let groupID, let doubt):
             switch doubt {
             case .weakResemblance: String(localized: "Does this face belong in \(groupName(groupID))?")
@@ -528,6 +569,10 @@ private struct FaceReviewRow: View {
                 + (suggestion.alternatives.isEmpty ? "" : " " + String(localized: "Could also be \(Self.list(suggestion.alternatives.map(\.personName)))."))
         case .possibleMerge:
             String(localized: "These groups look alike, but not enough to group them automatically.")
+        case .unnamed(let groupID):
+            unnamedFaceCount(groupID) > 1
+                ? String(localized: "Not named yet: \(unnamedFaceCount(groupID)) faces in this group.")
+                : String(localized: "Not named yet.")
         case .uncertainFace(_, _, let doubt):
             switch doubt {
             case .weakResemblance: String(localized: "This face only loosely resembles the others in the group.")
@@ -535,6 +580,10 @@ private struct FaceReviewRow: View {
             case .couldBe: String(localized: "This face was left unmatched, but it looks like a named person.")
             }
         }
+    }
+
+    private func unnamedFaceCount(_ groupID: UUID) -> Int {
+        viewModel.group(byID: groupID).map { viewModel.faces(in: $0).count } ?? 0
     }
 
     /// What the shirt numbers say: that one agrees with the name asked about, or whose number is
@@ -598,7 +647,7 @@ private struct FaceReviewRow: View {
     /// Who the subject is compared with: label and faces.
     private var comparisons: [(label: String, faceIDs: [UUID])] {
         switch item.kind {
-        case .autoNamed:
+        case .autoNamed, .unnamed:
             return []
         case .knownPerson(let suggestion):
             // The group a Yes merges into.
@@ -858,6 +907,7 @@ private struct FaceReviewRow: View {
         case .autoNamed: String(localized: "Yes")
         case .knownPerson(let suggestion): suggestion.targetGroupID == nil ? String(localized: "Yes, name it") : String(localized: "Yes, merge")
         case .possibleMerge: String(localized: "Yes, merge")
+        case .unnamed: String(localized: "Name…")
         case .uncertainFace(_, _, let doubt):
             switch doubt {
             case .couldBe(let candidates): candidates[0].name
@@ -872,6 +922,7 @@ private struct FaceReviewRow: View {
         case .possibleMerge: String(localized: "Different people")
         case .uncertainFace: String(localized: "New person")
         case .autoNamed, .knownPerson: String(localized: "Someone else")
+        case .unnamed: String(localized: "Leave out")
         }
     }
 
@@ -896,7 +947,7 @@ private struct FaceReviewRow: View {
     /// goes back to the buttons.
     private func nameField(_ naming: FaceRecognitionViewModel.FaceReviewNaming) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(namingPrompt(naming))
+            Text(item.isUnnamedGroup ? String(localized: "Who is this?") : namingPrompt(naming))
                 .font(isLarge ? .callout.weight(.medium) : .caption.weight(.medium))
             FaceReviewNameField(
                 viewModel: viewModel,
@@ -950,19 +1001,27 @@ private struct FaceReviewRow: View {
 
     private var actionButtons: some View {
         FlowLayout(spacing: 6) {
-            actionButton(acceptLabel, systemImage: "checkmark", key: "⏎", prominent: true, action: onAccept)
+            if item.isUnnamedGroup {
+                // The answer is a name, so naming is the main action.
+                actionButton(acceptLabel, systemImage: "character.cursor.ibeam", key: "⏎", prominent: true,
+                             action: onStartNaming)
+                    .help("Type who this is. A name another group has merges this group into it. (Return or E)")
+            } else {
+                actionButton(acceptLabel, systemImage: "checkmark", key: "⏎", prominent: true, action: onAccept)
+            }
             ForEach(Array(alternatives.enumerated()), id: \.offset) { index, alternative in
                 actionButton(alternativeLabel(alternative),
                              systemImage: alternative.jersey == nil ? "arrow.right" : "tshirt",
                              key: "\(index + 2)", prominent: false) { onAlternative(alternative) }
                     .help(alternativeHelp(alternative))
             }
-            if let naming {
+            if let naming, !item.isUnnamedGroup {
                 actionButton(namingLabel(naming), systemImage: "character.cursor.ibeam", key: "E",
                              prominent: false, action: onStartNaming)
                     .help(namingHelp(naming))
             }
-            actionButton(declineLabel, systemImage: item.isAboutOneFace ? "person.badge.plus" : "xmark",
+            actionButton(declineLabel,
+                         systemImage: item.isAboutOneFace ? "person.badge.plus" : item.isUnnamedGroup ? "eye.slash" : "xmark",
                          key: "⌫", prominent: false, action: onDecline)
                 .help(declineHelp)
             if item.isAboutOneFace {
@@ -1036,6 +1095,7 @@ private struct FaceReviewRow: View {
         case .autoNamed: String(localized: "Remove the name. This person won't be matched to this group again.")
         case .knownPerson: String(localized: "Keep the group unnamed. This person won't be suggested for it again.")
         case .possibleMerge: String(localized: "Keep the groups apart. They won't be suggested together again.")
+        case .unnamed: String(localized: "Not someone to name, such as a referee or a passer-by: leave the group out of Person Shown. You can include it again from its card.")
         }
     }
 

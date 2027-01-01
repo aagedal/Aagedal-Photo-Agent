@@ -1594,6 +1594,82 @@ struct SportsReviewQueueGroupingTests {
             == [faces[1].id, faces[2].id, c.id, d.id])
         #expect(model.fullScreenNavigationItems(opening: pending.id, in: pending.imageURL) == nil)
     }
+
+    // MARK: Reviewing without a match
+
+    @Test func continuingWithoutAMatchReviewsTheNumbersAndNamesThemForTheFolder() async throws {
+        let folder = URL(fileURLWithPath: "/synthetic-no-match")
+        let groupID = UUID()
+        let face = DetectedFace(id: UUID(), imageURL: folder.appendingPathComponent("A.JPG"), faceRect: .zero,
+                                featurePrintData: Data(), groupID: groupID, detectedAt: Date())
+        func detection(_ file: String, _ number: Int, face: UUID? = nil) -> NumberDetection {
+            NumberDetection(imageURL: folder.appendingPathComponent(file), number: number, numberConfidence: 1,
+                            boundingBox: CGRect(x: 0.4, y: 0.2, width: 0.1, height: 0.1), associatedFaceID: face)
+        }
+        let onFace = detection("A.JPG", 7, face: face.id), back = detection("B.JPG", 7), other = detection("C.JPG", 10)
+        let model = FaceRecognitionViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.faceData = FolderFaceData(
+            folderURL: folder, faces: [face],
+            groups: [FaceGroup(id: groupID, name: nil, representativeFaceID: face.id, faceIDs: [face.id])],
+            lastScanDate: Date(), scanComplete: true, numberDetections: [onFace, back, other], activeLens: .sports)
+        #expect(model.jerseyQueueNeedsMatch)
+        #expect(model.sportsReviewItems.isEmpty)
+
+        model.matchRoster = MatchRoster(folderURL: folder)
+        model.matchRoster?.reviewsWithoutTeams = true
+        model.runSportsResolution()
+        #expect(!model.jerseyQueueNeedsMatch)
+        #expect(model.isReviewingJerseysWithoutMatch)
+        #expect(Set(model.sportsReviewItems.map(\.id)) == [onFace.id, back.id, other.id])
+        #expect(model.sportsReviewItems.allSatisfy { $0.reason == .notOnTeamSheet })
+
+        // Naming who wears #7 suggests the name for every #7 in the folder, still to confirm.
+        #expect(await model.addFolderPlayer(name: "Kari Nordmann", number: 7))
+        #expect(model.folderPlayers.map(\.playerName) == ["Kari Nordmann"])
+        let named = model.sportsReviewItems.filter { $0.detection.number == 7 }
+        #expect(named.count == 2)
+        #expect(named.allSatisfy { $0.detection.resolvedPlayerName == "Kari Nordmann" && $0.canConfirm })
+        #expect(model.sportsReviewItems.first { $0.id == other.id }?.reason == .notOnTeamSheet)
+        #expect(model.jerseyGroupPlan(for: try #require(named.first { $0.id == onFace.id }).detection)
+            == .newGroup(faceID: face.id, name: "Kari Nordmann"), "a lone face is named where it is")
+
+        // One name per number: a second #7 needs the match to tell the teams apart.
+        #expect(await model.addFolderPlayer(name: "Ola Nordmann", number: 7) == false)
+        #expect(model.folderPlayers.count == 1)
+
+        model.confirmNumberClaim(onFace.id)
+        #expect(model.group(byID: groupID)?.name == "Kari Nordmann")
+
+        // Choosing a team takes over from the folder's own names.
+        model.matchRoster?.homeTeamSnapshot = Team(name: "Home", primaryColor: TeamKitColor(r: 1, g: 0, b: 0),
+                                                   sport: .handball,
+                                                   roster: [RosterPlayer(number: 10, playerName: "Home Ten")])
+        #expect(model.matchRoster?.resolutionRoster?.homeTeamSnapshot?.name == "Home")
+        #expect(!model.isReviewingJerseysWithoutMatch)
+        model.runSportsResolution()
+        #expect(model.sportsReviewItems.first { $0.id == other.id }?.detection.resolvedPlayerName == "Home Ten")
+        #expect(model.sportsReviewItems.first { $0.id == back.id }?.reason == .notOnTeamSheet)
+    }
+
+    @Test func theFolderNamesRoundTripAndOldRostersStillDecode() throws {
+        var roster = MatchRoster(folderURL: URL(fileURLWithPath: "/tmp/match"))
+        roster.reviewsWithoutTeams = true
+        roster.folderPlayers = [RosterPlayer(number: 9, playerName: "Nora")]
+        let decoded = try JSONDecoder().decode(MatchRoster.self, from: JSONEncoder().encode(roster))
+        #expect(decoded.isReviewingWithoutTeams)
+        #expect(decoded.folderPlayers?.map(\.playerName) == ["Nora"])
+        #expect(decoded.resolutionRoster?.effectiveMode == .event)
+        #expect(decoded.resolutionRoster?.eventStartlist?.player(forNumber: 9)?.playerName == "Nora")
+        // The folder's names never show as a team (no `{team1}` / `{match}` value).
+        #expect(SportsMatchVariables(roster: decoded).match.isEmpty)
+
+        var legacy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(MatchRoster(folderURL: URL(fileURLWithPath: "/tmp/match")))) as! [String: Any]
+        legacy.removeValue(forKey: "reviewsWithoutTeams")
+        legacy.removeValue(forKey: "folderPlayers")
+        let old = try JSONDecoder().decode(MatchRoster.self, from: JSONSerialization.data(withJSONObject: legacy))
+        #expect(!old.isReviewingWithoutTeams)
+        #expect(old.resolutionRoster == nil)
+    }
 }
 
 @Suite struct TeamSheetTests {
