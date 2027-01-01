@@ -965,6 +965,8 @@ struct ProvenanceTextView: NSViewRepresentable {
             isPointerInsidePopover = false
         }
 
+        var canMoveSpans: Bool { parent.onMoveSpan != nil }
+
         func handleMoveSpan(_ spanID: UUID, toLocation location: Int) {
             closePopover()
             parent.onMoveSpan?(spanID, location, nil)
@@ -1192,6 +1194,14 @@ final class ProvenanceDrawingNSTextView: NSTextView {
         if showsOverlay, !hitTargets.isEmpty {
             let point = convert(event.locationInWindow, from: nil)
             if let target = hitTargets.first(where: { $0.span.isEmptyAnchor && $0.hitRect.contains(point) }) {
+                if provenanceCoordinator?.canMoveSpans != true {
+                    // Batch edit: anchors can't move, but a click should still place the caret.
+                    window?.makeFirstResponder(self)
+                    setSelectedRange(NSRange(location: target.span.location, length: 0))
+                    caretAnchorSlot = point.x >= target.hitRect.midX ? target.stackIndex + 1 : target.stackIndex
+                    needsDisplay = true
+                    return
+                }
                 anchorDragState = EmptyAnchorDragState(
                     span: target.span,
                     stackIndex: target.stackIndex,
@@ -1215,6 +1225,7 @@ final class ProvenanceDrawingNSTextView: NSTextView {
                 if distance >= 4.0 {
                     drag.isDragging = true
                     provenanceCoordinator?.closePopover()
+                    NSCursor.closedHand.set()
                 }
             }
             if drag.isDragging {
@@ -1237,6 +1248,7 @@ final class ProvenanceDrawingNSTextView: NSTextView {
                 let dropOffset = utf16OffsetForDrop(at: point)
                 needsDisplay = true
                 provenanceCoordinator?.handleMoveSpan(drag.span.id, toLocation: dropOffset)
+                (anchorCursor(at: point) ?? .iBeam).set()
                 return
             }
             // Quick click on an empty anchor: place the caret immediately before (left half)
@@ -1283,6 +1295,7 @@ final class ProvenanceDrawingNSTextView: NSTextView {
         } else {
             provenanceCoordinator?.handleHoverSpan(nil, anchorRect: nil, in: self)
         }
+        anchorCursor(at: point)?.set()
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -1338,39 +1351,42 @@ final class ProvenanceDrawingNSTextView: NSTextView {
                 // Offset stacked empty anchors slightly to the right so each dot+tick is distinct.
                 let x = anchorMetrics.x + CGFloat(stackIndex) * 9.0
                 let baselineY = anchorMetrics.bottomY - 1.5
-                let dotDiameter: CGFloat = isHovered ? 4.8 : 4.0
                 let dotCenterY = anchorMetrics.topY + 3.0
+                let isBeingDragged = anchorDragState?.isDragging == true
+                    && anchorDragState?.span.id == span.id
 
-                if isHovered {
-                    let pillRect = NSRect(
-                        x: x - 4.5,
-                        y: anchorMetrics.topY,
-                        width: 9.0,
-                        height: max(12.0, anchorMetrics.bottomY - anchorMetrics.topY)
+                if isHovered || isBeingDragged {
+                    // Hover: the anchor turns into a grab handle (outlined pill + 2×3 grip dots)
+                    // so it reads as draggable; paired with the open/closed-hand cursor.
+                    drawEmptyAnchorGrabHandle(
+                        centerX: x,
+                        topY: anchorMetrics.topY,
+                        bottomY: anchorMetrics.bottomY,
+                        strokeColor: isBeingDragged ? strokeColor.withAlphaComponent(0.45) : strokeColor,
+                        fillColor: hoverFillColor
                     )
-                    hoverFillColor.setFill()
-                    NSBezierPath(roundedRect: pillRect, xRadius: 3, yRadius: 3).fill()
+                } else {
+                    // Option 2a: Tiny floating dot above the baseline.
+                    let dotDiameter: CGFloat = 4.0
+                    let dotRect = NSRect(
+                        x: x - dotDiameter / 2.0,
+                        y: dotCenterY - dotDiameter / 2.0,
+                        width: dotDiameter,
+                        height: dotDiameter
+                    )
+                    strokeColor.setFill()
+                    NSBezierPath(ovalIn: dotRect).fill()
+
+                    // Option 2b: Tiny dashed underline tick on the baseline.
+                    let tickPath = NSBezierPath()
+                    tickPath.move(to: NSPoint(x: x - 3.5, y: baselineY))
+                    tickPath.line(to: NSPoint(x: x + 3.5, y: baselineY))
+                    tickPath.lineWidth = 1.5
+                    let pattern: [CGFloat] = [2.2, 1.5]
+                    tickPath.setLineDash(pattern, count: pattern.count, phase: 0)
+                    strokeColor.setStroke()
+                    tickPath.stroke()
                 }
-
-                // Option 2a: Tiny floating dot above the baseline.
-                let dotRect = NSRect(
-                    x: x - dotDiameter / 2.0,
-                    y: dotCenterY - dotDiameter / 2.0,
-                    width: dotDiameter,
-                    height: dotDiameter
-                )
-                strokeColor.setFill()
-                NSBezierPath(ovalIn: dotRect).fill()
-
-                // Option 2b: Tiny dashed underline tick on the baseline.
-                let tickPath = NSBezierPath()
-                tickPath.move(to: NSPoint(x: x - 3.5, y: baselineY))
-                tickPath.line(to: NSPoint(x: x + 3.5, y: baselineY))
-                tickPath.lineWidth = isHovered ? 2.0 : 1.5
-                let pattern: [CGFloat] = [2.2, 1.5]
-                tickPath.setLineDash(pattern, count: pattern.count, phase: 0)
-                strokeColor.setStroke()
-                tickPath.stroke()
 
                 let popoverRect = NSRect(
                     x: x - 4.0,
@@ -1488,6 +1504,61 @@ final class ProvenanceDrawingNSTextView: NSTextView {
         hitTargets = newTargets
     }
 
+    private func drawEmptyAnchorGrabHandle(
+        centerX x: CGFloat,
+        topY: CGFloat,
+        bottomY: CGFloat,
+        strokeColor: NSColor,
+        fillColor: NSColor
+    ) {
+        let height = max(12.0, bottomY - topY)
+        let pillRect = NSRect(x: x - 4.5, y: topY + 0.5, width: 9.0, height: height - 1.0)
+        let pill = NSBezierPath(roundedRect: pillRect, xRadius: 3, yRadius: 3)
+        fillColor.setFill()
+        pill.fill()
+        pill.lineWidth = 1.0
+        strokeColor.withAlphaComponent(strokeColor.alphaComponent * 0.7).setStroke()
+        pill.stroke()
+
+        let dotDiameter: CGFloat = 1.7
+        let rowSpacing: CGFloat = 3.2
+        let columnOffset: CGFloat = 1.6
+        let midY = pillRect.midY
+        strokeColor.setFill()
+        for row in -1...1 {
+            let cy = midY + CGFloat(row) * rowSpacing
+            for cx in [x - columnOffset, x + columnOffset] {
+                NSBezierPath(ovalIn: NSRect(
+                    x: cx - dotDiameter / 2,
+                    y: cy - dotDiameter / 2,
+                    width: dotDiameter,
+                    height: dotDiameter
+                )).fill()
+            }
+        }
+    }
+
+    /// Open hand over a draggable empty anchor, closed hand while dragging one; `nil` leaves the
+    /// text view's normal I-beam handling alone.
+    private func anchorCursor(at point: NSPoint) -> NSCursor? {
+        guard showsOverlay else { return nil }
+        if anchorDragState?.isDragging == true { return .closedHand }
+        guard provenanceCoordinator?.canMoveSpans == true,
+              hitTargets.contains(where: { $0.span.isEmptyAnchor && $0.hitRect.contains(point) }) else {
+            return nil
+        }
+        return .openHand
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if let cursor = anchorCursor(at: point) {
+            cursor.set()
+        } else {
+            super.cursorUpdate(with: event)
+        }
+    }
+
     private struct AnchorMetrics {
         let x: CGFloat
         let topY: CGFloat
@@ -1587,6 +1658,8 @@ final class ProvenanceDrawingNSTextView: NSTextView {
 // MARK: - Hover Popover Card
 
 private struct VariableProvenanceHoverCard: View {
+    static let cardWidth: CGFloat = 300
+
     let span: VariableProvenanceSpan
     let staleness: VariableSpanStaleness
     var canMoveToCaret: Bool = false
@@ -1633,7 +1706,7 @@ private struct VariableProvenanceHoverCard: View {
             }
 
             if !span.prefix.isEmpty || !span.suffix.isEmpty {
-                HStack(spacing: 4) {
+                FlowLayout(spacing: 4) {
                     if !span.prefix.isEmpty {
                         Text("Prefix: “\(span.prefix)”")
                     }
@@ -1661,11 +1734,13 @@ private struct VariableProvenanceHoverCard: View {
                             .strikethrough()
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Text(newRenderedText.isEmpty ? String(localized: "(will clear)") : newRenderedText)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1682,7 +1757,9 @@ private struct VariableProvenanceHoverCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack(spacing: 6) {
+            // Wraps so long localized titles ("An Textcursor verschieben", …) move to a second
+            // row instead of overflowing the fixed card width.
+            FlowLayout(spacing: 6) {
                 if staleness.isStale {
                     Button("Update") {
                         onUpdate()
@@ -1733,7 +1810,12 @@ private struct VariableProvenanceHoverCard: View {
             }
         }
         .padding(10)
-        .frame(minWidth: 210, maxWidth: 300, alignment: .leading)
+        // A fixed width (not min/max) matters: NSHostingController sizes the popover from the
+        // ideal size, and under an unconstrained proposal wrapping Text reports its one-line
+        // height — a max-width frame then clamps the width without re-measuring the height,
+        // so multi-line content was clipped at the bottom.
+        .frame(width: Self.cardWidth, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .onHover(perform: onHoverChanged)
     }
 }
