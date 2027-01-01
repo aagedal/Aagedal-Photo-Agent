@@ -323,7 +323,9 @@ struct ExpandedFaceManagementView: View {
             if viewModel.activeLens == .sports, showsJerseyQueue {
                 SportsReviewSidebar(viewModel: viewModel,
                                     selectionState: selectionState,
+                                    folderURL: folderURL,
                                     onSetUpMatch: { openMatchSetup(nil) },
+                                    onOpenMatchSetup: { openMatchSetup($0) },
                                     onContinueWithoutMatch: {
                                         guard let folderURL else { return }
                                         Task { await viewModel.continueWithoutMatch(folderURL: folderURL) }
@@ -1016,7 +1018,11 @@ private struct SportsPlayerCardView: View {
 private struct SportsReviewSidebar: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let selectionState: FaceSelectionState
+    /// The folder the match is saved for; the inline team pickers need it.
+    var folderURL: URL?
     var onSetUpMatch: () -> Void
+    /// Opens Match Setup in a given mode (a start list for individual events).
+    var onOpenMatchSetup: (MatchMode?) -> Void = { _ in }
     /// Reviews the numbers with no teams chosen.
     var onContinueWithoutMatch: () -> Void = {}
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
@@ -1042,6 +1048,10 @@ private struct SportsReviewSidebar: View {
     /// a number or switching its team can sort the card into another section, and the list
     /// moving under the card being worked on is confusing. It re-sorts once the focus moves on.
     @State private var heldLayout: HeldLayout?
+    /// Matches saved in neighbouring folders, for the team suggestions before a match is set up.
+    @State private var recentMatches: [RecentFolderMatch] = []
+    @State private var rosterStore = RosterStore.shared
+    @State private var isApplyingSuggestion = false
     @FocusState private var keyboardFocused: Bool
 
     private struct HeldLayout {
@@ -1280,8 +1290,24 @@ private struct SportsReviewSidebar: View {
                      + (isScanning ? " " + String(localized: "You can do it while the scan runs.") : ""))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Button("Set Up Match…", action: onSetUpMatch)
-                    .buttonStyle(.borderedProminent)
+                let suggestions = teamSuggestions
+                if !suggestions.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Suggested", comment: "Header above suggested matches in the jersey review queue")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        ForEach(suggestions) { suggestion in
+                            suggestionButton(suggestion)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                MatchTeamPickerRow(viewModel: viewModel, folderURL: folderURL,
+                                   layout: .stacked, onOpenSetup: onOpenMatchSetup)
+                Button("More Match Settings…", action: onSetUpMatch)
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .help("Match Setup: team sheets, shirt colours and the 1–9 naming slots")
                 if count > 0 {
                     Button("Continue Without Match", action: onContinueWithoutMatch)
                         .buttonStyle(.link)
@@ -1293,6 +1319,15 @@ private struct SportsReviewSidebar: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(20)
             .frame(maxWidth: .infinity)
+            .disabled(isApplyingSuggestion)
+            .task(id: folderURL) {
+                recentMatches = []
+                await rosterStore.loadIfNeeded()
+                guard let folderURL else { return }
+                let found = await MatchTeamSuggestions.recentNeighbourMatches(around: folderURL)
+                guard !Task.isCancelled else { return }
+                recentMatches = found
+            }
         } else if hiddenByFilter > 0 {
             Text(String(localized: "Nothing to review in the photos the browser's filters show.")
                  + " " + Self.numbersInOtherPhotosText(hiddenByFilter))
@@ -1309,6 +1344,75 @@ private struct SportsReviewSidebar: View {
                 .multilineTextAlignment(.center)
                 .padding(20)
                 .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// Teams recognised in the folder and the matches of neighbouring folders.
+    private var teamSuggestions: [MatchTeamSuggestions.Suggestion] {
+        let groups = viewModel.faceData?.groups ?? []
+        var personIDs = Set(groups.compactMap(\.knownPersonID))
+        personIDs.formUnion(viewModel.knownPersonMatchByGroup.values.map(\.personID))
+        personIDs.formUnion(viewModel.knownPersonSuggestions.map(\.personID))
+        let names = (viewModel.faceData?.personShownSuggestionNames ?? [])
+            + viewModel.knownPersonSuggestions.map(\.personName)
+        return MatchTeamSuggestions.suggestions(
+            library: rosterStore.allTeams(),
+            folderPersonNames: names,
+            folderKnownPersonIDs: personIDs,
+            recentMatches: recentMatches
+        )
+    }
+
+    private func suggestionButton(_ suggestion: MatchTeamSuggestions.Suggestion) -> some View {
+        Button {
+            applySuggestion(suggestion)
+        } label: {
+            HStack(spacing: 6) {
+                TeamBadge(team: suggestion.home, height: 12)
+                Text(suggestion.home.name).lineLimit(1).truncationMode(.middle)
+                if let away = suggestion.away {
+                    Text("vs", comment: "Between the two teams of a match").foregroundStyle(.secondary)
+                    TeamBadge(team: away, height: 12)
+                    Text(away.name).lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                Text(Self.suggestionReasonText(suggestion.reason))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .font(.caption)
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(String(localized: "Use this match for the folder"))
+    }
+
+    private static func suggestionReasonText(_ reason: MatchTeamSuggestions.Suggestion.Reason) -> String {
+        switch reason {
+        case .recognisedPlayers(let count):
+            return count == 1
+                ? String(localized: "1 player recognised", comment: "Why a match is suggested")
+                : String(localized: "\(count) players recognised", comment: "Why a match is suggested")
+        case .recentMatch(let folderName):
+            return String(localized: "Used in “\(folderName)”", comment: "Why a match is suggested: it was set up for a neighbouring folder")
+        }
+    }
+
+    /// Saves the suggested match the way the quick pick does, then resolves the numbers.
+    private func applySuggestion(_ suggestion: MatchTeamSuggestions.Suggestion) {
+        guard let folderURL, !isApplyingSuggestion else { return }
+        isApplyingSuggestion = true
+        Task {
+            let saved = await viewModel.setMatchTeams(
+                homeTeamID: suggestion.home.id, awayTeamID: suggestion.away?.id,
+                swapsShirtColors: false, folderURL: folderURL
+            )
+            isApplyingSuggestion = false
+            if saved { viewModel.runSportsResolution() }
         }
     }
 
@@ -1362,11 +1466,27 @@ private struct SportsReviewSidebar: View {
         return sentence + " "
     }
 
+    /// What to do next, in the header: choose teams, confirm numbers, or write the names. It
+    /// only points at Write Names once something confirmed is waiting to be written.
+    private func headerHint(reviewCount: Int) -> String {
+        if needsMatch {
+            return String(localized: "Choose the teams to match numbers to players", comment: "Jersey review queue header hint")
+        }
+        if reviewCount > 0 {
+            return viewModel.matchRoster?.isReviewingWithoutTeams == true
+                ? String(localized: "Confirm numbers, or name who wears them (P)", comment: "Jersey review queue header hint, reviewing without teams")
+                : String(localized: "Confirm numbers to name their players", comment: "Jersey review queue header hint")
+        }
+        return viewModel.hasConfirmedPlayersToAppend
+            ? String(localized: "Write Names puts confirmed names on photos")
+            : String(localized: "Nothing confirmed to write yet", comment: "Jersey review queue header hint when Write Names has nothing to add")
+    }
+
     private func header(reviewCount: Int, hiddenByFilter: Int) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "tray.full").font(.caption2).foregroundStyle(.secondary)
             Text("Review queue").font(.caption.weight(.semibold))
-            Text("Write Names puts confirmed names on photos")
+            Text(headerHint(reviewCount: reviewCount))
                 .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
             Spacer()
             if viewModel.reviewPhotoScope != nil {

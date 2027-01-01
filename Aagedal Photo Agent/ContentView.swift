@@ -6535,6 +6535,15 @@ private struct BrowserMetadataPanelHost: View {
     @State private var confirmedPeople: [CaptionConfirmedPerson] = []
     @State private var previousPhotoPeople: [String] = []
 
+    /// This folder's face-group names, for Person Shown suggestions (none while another folder's
+    /// face data is still loaded).
+    private var faceGroupNames: [String] {
+        guard let faceData = faceRecognitionViewModel.faceData,
+              let folderURL = browserViewModel.currentFolderURL,
+              faceData.folderURL.standardizedFileURL == folderURL.standardizedFileURL else { return [] }
+        return faceData.personShownSuggestionNames
+    }
+
     private var singleSelectedURL: URL? {
         guard browserViewModel.selectedImageCount == 1 else { return nil }
         return browserViewModel.lastClickedImageURL
@@ -6583,6 +6592,7 @@ private struct BrowserMetadataPanelHost: View {
             onPendingStatusChanged: onPendingStatusChanged,
             onPendingStatusChangedForURLs: onPendingStatusChangedForURLs,
             confirmedPeople: confirmedPeople,
+            faceGroupNames: faceGroupNames,
             previousPhotoPeople: previousPhotoPeople
         )
         .task(id: loadKey) {

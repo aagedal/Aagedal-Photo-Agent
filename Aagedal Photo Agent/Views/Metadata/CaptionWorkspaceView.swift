@@ -69,6 +69,8 @@ struct CaptionWorkspaceView: View {
     @State private var previewMode: CaptionPreviewMode = .fit
     @State private var showsConfirmedFaces = false
     @State private var confirmedPeople: [CaptionConfirmedPerson] = []
+    /// This folder's face-group names, for Person Shown suggestions.
+    @State private var faceGroupNames: [String] = []
     /// `confirmedPeople` mapped into the rendered preview's (possibly cropped) frame; faces
     /// outside the crop are absent. The names readout and Faces toggle use the full list.
     @State private var confirmedFaceOverlays: [CaptionConfirmedPerson] = []
@@ -253,6 +255,7 @@ struct CaptionWorkspaceView: View {
                                 moveCaptionFocus(from: field, reverse: reverse)
                             },
                             confirmedPeople: activeConfirmedPeople,
+                            faceGroupNames: faceGroupNames,
                             previousPhotoPeople: previousPhotoPeople,
                             onCopyPreviousPeople: { copyPreviousPeopleOnly() }
                         )
@@ -1933,6 +1936,8 @@ struct CaptionWorkspaceView: View {
         }
         guard !Task.isCancelled, session.acceptsPreview(load: token) else { return }
         confirmedPeople = people
+        let groupNames = faceData?.personShownSuggestionNames ?? []
+        if groupNames != faceGroupNames { faceGroupNames = groupNames }
         confirmedFaceOverlays = overlays
         hasActiveCropForOverlays = (crop?.isEffectiveCrop == true && cgImage != nil)
     }

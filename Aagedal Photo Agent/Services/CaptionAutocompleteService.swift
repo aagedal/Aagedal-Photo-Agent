@@ -7,6 +7,7 @@ nonisolated enum CaptionAutocompleteProvenance: Hashable, Sendable {
     case approvedList
     case structuredKeywords
     case structuredPersonShown
+    case faceGroups
     case knownPeople
     case currentFolder
     case utf8TextList(name: String)
@@ -17,6 +18,7 @@ nonisolated enum CaptionAutocompleteProvenance: Hashable, Sendable {
         case .approvedList: return String(localized: "Approved list")
         case .structuredKeywords: return String(localized: "Structured keywords")
         case .structuredPersonShown: return String(localized: "Person Names")
+        case .faceGroups: return String(localized: "Face Groups", comment: "Suggestion source: a name given to a face group in this folder")
         case .knownPeople: return String(localized: "Known People")
         case .currentFolder: return String(localized: "Current folder")
         case let .utf8TextList(name): return name
@@ -27,7 +29,7 @@ nonisolated enum CaptionAutocompleteProvenance: Hashable, Sendable {
         switch self {
         case .plannedMission: return 0
         case .approvedList: return 1
-        case .structuredKeywords, .structuredPersonShown: return 2
+        case .structuredKeywords, .structuredPersonShown, .faceGroups: return 2
         case .knownPeople: return 3
         case .currentFolder: return 4
         case .utf8TextList: return 5

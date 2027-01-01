@@ -665,4 +665,46 @@ struct InlineMentionServiceTests {
         #expect(ApprovedListService.prioritizedSuggestions(prefix: "h10", prioritizedWithCodes: prioritized, other: []).first?.canonical == "Petter Strand")
         #expect(ApprovedListService.prioritizedSuggestions(prefix: "3", prioritizedWithCodes: prioritized, other: []).first?.canonical == "Bård Finne")
     }
+
+    @Test("Named face groups become Person Shown suggestions, most-seen first, skipping left-out groups")
+    func faceGroupNamesAsPersonShownSuggestions() {
+        func group(_ name: String?, faces: Int, excluded: Bool = false) -> FaceGroup {
+            var group = FaceGroup(id: UUID(), name: name, representativeFaceID: UUID(),
+                                  faceIDs: (0..<faces).map { _ in UUID() })
+            if excluded { group.excludedFromPersonShown = true }
+            return group
+        }
+        let data = FolderFaceData(
+            folderURL: URL(fileURLWithPath: "/tmp/faces"),
+            faces: [],
+            groups: [
+                group("Ada Hansen", faces: 2),
+                group(nil, faces: 9),
+                group("Referee", faces: 7, excluded: true),
+                group("Bo Lie", faces: 3),
+                group("ada hansen", faces: 2),
+                group("  ", faces: 4),
+                group("Cato Berg", faces: 3)
+            ],
+            lastScanDate: .distantPast,
+            scanComplete: true
+        )
+        // Two "Ada Hansen" groups add up to 4 faces; ties sort by name.
+        #expect(data.personShownSuggestionNames == ["Ada Hansen", "Bo Lie", "Cato Berg"])
+
+        let candidates = data.personShownSuggestionNames.enumerated().map { index, name in
+            InlineMentionCandidate(kind: .person, canonicalValue: name, sourcePriority: 3,
+                                   sourceLabel: "Face Groups", originalOrder: index)
+        }
+        let ranked = InlineMentionService.rank(kind: .person, query: "bo", candidates: candidates)
+        #expect(ranked.first?.canonicalValue == "Bo Lie")
+
+        let seeds = data.personShownSuggestionNames.map {
+            CaptionAutocompleteSeed(field: .personShown, displayValue: $0, provenance: .faceGroups)
+        }
+        let typed = CaptionAutocompleteService.suggestions(
+            for: .personShown, query: "cat", currentMetadata: IPTCMetadata(), seeds: seeds)
+        #expect(typed.first?.displayValue == "Cato Berg")
+        #expect(typed.first?.provenances == [.faceGroups])
+    }
 }

@@ -12671,6 +12671,41 @@
         }
       }
     },
+    "%lld players recognised" : {
+      "comment" : "Why a match is suggested",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld Spieler erkannt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld jugadores reconocidos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld joueurs reconnus"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld spillere gjenkjent"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已识别 %lld 名球员"
+          }
+        }
+      }
+    },
     "%lld players · %@" : {
       "localizations" : {
         "de" : {
@@ -18239,6 +18274,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "1 名球员"
+          }
+        }
+      }
+    },
+    "1 player recognised" : {
+      "comment" : "Why a match is suggested",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 Spieler erkannt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 jugador reconocido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 joueur reconnu"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 spiller gjenkjent"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已识别 1 名球员"
           }
         }
       }
@@ -56864,6 +56934,41 @@
         }
       }
     },
+    "Choose the teams to match numbers to players" : {
+      "comment" : "Jersey review queue header hint",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle die Teams, um Nummern Spielern zuzuordnen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige los equipos para asociar los números a los jugadores"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez les équipes pour associer les numéros aux joueurs"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg lagene for å koble numre til spillere"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择球队，以便将号码与球员对应"
+          }
+        }
+      }
+    },
     "Choose the teams, so the numbers are matched to their team sheets" : {
       "localizations" : {
         "de" : {
@@ -65916,6 +66021,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "用键盘确认姓名、可能的匹配和合并。“已知人物”会从你的“否”回答中学习。"
+          }
+        }
+      }
+    },
+    "Confirm numbers to name their players" : {
+      "comment" : "Jersey review queue header hint",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bestätige Nummern, um ihre Spieler zu benennen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirma los números para nombrar a sus jugadores"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirmez les numéros pour nommer leurs joueurs"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bekreft numre for å navngi spillerne"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "确认号码以为其球员命名"
+          }
+        }
+      }
+    },
+    "Confirm numbers, or name who wears them (P)" : {
+      "comment" : "Jersey review queue header hint, reviewing without teams",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bestätige Nummern oder benenne, wer sie trägt (P)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirma los números o nombra a quién los lleva (P)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirmez les numéros ou nommez qui les porte (P)"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bekreft numre, eller navngi hvem som bærer dem (P)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "确认号码，或为穿着者命名 (P)"
           }
         }
       }
@@ -102381,6 +102556,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ansiktsgruppe"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "面孔分组"
+          }
+        }
+      }
+    },
+    "Face Groups" : {
+      "comment" : "Suggestion source: a name given to a face group in this folder",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gesichtsgruppen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grupos de caras"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Groupes de visages"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ansiktsgrupper"
           }
         },
         "zh-Hans" : {
@@ -145531,6 +145741,40 @@
         }
       }
     },
+    "More Match Settings…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weitere Spieleinstellungen …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Más ajustes del partido…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plus de réglages du match…"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flere kampinnstillinger…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更多比赛设置…"
+          }
+        }
+      }
+    },
     "More Variables" : {
       "localizations" : {
         "de" : {
@@ -149686,6 +149930,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "命名地点"
+          }
+        }
+      }
+    },
+    "Name These %lld as One Person…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese %lld als eine Person benennen …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombrar estas %lld como una sola persona…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nommer ces %lld comme une seule personne…"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navngi disse %lld som én person…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将这 %lld 张面孔命名为同一人…"
           }
         }
       }
@@ -162846,6 +163124,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "备注"
+          }
+        }
+      }
+    },
+    "Nothing confirmed to write yet" : {
+      "comment" : "Jersey review queue header hint when Write Names has nothing to add",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch nichts Bestätigtes zum Schreiben"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aún no hay nada confirmado para escribir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rien de confirmé à écrire pour l’instant"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingenting bekreftet å skrive ennå"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚无已确认的内容可写入"
           }
         }
       }
@@ -228641,6 +228954,41 @@
         }
       }
     },
+    "Suggested" : {
+      "comment" : "Header above suggested matches in the jersey review queue",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorschläge"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sugerencias"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suggestions"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forslag"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "建议"
+          }
+        }
+      }
+    },
     "Suggested Match" : {
       "localizations" : {
         "de" : {
@@ -273966,6 +274314,40 @@
         }
       }
     },
+    "Use this match for the folder" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Spiel für den Ordner verwenden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar este partido para la carpeta"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser ce match pour le dossier"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bruk denne kampen for mappen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将此比赛用于该文件夹"
+          }
+        }
+      }
+    },
     "Use {voiceMemoTranscript} in a metadata field to insert this text." : {
       "localizations" : {
         "de" : {
@@ -274064,6 +274446,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "供元数据字段和关键字中的 {initials} 变量使用（例如关键字 {initials}{date:yyMMdd}）。"
+          }
+        }
+      }
+    },
+    "Used in “%@”" : {
+      "comment" : "Why a match is suggested: it was set up for a neighbouring folder",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwendet in „%@“"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usado en «%@»"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilisé dans « %@ »"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brukt i «%@»"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已用于“%@”"
           }
         }
       }

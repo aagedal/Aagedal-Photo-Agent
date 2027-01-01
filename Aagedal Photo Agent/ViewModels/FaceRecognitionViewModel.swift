@@ -1199,6 +1199,9 @@ final class FaceRecognitionViewModel {
     private var confirmedNumbersByGroupID: [UUID: [NumberDetection]] = [:]
     /// Faces whose place in their group is borderline, for the subtle "double-check" marker.
     private(set) var matchDoubts: [UUID: FaceMatchDoubt] = [:]
+    /// Sports lens: the shirt number read on each face's jersey, shown as a small badge on the
+    /// face tile so it's clear which faces the numbers belong to. Rebuilt with the caches.
+    @ObservationIgnored private(set) var shirtNumberByFaceID: [UUID: Int] = [:]
     @ObservationIgnored private(set) var matchDoubtsTask: Task<Void, Never>?
     private(set) var namedGroups: [FaceGroup] = []
     private(set) var unnamedGroups: [FaceGroup] = []
@@ -1348,6 +1351,7 @@ final class FaceRecognitionViewModel {
             groupLookup = [:]
             facesByImageURL = [:]
             confirmedNumbersByGroupID = [:]
+            shirtNumberByFaceID = [:]
             matchDoubtsTask?.cancel()
             if !matchDoubts.isEmpty { matchDoubts = [:] }
             return
@@ -1466,7 +1470,29 @@ final class FaceRecognitionViewModel {
                 detections: faceData?.numberDetections ?? []
             )
             : [:]
+        shirtNumberByFaceID = activeLens == .sports
+            ? Self.shirtNumbers(faces: faceData?.faces ?? [], detections: faceData?.numberDetections ?? [])
+            : [:]
         updateMatchDoubts()
+    }
+
+    /// The number read on each face's shirt: a number reading attached to the face (unless it
+    /// was rejected), else the number found in the face's own torso area during the scan.
+    nonisolated static func shirtNumbers(faces: [DetectedFace], detections: [NumberDetection]) -> [UUID: Int] {
+        var numbers: [UUID: Int] = [:]
+        var rejected = Set<UUID>()
+        for detection in detections {
+            guard let faceID = detection.associatedFaceID else { continue }
+            if detection.effectiveClaimState == .rejected {
+                rejected.insert(faceID)
+            } else if numbers[faceID] == nil || detection.effectiveClaimState == .confirmed {
+                numbers[faceID] = detection.number
+            }
+        }
+        for face in faces where numbers[face.id] == nil && !rejected.contains(face.id) {
+            if let number = face.jerseyNumber { numbers[face.id] = number }
+        }
+        return numbers
     }
 
     /// Recompute the uncertain-match markers off-main. Debounced, because face data changes many

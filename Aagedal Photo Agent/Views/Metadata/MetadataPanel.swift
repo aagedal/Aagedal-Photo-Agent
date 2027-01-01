@@ -192,6 +192,8 @@ struct MetadataPanel: View {
     var onTabTraversalRequested: ((MetadataFieldID, Bool) -> Void)?
     /// Confirmed people on the current photo, placed by face or jersey number (ordered left-to-right, crop-aware in Caption Workspace).
     var confirmedPeople: [CaptionConfirmedPerson] = []
+    /// Names given to this folder's face groups (most-seen first), offered as Person Shown suggestions.
+    var faceGroupNames: [String] = []
     /// Person Shown names from the previous photo in the current sequence, shown subtly for quick reuse.
     var previousPhotoPeople: [String] = []
     /// Copies all `previousPhotoPeople` into the current photo's Person Shown.
@@ -482,8 +484,10 @@ struct MetadataPanel: View {
         let prioritizedForTypeahead: [(name: String, badge: String?, codes: [String])] = prioritizedFolderSlots.map {
             ($0.person.name, $0.slotBadge, $0.shortcutCodes)
         }
-        // Global fallback candidates (quick list, structured Person Shown tree, Known People).
+        // Fallback candidates: this folder's face groups, then the quick list, the structured
+        // Person Shown tree and Known People.
         let otherCandidates = personSuggestionMemo.merged([
+            faceGroupNames,
             quickList,
             StructuredKeywordService.personShown.allSearchableNames(),
             KnownPeopleNameSuggestions.shared.currentNames
@@ -738,6 +742,9 @@ struct MetadataPanel: View {
                         InlineMentionService.canonicalKey($0.person.name) == needle
                     }) {
                         sources.append(missionEntry.badge)
+                    }
+                    if faceGroupNames.contains(where: { InlineMentionService.canonicalKey($0) == needle }) {
+                        sources.append(String(localized: "Face Groups", comment: "Suggestion source: a name given to a face group in this folder"))
                     }
                     if settingsViewModel.loadPersonShownList().contains(where: { InlineMentionService.canonicalKey($0) == needle }) {
                         sources.append(String(localized: "Quick list"))
@@ -1250,6 +1257,9 @@ struct MetadataPanel: View {
                     provenance: .plannedMission
                 )
             }
+            seeds += faceGroupNames.map {
+                CaptionAutocompleteSeed(field: field, displayValue: $0, provenance: .faceGroups)
+            }
             seeds += StructuredKeywordService.personShown.allSearchableNames().map { name in
                 let insertion = StructuredKeywordService.personShown.activation(forName: name)?.values ?? [name]
                 return CaptionAutocompleteSeed(
@@ -1373,6 +1383,16 @@ struct MetadataPanel: View {
                 ))
                 order += 1
             }
+            for name in faceGroupNames {
+                candidates.append(InlineMentionCandidate(
+                    kind: .person,
+                    canonicalValue: name,
+                    sourcePriority: 3,
+                    sourceLabel: String(localized: "Face Groups", comment: "Suggestion source: a name given to a face group in this folder"),
+                    originalOrder: order
+                ))
+                order += 1
+            }
             let personService = StructuredKeywordService.personShown
             for node in personService.allMentionNodes() {
                 candidates.append(InlineMentionCandidate(
@@ -1384,7 +1404,7 @@ struct MetadataPanel: View {
                     expansionValues: node.expansionValues,
                     relatedKeywords: node.relatedKeywords,
                     categoryKeywords: node.categoryKeywords,
-                    sourcePriority: 3,
+                    sourcePriority: 4,
                     sourceLabel: String(localized: "Person Names"),
                     originalOrder: order
                 ))
@@ -1394,7 +1414,7 @@ struct MetadataPanel: View {
                 candidates.append(InlineMentionCandidate(
                     kind: .person,
                     canonicalValue: name,
-                    sourcePriority: 4,
+                    sourcePriority: 5,
                     sourceLabel: String(localized: "Quick list"),
                     originalOrder: order
                 ))
@@ -1404,7 +1424,7 @@ struct MetadataPanel: View {
                 candidates.append(InlineMentionCandidate(
                     kind: .person,
                     canonicalValue: name,
-                    sourcePriority: 5,
+                    sourcePriority: 6,
                     sourceLabel: String(localized: "Known People"),
                     originalOrder: order
                 ))
