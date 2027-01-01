@@ -1658,7 +1658,7 @@ final class ProvenanceDrawingNSTextView: NSTextView {
 // MARK: - Hover Popover Card
 
 private struct VariableProvenanceHoverCard: View {
-    static let cardWidth: CGFloat = 300
+    static let cardWidth: CGFloat = 320
 
     let span: VariableProvenanceSpan
     let staleness: VariableSpanStaleness
