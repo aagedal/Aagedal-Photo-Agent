@@ -705,6 +705,7 @@ final class FaceRecognitionViewModel {
         for change in step.changes {
             guard let index = detections.firstIndex(where: { $0.id == change.before.id }) else { continue }
             let old = change.before
+            detections[index].associatedFaceID = old.associatedFaceID
             detections[index].number = old.number
             detections[index].numberConfidence = old.numberConfidence
             detections[index].teamSide = old.teamSide
@@ -4894,7 +4895,16 @@ final class FaceRecognitionViewModel {
     /// number is linked to the group's representative face and named with the group's name (or, if
     /// the group is unnamed, the group takes the number's resolved name). Either way it then
     /// writes on Apply.
+    ///
+    /// Recorded as a jersey review step, so the queue's ⌘Z takes a dropped number back like any
+    /// other answer.
     func bindNumberDetection(_ detectionID: UUID, toGroup groupID: UUID) {
+        recordingReviewStep(.confirmed, [detectionID]) {
+            applyNumberBinding(detectionID, toGroup: groupID)
+        }
+    }
+
+    private func applyNumberBinding(_ detectionID: UUID, toGroup groupID: UUID) {
         guard var data = faceData, var detections = data.numberDetections,
               let i = detections.firstIndex(where: { $0.id == detectionID }),
               let group = data.groups.first(where: { $0.id == groupID }) else { return }
@@ -4912,6 +4922,7 @@ final class FaceRecognitionViewModel {
             commitFaceEdit(data)
             // Name the previously-unnamed group with the number's player (user-asserted identity).
             nameGroup(groupID, name: resolved)
+            reviewStepChangedGroups = true
         } else {
             data.numberDetections = detections
             commitFaceEdit(data)
@@ -7354,6 +7365,88 @@ extension FaceRecognitionViewModel {
             // Taking the face out of a shared group also rules that group out.
             createNewGroup(withFaces: [faceID])
         }
+    }
+
+    /// Drag payload of a review card's picture: the face or group it asks about, resolved
+    /// against the live queue when it lands (`dropFaceReviewItem`).
+    static func faceReviewDragPayload(for item: FaceReviewItem) -> String { "review:\(item.id)" }
+
+    static func faceReviewItemID(fromDragPayload payload: String) -> String? {
+        guard payload.hasPrefix("review:") else { return nil }
+        let id = String(payload.dropFirst("review:".count))
+        return id.isEmpty ? nil : id
+    }
+
+    /// The queue item with this id, whatever the browser's filters (a drop can come from a card
+    /// the filters have since hidden).
+    private func faceReviewQueueItem(id: String) -> FaceReviewItem? {
+        allFaceReviewItems.first { $0.id == id } ?? allUnnamedReviewItems.first { $0.id == id }
+    }
+
+    /// A review card's picture dropped onto a group: the answer is "this is that group's
+    /// person", in one undoable queue step. A face moves into the group (kept, if it is already
+    /// there; Unmatched counts as No); a group merges into it. Returns false when the drop
+    /// means nothing, so the drag can bounce back.
+    @discardableResult
+    func dropFaceReviewItem(id: String, onGroup targetGroupID: UUID) -> Bool {
+        guard let item = faceReviewQueueItem(id: id) else { return false }
+        return dropFaceReviewItem(item, onGroup: targetGroupID)
+    }
+
+    @discardableResult
+    func dropFaceReviewItem(_ item: FaceReviewItem, onGroup targetGroupID: UUID) -> Bool {
+        // Unmatched is a synthetic card over the single faces, not a stored group.
+        let isUnmatchedTarget = targetGroupID == Self.unmatchedGroupID
+        guard isUnmatchedTarget || groupLookup[targetGroupID] != nil else { return false }
+        let trimmedName = groupLookup[targetGroupID]?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let targetName: String? = trimmedName.isEmpty ? nil : trimmedName
+
+        switch item.kind {
+        case .uncertainFace(let faceID, let groupID, _):
+            if isUnmatchedTarget {
+                rejectFaceReviewItem(item)
+            } else if groupID == targetGroupID {
+                recordingFaceReviewStep(String(localized: "Kept face in its group")) { confirmMatches([faceID]) }
+            } else {
+                let summary = targetName.map { String(localized: "Moved face to \($0)") }
+                    ?? String(localized: "Moved face to another group")
+                recordingFaceReviewStep(summary) { moveFaces([faceID], toGroup: targetGroupID) }
+            }
+            return true
+        case .autoNamed, .knownPerson, .possibleMerge, .unnamed:
+            let sourceID = item.groupID
+            // A whole group can't be "unmatched", and onto itself is no answer.
+            guard !isUnmatchedTarget, sourceID != targetGroupID else { return false }
+            let summary = targetName.map { String(localized: "Merged into \($0)") } ?? String(localized: "Merged groups")
+            recordingFaceReviewStep(summary) {
+                mergeGroups(sourceID: sourceID, into: targetGroupID)
+                // Questions about the merged-away group are answered.
+                knownPersonSuggestions.removeAll { $0.groupID == sourceID }
+                mergeSuggestions.removeAll { $0.group1ID == sourceID || $0.group2ID == sourceID }
+            }
+            return true
+        }
+    }
+
+    /// A review card's face dropped on empty space in the group overview: someone else, in a
+    /// group of their own (the card's "New person" answer). Groups have nowhere to go there.
+    @discardableResult
+    func dropFaceReviewItemOnEmptySpace(id: String) -> Bool {
+        guard let item = faceReviewQueueItem(id: id) else { return false }
+        return dropFaceReviewItemOnEmptySpace(item)
+    }
+
+    @discardableResult
+    func dropFaceReviewItemOnEmptySpace(_ item: FaceReviewItem) -> Bool {
+        guard case .uncertainFace = item.kind else { return false }
+        newPersonForFaceReviewItem(item)
+        return true
+    }
+
+    /// Whether a review card's drag carries a single face (which empty space can take).
+    func faceReviewDragIsFace(_ payload: String) -> Bool {
+        guard let id = Self.faceReviewItemID(fromDragPayload: payload) else { return false }
+        return id.hasPrefix("face:")
     }
 
     /// What the queue's Name… answer means for an item: "this is <name>".

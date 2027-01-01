@@ -228,8 +228,12 @@ final class FaceGroupCollectionView: NSCollectionView {
         let location = convert(sender.draggingLocation, from: nil)
         // A number drag (from the Sports review queue) only makes sense dropped on a group card,
         // never on empty space — so don't offer the "New Group" affordance for it.
-        let isNumberDrag = sender.draggingPasteboard.string(forType: .string)?.hasPrefix("number:") == true
-        let isDraggingFaces = draggedGroupID == nil && !isNumberDrag
+        let payload = sender.draggingPasteboard.string(forType: .string) ?? ""
+        let isNumberDrag = payload.hasPrefix("number:")
+        // A review card's picture: a single face can start a new group, a whole group can't.
+        let isReviewDrag = FaceRecognitionViewModel.faceReviewItemID(fromDragPayload: payload) != nil
+        let isReviewFaceDrag = isReviewDrag && controller?.viewModel.faceReviewDragIsFace(payload) == true
+        let isDraggingFaces = draggedGroupID == nil && !isNumberDrag && (!isReviewDrag || isReviewFaceDrag)
 
         // Clear all highlights first
         for item in visibleItems() {
@@ -284,7 +288,13 @@ final class FaceGroupCollectionView: NSCollectionView {
         let indexPath = indexPathForItem(at: location)
         let targetItem = indexPath.flatMap { self.item(at: $0) }
 
-        if pasteboard.hasPrefix("number:") {
+        if let reviewItemID = FaceRecognitionViewModel.faceReviewItemID(fromDragPayload: pasteboard) {
+            // A face or group dragged from a review-queue card: answers that card.
+            if let cardItem = targetItem as? FaceGroupCardItem, let targetGroupID = cardItem.cardView.groupID {
+                return controller.viewModel.dropFaceReviewItem(id: reviewItemID, onGroup: targetGroupID)
+            }
+            return targetItem == nil && controller.viewModel.dropFaceReviewItemOnEmptySpace(id: reviewItemID)
+        } else if pasteboard.hasPrefix("number:") {
             // A jersey/bib number dragged from the Sports review queue or unmatched strip onto a
             // person's group — bind the number claim to that person.
             guard let detectionID = UUID(uuidString: String(pasteboard.dropFirst(7))) else { return false }
