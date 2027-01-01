@@ -5500,11 +5500,14 @@ struct EditWorkspaceView: View {
                 let small = sourceCIImage.transformed(
                     by: CGAffineTransform(scaleX: scale, y: scale)
                 )
-                let filtered = CameraRawApproximation.apply(
+                // Async: the sync `apply` does a `queue.sync` + `waitUntilCompleted` offscreen
+                // render, which blocked the main actor behind any queued interactive render.
+                let filtered = await CameraRawApproximation.applyAsync(
                     to: small,
                     settings: settings,
                     exifOrientation: orientation
                 )
+                guard !Task.isCancelled else { return nil }
                 let scopeSource = CameraRawApproximation.applyCrop(
                     to: filtered,
                     originalExtent: small.extent,
