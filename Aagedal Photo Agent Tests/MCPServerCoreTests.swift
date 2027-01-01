@@ -1448,6 +1448,14 @@ struct MCPServerCoreTests {
         #expect(throws: MCPAuthorizationError.outsideAuthorizedRoots) {
             _ = try store.authorizeExistingPath(outsideFile.path)
         }
+        // A missing path outside every root must fail identically to an existing one, so the
+        // error code can't be used to probe whether arbitrary files exist.
+        let missingOutside = outsideFile.deletingLastPathComponent()
+            .appendingPathComponent("missing-\(UUID().uuidString).jpg")
+        #expect(!FileManager.default.fileExists(atPath: missingOutside.path))
+        #expect(throws: MCPAuthorizationError.outsideAuthorizedRoots) {
+            _ = try store.authorizeExistingPath(missingOutside.path)
+        }
     }
 
     @Test("Replacing an authorized folder at the same path revokes the grant")
