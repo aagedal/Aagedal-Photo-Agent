@@ -1285,6 +1285,9 @@ struct EditWorkspaceView: View {
         .onReceive(NotificationCenter.default.publisher(for: .watermarkLibraryDidChange)) { _ in
             refreshPreviewAfterWatermarkLibraryChange()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .watermarkDecodedImagesDidLoad)) { _ in
+            refreshPreviewAfterWatermarkLibraryChange()
+        }
         .onChange(of: isOverlayPresented, initial: true) { _, presented in
             // The key monitor closure captured this view value at install time, so the
             // flag must live in the reference-typed input session to be read live.
