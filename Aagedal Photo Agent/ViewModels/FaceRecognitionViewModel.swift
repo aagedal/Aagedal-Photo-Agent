@@ -628,6 +628,11 @@ final class FaceRecognitionViewModel {
         var groupsBefore: (groups: [FaceGroup], faces: [DetectedFace])? = nil
         let revisionBefore: UInt64
         var revisionAfter: UInt64
+        /// `faceDataRevision` right after the step. Live-scan batches and jersey-pass readings
+        /// change face data without bumping `userEditRevision`; restoring `groupsBefore` over
+        /// them would silently drop every face found since.
+        var faceDataRevisionAfter: UInt64 = 0
+        var faceDataRevisionBefore: UInt64 = 0
     }
 
     /// The latest decision still in effect. Decisions overtaken by something else, such as new
@@ -640,8 +645,13 @@ final class FaceRecognitionViewModel {
                 byID[change.after.id].map { Self.isSameClaim($0, change.after) } ?? false
             }
         }
-        // Putting groups back after another edit would undo that edit too.
-        if let step, step.groupsBefore != nil, step.revisionAfter != userEditRevision { return nil }
+        // Putting groups back after another edit — or after a live scan added faces — would
+        // undo that too (the face review queue applies the same rule in `lastFaceReviewStep`).
+        if let step, step.groupsBefore != nil {
+            guard step.revisionAfter == userEditRevision,
+                  step.faceDataRevisionAfter == faceDataRevision,
+                  !isScanning(folderURL: faceData?.folderURL) else { return nil }
+        }
         return step
     }
 
@@ -662,6 +672,7 @@ final class FaceRecognitionViewModel {
         let ids = Set(detectionIDs)
         let ambiguousIDs = Set(ambiguousNumberDetections.map(\.id))
         let revisionBefore = userEditRevision
+        let faceRevisionBefore = faceDataRevision
         isRecordingReviewStep = true
         reviewStepChangedGroups = false
         edits()
@@ -677,7 +688,9 @@ final class FaceRecognitionViewModel {
         guard !changes.isEmpty else { return }
         reviewSteps.append(SportsReviewStep(action: action, changes: changes,
                                             groupsBefore: reviewStepChangedGroups ? (before.groups, before.faces) : nil,
-                                            revisionBefore: revisionBefore, revisionAfter: userEditRevision))
+                                            revisionBefore: revisionBefore, revisionAfter: userEditRevision,
+                                            faceDataRevisionAfter: faceDataRevision,
+                                            faceDataRevisionBefore: faceRevisionBefore))
         if reviewSteps.count > 100 { reviewSteps.removeFirst() }
     }
 
@@ -714,6 +727,10 @@ final class FaceRecognitionViewModel {
         // The state is again what the previous step left, so ⌘Z can continue with that one.
         if let last = reviewSteps.indices.last, reviewSteps[last].revisionAfter == step.revisionBefore {
             reviewSteps[last].revisionAfter = userEditRevision
+            // Only when nothing else (a live-scan batch) changed face data in between.
+            if reviewSteps[last].faceDataRevisionAfter == step.faceDataRevisionBefore {
+                reviewSteps[last].faceDataRevisionAfter = faceDataRevision
+            }
         }
         return step.changes.first?.before.id
     }
@@ -3536,6 +3553,7 @@ final class FaceRecognitionViewModel {
         }
         if let jerseyStep, let index = reviewSteps.firstIndex(where: { $0.id == jerseyStep }) {
             reviewSteps[index].revisionAfter = userEditRevision
+            reviewSteps[index].faceDataRevisionAfter = faceDataRevision
         }
     }
 
