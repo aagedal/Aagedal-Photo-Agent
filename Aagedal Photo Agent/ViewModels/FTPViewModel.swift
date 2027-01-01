@@ -105,7 +105,7 @@ nonisolated enum FTPUploadRedaction {
             }
             guard let data = try? Data(contentsOf: sidecarURL),
                   !data.isEmpty,
-                  (try? XMLDocument(data: data)) != nil,
+                  (try? XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever])) != nil,
                   sidecarService.loadSidecar(fromData: data, imageAspect: { ImagePixelAspect.aspect(at: url) }) != nil else {
                 unverifiable.insert(url)
                 continue

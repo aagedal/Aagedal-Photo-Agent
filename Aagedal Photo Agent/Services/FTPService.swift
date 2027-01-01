@@ -921,9 +921,18 @@ private nonisolated final class FTPCurlProcessState: @unchecked Sendable {
 /// The one place curl processes are launched. Cancellation sends SIGTERM and, if curl is still
 /// running after a short grace period (e.g. blocked on a dead socket), SIGKILL — so Cancel stops
 /// an in-flight file promptly. On exit the pipes are drained to EOF before the result is built,
-/// so curl's final "curl: (N) …" line is never lost to the readability-handler race.
+/// so curl's final "curl: (N) …" line is always part of it.
 nonisolated enum FTPCurlProcessExecutor {
     static let terminationGracePeriod: TimeInterval = 2
+
+    /// curl reads `~/.curlrc` (or `$CURL_HOME`/`$XDG_CONFIG_HOME` curlrc) unless `-q` is the
+    /// very first argument. A stray `insecure`, `proxy` or `trace-ascii` line there would
+    /// silently disable FTPS certificate checks, reroute the transfer, or dump the `PASS`
+    /// exchange to disk while the UI still reports a verified connection.
+    static func launchArguments(_ arguments: [String], for executableURL: URL) -> [String] {
+        guard executableURL.lastPathComponent == "curl", arguments.first != "-q" else { return arguments }
+        return ["-q"] + arguments
+    }
 
     static func run(
         executableURL: URL,
@@ -933,7 +942,7 @@ nonisolated enum FTPCurlProcessExecutor {
         try Task.checkCancellation()
         let process = Process()
         process.executableURL = executableURL
-        process.arguments = arguments
+        process.arguments = launchArguments(arguments, for: executableURL)
         let stdout = Pipe()
         let stderr = Pipe()
         let state = FTPCurlProcessState()
@@ -941,65 +950,56 @@ nonisolated enum FTPCurlProcessExecutor {
         let stderrBuffer = FTPCurlProcessBuffer()
         process.standardOutput = stdout
         process.standardError = stderr
-        stdout.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            if data.isEmpty {
-                // Clear handler on EOF to avoid a 100% CPU DispatchSourceRead spin loop on macOS.
-                handle.readabilityHandler = nil
-                return
-            }
-            stdoutBuffer.append(data)
-        }
-        stderr.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            if data.isEmpty {
-                handle.readabilityHandler = nil
-                return
-            }
-            stderrBuffer.append(data)
-            if let text = String(data: data, encoding: .utf8) {
-                state.observeProgress(text)
-                stderrChunk?(text)
-            }
-        }
+        // Both pipes are drained by blocking reads tracked by `drains`; the termination handler
+        // waits for them to hit EOF before building the result. (Readability handlers can't
+        // give that guarantee: clearing one does not wait for a callback already holding curl's
+        // final "curl: (N) …" bytes, so the line could land after the result was returned and
+        // a timeout would be misreported as "server unreachable".) Entered before launch so a
+        // process that exits instantly can't race past the wait.
+        let drains = DispatchGroup()
+        drains.enter()
+        drains.enter()
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 process.terminationHandler = { process in
                     ActiveSubprocessRegistry.shared.unregister(process)
-                    stdout.fileHandleForReading.readabilityHandler = nil
-                    stderr.fileHandleForReading.readabilityHandler = nil
-                    // Drain whatever the handlers had not read yet (curl's last error line),
-                    // using the throwing Swift API instead of ObjC `readDataToEndOfFile()`.
-                    if let remaining = try? stdout.fileHandleForReading.readToEnd(), !remaining.isEmpty {
-                        stdoutBuffer.append(remaining)
-                    }
-                    if let remaining = try? stderr.fileHandleForReading.readToEnd(), !remaining.isEmpty {
-                        stderrBuffer.append(remaining)
-                    }
-                    let outcome = state.claim()
-                    guard outcome.claimed else { return }
-                    // A clean exit 0 means the file arrived (and was renamed): report it even
-                    // if a cancel arrived meanwhile, or Resume would upload it a second time.
-                    let succeeded = process.terminationReason == .exit && process.terminationStatus == 0
-                    if outcome.cancelled, !succeeded {
-                        continuation.resume(throwing: CancellationError())
-                    } else {
-                        continuation.resume(returning: FTPService.DeliveryProcessResult(
-                            terminationStatus: process.terminationStatus,
-                            standardOutput: stdoutBuffer.string,
-                            standardError: stderrBuffer.string
-                        ))
+                    DispatchQueue.global(qos: .utility).async {
+                        // Bounded: an orphaned grandchild holding an inherited pipe open must
+                        // not hang the upload forever.
+                        _ = drains.wait(timeout: .now() + pipeDrainTimeout)
+                        let outcome = state.claim()
+                        guard outcome.claimed else { return }
+                        // A clean exit 0 means the file arrived (and was renamed): report it even
+                        // if a cancel arrived meanwhile, or Resume would upload it a second time.
+                        let succeeded = process.terminationReason == .exit && process.terminationStatus == 0
+                        if outcome.cancelled, !succeeded {
+                            continuation.resume(throwing: CancellationError())
+                        } else {
+                            continuation.resume(returning: FTPService.DeliveryProcessResult(
+                                terminationStatus: process.terminationStatus,
+                                standardOutput: stdoutBuffer.string,
+                                standardError: stderrBuffer.string
+                            ))
+                        }
                     }
                 }
                 do {
                     ActiveSubprocessRegistry.shared.register(process)
                     try process.run()
+                    drain(stdout.fileHandleForReading, group: drains) { stdoutBuffer.append($0) }
+                    drain(stderr.fileHandleForReading, group: drains) { data in
+                        stderrBuffer.append(data)
+                        if let text = String(data: data, encoding: .utf8) {
+                            state.observeProgress(text)
+                            stderrChunk?(text)
+                        }
+                    }
                     if state.install(process) { terminate(process) }
                 } catch {
                     ActiveSubprocessRegistry.shared.unregister(process)
-                    stdout.fileHandleForReading.readabilityHandler = nil
-                    stderr.fileHandleForReading.readabilityHandler = nil
+                    drains.leave()
+                    drains.leave()
                     let outcome = state.claim()
                     if outcome.claimed {
                         continuation.resume(throwing: outcome.cancelled ? CancellationError() : error)
@@ -1008,6 +1008,34 @@ nonisolated enum FTPCurlProcessExecutor {
             }
         } onCancel: {
             state.cancel()
+        }
+    }
+
+    /// How long the result waits after exit for curl's pipes to reach EOF.
+    static let pipeDrainTimeout: DispatchTimeInterval = .seconds(2)
+
+    /// Reads `handle` to EOF on a utility thread and leaves `group` (which the caller already
+    /// entered). POSIX `read` hands over each chunk as soon as the kernel has it, so progress
+    /// keeps streaming; `FileHandle.read(upToCount:)` would wait for a full buffer.
+    private static func drain(
+        _ handle: FileHandle,
+        group: DispatchGroup,
+        onChunk: @escaping @Sendable (Data) -> Void
+    ) {
+        DispatchQueue.global(qos: .utility).async {
+            defer { group.leave() }
+            let fd = handle.fileDescriptor
+            var buffer = [UInt8](repeating: 0, count: 65_536)
+            while true {
+                let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+                if count > 0 {
+                    onChunk(Data(buffer[..<count]))
+                } else if count < 0, errno == EINTR {
+                    continue
+                } else {
+                    return
+                }
+            }
         }
     }
 
