@@ -29,6 +29,9 @@ struct FaceReviewSidebar: View {
     @AppStorage("faceReviewSidebarCollapsed") private var isCollapsed = false
     @State private var dragStartWidth: Double?
     @State private var focusedID: String?
+    /// The question whose group was last scrolled to, so coming back to the queue from the
+    /// face groups doesn't undo the scrolling done there.
+    @State private var revealedID: String?
     /// Questions put off with "Decide later" (L), in that order: they wait at the end of the queue.
     /// Only for this session; nothing about them is stored.
     @State private var deferredIDs: [String] = []
@@ -104,7 +107,9 @@ struct FaceReviewSidebar: View {
             }
             .onChange(of: keyboardFocused) { _, focused in
                 selectionState.keyboardAreaDidChange(.queue, isActive: focused)
-                if focused { revealFocusedGroup() }
+                // Only a question that moved on while the grid had the keyboard; back on the
+                // same one, the grid stays where the user scrolled it (to find a group to drag to).
+                if focused, focusedID != revealedID { revealFocusedGroup() }
             }
             .onChange(of: selectionState.queueFocusRequestToken) { _, _ in
                 keyboardFocused = false
@@ -445,6 +450,7 @@ struct FaceReviewSidebar: View {
     /// Scrolls the face groups on the left to the group the answer points to, which is marked.
     private func revealFocusedGroup() {
         guard let item = viewModel.faceReviewQueue.first(where: { $0.id == focusedID }) else { return }
+        revealedID = item.id
         selectionState.revealGroup(item.targetGroupID)
     }
 

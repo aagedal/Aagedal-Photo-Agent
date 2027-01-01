@@ -1036,6 +1036,8 @@ private struct SportsReviewSidebar: View {
     @AppStorage(reviewQueueExpandedKey) private var isExpanded = false
     @State private var dragStartWidth: Double?
     @State private var focusedID: UUID?
+    /// The number whose group was last scrolled to (see FaceReviewSidebar).
+    @State private var revealedID: UUID?
     @State private var editingNumberForID: UUID?
     @State private var editingNumberInitialText: String?
     /// The card whose missing player is being named for the team sheet.
@@ -1158,7 +1160,8 @@ private struct SportsReviewSidebar: View {
             }
             .onChange(of: keyboardFocused) { _, focused in
                 selectionState.keyboardAreaDidChange(.queue, isActive: focused)
-                if focused { revealFocusedGroup() }
+                // Only a number that moved on meanwhile; see FaceReviewSidebar.
+                if focused, focusedID != revealedID { revealFocusedGroup() }
             }
             .onChange(of: focusedID) { _, _ in
                 // Not while someone works in the grid (see FaceReviewSidebar).
@@ -1555,6 +1558,7 @@ private struct SportsReviewSidebar: View {
     /// Scrolls the face groups on the left to where confirming the focused number puts it.
     private func revealFocusedGroup() {
         let item = viewModel.sportsReviewItems.first { $0.id == focusedID }
+        revealedID = focusedID
         switch reviewTarget(for: item) {
         case .group(let groupID, _): selectionState.revealGroup(groupID)
         case .newGroup: selectionState.revealGroup(FaceSelectionState.newGroupCardID)
