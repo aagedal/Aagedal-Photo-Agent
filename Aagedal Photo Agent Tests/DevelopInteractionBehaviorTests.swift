@@ -424,6 +424,48 @@ struct DevelopInteractionBehaviorTests {
         viewModel.setImagesCascadeSuppressedForTesting(false)
     }
 
+    @Test("A URL listed twice in the manual order sorts once instead of trapping the sorted index")
+    @MainActor
+    func manualOrderDuplicateDoesNotTrap() async {
+        await withRestoredSortDefaults {
+            let viewModel = BrowserViewModel()
+            viewModel.sortReversed = false
+            let images = browserImages(["a", "b", "c"])
+            viewModel.images = images
+            viewModel.sortOrder = .manual
+            // A file deleted outside the app, then another renamed onto its name.
+            viewModel.manualOrder = [images[1].url, images[0].url, images[1].url]
+            viewModel.batchUpdate {}
+            #expect(viewModel.sortedImages.map(\.filename) == ["b.jpg", "a.jpg", "c.jpg"])
+        }
+    }
+
+    @Test("Photos trashed from a face view during a suppressed metadata load leave a consistent index")
+    @MainActor
+    func externallyTrashedPhotosReindexDuringSuppressedLoad() async {
+        await withRestoredSortDefaults {
+            let viewModel = BrowserViewModel()
+            viewModel.sortReversed = false
+            let images = browserImages(["a", "b", "c"])
+            viewModel.images = images
+            viewModel.sortOrder = .manual
+            viewModel.manualOrder = [images[2].url, images[1].url, images[0].url]
+            viewModel.batchUpdate {}
+            viewModel.applySelection(ids: [images[2].url], active: images[2].url)
+
+            viewModel.setImagesCascadeSuppressedForTesting(true)
+            viewModel.removeDeletedImages([images[1].url])
+
+            #expect(viewModel.urlToImageIndex == [images[0].url: 0, images[2].url: 1])
+            #expect(viewModel.manualOrder == [images[2].url, images[0].url])
+            #expect(viewModel.visibleImages.map(\.filename) == ["c.jpg", "a.jpg"])
+            // With the stale index (c → 2) this read went past the end of `images`.
+            #expect(viewModel.firstSelectedImage?.url == images[2].url)
+            #expect(viewModel.validImageIndex(for: images[1].url) == nil)
+            viewModel.setImagesCascadeSuppressedForTesting(false)
+        }
+    }
+
     @Test("A folder refresh that lists a copy before Duplicate finishes doesn't insert it twice")
     @MainActor
     func duplicateRacingRefreshDoesNotDuplicateURL() async throws {

@@ -1162,7 +1162,7 @@ private struct FaceReviewNameField: NSViewRepresentable {
             other: {
                 (settings?.loadPersonShownList() ?? [])
                     + StructuredKeywordService.personShown.allSearchableNames()
-                    + KnownPeopleService.shared.getAllPeople().map(\.name)
+                    + KnownPeopleNameSuggestions.shared.currentNames
                     + model.sortedGroups.compactMap(\.name)
             }
         )

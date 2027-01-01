@@ -1272,6 +1272,9 @@ final class MetalEditPipeline: @unchecked Sendable {
             var lastFailedAssetIDs: [UUID] = []
             var lastFailedLibraryRevision = -1
             var failedRetryAfter: ContinuousClock.Instant?
+            /// `WatermarkDecodedImageCache.generation` when the partial build was memoized; a
+            /// background PNG load finishing since invalidates the cooldown.
+            var lastFailedCacheGeneration = -1
             var activeDisplayLayers: [WatermarkLayer] = []
             var frame: UInt32 = 0
             var imageSize = MTLSize(width: 0, height: 0, depth: 0)
@@ -1623,7 +1626,9 @@ final class MetalEditPipeline: @unchecked Sendable {
             $0.lastFailedAssetIDs = []
             $0.lastFailedLibraryRevision = -1
             $0.failedRetryAfter = nil
+            $0.lastFailedCacheGeneration = -1
         }
+        WatermarkDecodedImageCache.shared.removeAll()
     }
 
     nonisolated var hasCachedWatermarkTexture: Bool {
@@ -4185,9 +4190,14 @@ final class MetalEditPipeline: @unchecked Sendable {
         // On the live main-thread path, avoid hammering CloudCoordinatedIO.readData at 120 Hz
         // when a watermark asset is missing or iCloud-evicted: reuse the last partial/empty build
         // for a short cooldown window unless the library revision or requested asset set changes.
-        if case .mainThread = stateExecutor,
+        let isLivePath: Bool
+        if case .mainThread = stateExecutor { isLivePath = true } else { isLivePath = false }
+        let decodedCache = WatermarkDecodedImageCache.shared
+        let cacheGeneration = decodedCache.generation
+        if isLivePath,
            distinctIDs == cached.lastFailedAssetIDs,
            cached.lastFailedLibraryRevision == libraryRevision,
+           cached.lastFailedCacheGeneration == cacheGeneration,
            let retryAfter = cached.failedRetryAfter,
            ContinuousClock.now < retryAfter {
             return cached.lastBuiltAspects
@@ -4195,20 +4205,38 @@ final class MetalEditPipeline: @unchecked Sendable {
 
         var decoded: [(id: UUID, image: CGImage)] = []
         var failedIDs: [UUID] = []
+        // Live preview only: PNGs still loading in the background (see below).
+        var pendingIDs: [UUID] = []
         for id in distinctIDs {
-            guard let data = try? CloudCoordinatedIO.readData(at: WatermarkStore.resolvedImageURL(forAssetID: id)),
-                  let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let cgImage = Self.watermarkImage(from: source),
-                  cgImage.width > 0, cgImage.height > 0
-            else {
+            if let image = decodedCache.image(for: id, revision: libraryRevision) {
+                decoded.append((id, image))
+                continue
+            }
+            if isLivePath {
+                // Never read on the main thread: resolving the iCloud container and the
+                // coordinated read of an evicted PNG block until it downloads (indefinitely
+                // offline). Load in the background and redraw when it lands.
+                if decodedCache.recentlyFailed(id, revision: libraryRevision) {
+                    failedIDs.append(id)
+                } else {
+                    pendingIDs.append(id)
+                }
+                continue
+            }
+            guard let cgImage = Self.readWatermarkImage(assetID: id) else {
                 failedIDs.append(id)
                 continue
             }
+            decodedCache.store(cgImage, for: id, revision: libraryRevision)
             decoded.append((id, cgImage))
+        }
+        if !pendingIDs.isEmpty {
+            decodedCache.loadInBackground(pendingIDs, revision: libraryRevision)
         }
         // Exports consult this so a file rendered without a layer is reported, even when the
         // PNG exists but its (coordinated) read failed, e.g. mid-sync.
         WatermarkTextureLoadFailures.record(failed: failedIDs, loaded: decoded.map(\.id))
+        let unresolvedIDs = failedIDs + pendingIDs
         guard !decoded.isEmpty else {
             updateWatermarkState {
                 $0.texture = nil
@@ -4218,6 +4246,7 @@ final class MetalEditPipeline: @unchecked Sendable {
                 $0.lastFailedAssetIDs = distinctIDs
                 $0.lastFailedLibraryRevision = libraryRevision
                 $0.failedRetryAfter = .now + .seconds(2)
+                $0.lastFailedCacheGeneration = cacheGeneration
             }
             return [:]
         }
@@ -4270,14 +4299,24 @@ final class MetalEditPipeline: @unchecked Sendable {
             // A partial build (an asset failed to load) is used for this render; on live preview
             // we memoize the failure with a short cooldown so 120 Hz drags don't re-enter
             // NSFileCoordinator on every tick, while exports still retry on the next render.
-            $0.lastBuiltAssetIDs = failedIDs.isEmpty ? distinctIDs : []
+            $0.lastBuiltAssetIDs = unresolvedIDs.isEmpty ? distinctIDs : []
             $0.lastBuiltLibraryRevision = libraryRevision
             $0.lastBuiltAspects = mapping
-            $0.lastFailedAssetIDs = failedIDs.isEmpty ? [] : distinctIDs
-            $0.lastFailedLibraryRevision = failedIDs.isEmpty ? -1 : libraryRevision
-            $0.failedRetryAfter = failedIDs.isEmpty ? nil : (.now + .seconds(2))
+            $0.lastFailedAssetIDs = unresolvedIDs.isEmpty ? [] : distinctIDs
+            $0.lastFailedLibraryRevision = unresolvedIDs.isEmpty ? -1 : libraryRevision
+            $0.failedRetryAfter = unresolvedIDs.isEmpty ? nil : (.now + .seconds(2))
+            $0.lastFailedCacheGeneration = cacheGeneration
         }
         return mapping
+    }
+
+    /// Coordinated read + decode of one library asset's PNG. Blocking: never call on main.
+    nonisolated static func readWatermarkImage(assetID id: UUID) -> CGImage? {
+        guard let data = try? CloudCoordinatedIO.readData(at: WatermarkStore.resolvedImageURL(forAssetID: id)),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cgImage = watermarkImage(from: source),
+              cgImage.width > 0, cgImage.height > 0 else { return nil }
+        return cgImage
     }
 
     /// Builds the per-layer `WatermarkParams` (center/halfExtent/opacity/textureLayer) for
@@ -6599,6 +6638,99 @@ final class MetalLivePreviewPipeline {
 /// loader skips an asset whose PNG cannot be read or decoded (the layer renders as a no-op);
 /// export checks this after rendering so such a file is reported instead of silently shipping
 /// without its watermark.
+/// Decoded watermark PNGs keyed by asset and library revision, shared by every render engine.
+/// The live (main-thread) engine only reads from it and asks for misses to be loaded here in the
+/// background; the offscreen engine fills it with its own synchronous (off-main) reads.
+nonisolated final class WatermarkDecodedImageCache: Sendable {
+    static let shared = WatermarkDecodedImageCache()
+
+    private struct Key: Hashable {
+        let id: UUID
+        let revision: Int
+    }
+
+    private struct State {
+        var images: [Key: CGImage] = [:]
+        var inFlight: Set<Key> = []
+        var failedUntil: [Key: ContinuousClock.Instant] = [:]
+        var generation = 0
+    }
+
+    private let state = Mutex(State())
+
+    /// Bumped whenever a background load stores an image, so memoized partial builds retry.
+    var generation: Int { state.withLock { $0.generation } }
+
+    func image(for id: UUID, revision: Int) -> CGImage? {
+        state.withLock { $0.images[Key(id: id, revision: revision)] }
+    }
+
+    func store(_ image: CGImage, for id: UUID, revision: Int) {
+        state.withLock { state in
+            // Older revisions can never be asked for again (the revision only grows).
+            state.images = state.images.filter { $0.key.revision >= revision }
+            state.images[Key(id: id, revision: revision)] = image
+        }
+    }
+
+    /// A background load of this asset failed within the last couple of seconds.
+    func recentlyFailed(_ id: UUID, revision: Int) -> Bool {
+        state.withLock { state in
+            guard let until = state.failedUntil[Key(id: id, revision: revision)] else { return false }
+            return ContinuousClock.now < until
+        }
+    }
+
+    func removeAll() {
+        state.withLock { state in
+            state.images.removeAll()
+            state.failedUntil.removeAll()
+        }
+    }
+
+    /// Reads and decodes `ids` off the main thread (skipping cached or in-flight ones) and posts
+    /// `.watermarkDecodedImagesDidLoad` on the main thread when at least one arrived.
+    func loadInBackground(_ ids: [UUID], revision: Int) {
+        let keys: [Key] = state.withLock { state in
+            let now = ContinuousClock.now
+            let wanted = ids.map { Key(id: $0, revision: revision) }.filter { key in
+                state.images[key] == nil && !state.inFlight.contains(key)
+                    && !(state.failedUntil[key].map { now < $0 } ?? false)
+            }
+            state.inFlight.formUnion(wanted)
+            return wanted
+        }
+        guard !keys.isEmpty else { return }
+        Task.detached(priority: .userInitiated) { [self] in
+            var loadedAny = false
+            for key in keys {
+                let image = MetalEditPipeline.readWatermarkImage(assetID: key.id)
+                state.withLock { state in
+                    state.inFlight.remove(key)
+                    if let image {
+                        state.images = state.images.filter { $0.key.revision >= key.revision }
+                        state.images[key] = image
+                        state.failedUntil.removeValue(forKey: key)
+                        state.generation &+= 1
+                    } else {
+                        state.failedUntil[key] = .now + .seconds(2)
+                    }
+                }
+                if image != nil { loadedAny = true }
+            }
+            guard loadedAny else { return }
+            await MainActor.run {
+                NotificationCenter.default.post(name: .watermarkDecodedImagesDidLoad, object: nil)
+            }
+        }
+    }
+}
+
+extension Notification.Name {
+    /// A watermark PNG the live preview asked for finished loading in the background.
+    static let watermarkDecodedImagesDidLoad = Notification.Name("watermarkDecodedImagesDidLoad")
+}
+
 nonisolated enum WatermarkTextureLoadFailures {
     private static let failed = Mutex<Set<UUID>>([])
 
