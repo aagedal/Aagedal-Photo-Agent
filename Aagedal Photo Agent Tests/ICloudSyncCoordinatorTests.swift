@@ -928,6 +928,34 @@ struct ICloudSyncCoordinatorTests {
         #expect(coordinator.canUseLocalKnownPeopleInterchange)
     }
 
+    /// Races cancellation against lease hand-over, the window where the old "cancelled before
+    /// enqueue" set kept one id forever. Every acquisition must leave no bookkeeping behind.
+    @Test("Cancelled route-gate acquisitions leave no bookkeeping behind")
+    func routeGateCancellationLeavesNoBookkeeping() async throws {
+        let gate = KnownPeopleRouteMutationGate()
+        for round in 0..<300 {
+            let holder = try await gate.acquire()
+            let contender = Task.detached { try await gate.acquire() }
+            if round.isMultiple(of: 3) { await Task.yield() }
+            if round.isMultiple(of: 2) {
+                contender.cancel()
+                holder.release()
+            } else {
+                holder.release()
+                contender.cancel()
+            }
+            if let lease = try? await contender.value { lease.release() }
+        }
+        let alreadyCancelled = Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await gate.acquire()
+        }
+        #expect((try? await alreadyCancelled.value) == nil)
+        #expect(gate.pendingRegistrationCount == 0)
+        #expect(gate.waitingCount == 0)
+        #expect(!gate.isHeld)
+    }
+
     @Test("A queued cloud enable rechecks replacement reconciliation inside the lease")
     @MainActor
     func queuedCloudEnableRechecksManagedState() async throws {

@@ -39,11 +39,16 @@ nonisolated final class KnownPeopleRouteMutationGate: @unchecked Sendable {
     private let lock = NSLock()
     private var owner: UUID?
     private var waiters: [Waiter] = []
-    private var cancelledBeforeEnqueue: Set<UUID> = []
+    /// Acquisitions registered but not yet enqueued, mapped to whether they were cancelled in
+    /// that window. Every `acquire` enqueues exactly once, and `enqueue` removes the entry, so
+    /// this never outlives an acquisition. (A set filled by `cancel` for "unknown" ids leaked one
+    /// entry whenever the cancel handler lost the lock race to a granted-then-released lease.)
+    private var notYetEnqueued: [UUID: Bool] = [:]
 
     func acquire() async throws -> Lease {
         try Task.checkCancellation()
         let id = UUID()
+        lock.withLock { notYetEnqueued[id] = false }
         let lease = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 enqueue(id: id, continuation: continuation)
@@ -62,10 +67,13 @@ nonisolated final class KnownPeopleRouteMutationGate: @unchecked Sendable {
 
     var waitingCount: Int { lock.withLock { waiters.count } }
     var isHeld: Bool { lock.withLock { owner != nil } }
+    /// Bookkeeping entries for in-flight acquisitions; zero whenever none is between
+    /// registration and enqueue. Exposed so tests can assert nothing accumulates.
+    var pendingRegistrationCount: Int { lock.withLock { notYetEnqueued.count } }
 
     private func enqueue(id: UUID, continuation: CheckedContinuation<Lease, any Error>) {
         let outcome: Result<Lease, any Error>? = lock.withLock {
-            if cancelledBeforeEnqueue.remove(id) != nil {
+            if notYetEnqueued.removeValue(forKey: id) == true {
                 return .failure(CancellationError())
             }
             if owner == nil {
@@ -80,10 +88,15 @@ nonisolated final class KnownPeopleRouteMutationGate: @unchecked Sendable {
 
     private func cancel(id: UUID) {
         let continuation: CheckedContinuation<Lease, any Error>? = lock.withLock {
+            if notYetEnqueued[id] != nil {
+                notYetEnqueued[id] = true
+                return nil
+            }
             if let index = waiters.firstIndex(where: { $0.id == id }) {
                 return waiters.remove(at: index).continuation
             }
-            if owner != id { cancelledBeforeEnqueue.insert(id) }
+            // Already admitted (or admitted and released): `acquire` rechecks cancellation and
+            // releases the lease itself, so there is nothing to record.
             return nil
         }
         continuation?.resume(throwing: CancellationError())
