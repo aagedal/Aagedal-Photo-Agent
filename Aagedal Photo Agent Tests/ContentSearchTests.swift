@@ -354,3 +354,72 @@ struct ContentSearchRealModelTests {
         #expect(dot(blueImage, blueText) > dot(redImage, blueText))
     }
 }
+
+@Suite("Content search model download feedback")
+@MainActor
+struct ContentSearchModelDownloadFeedbackTests {
+    @Test("throughput averages a sliding window and publishes at most twice a second")
+    func throughput() {
+        var meter = DownloadThroughput()
+        let start = ContinuousClock.now
+        #expect(meter.record(bytes: 0, at: start) == nil)
+        #expect(meter.record(bytes: 1_000_000, at: start + .milliseconds(100)) == nil) // too soon to judge
+        let rate = meter.record(bytes: 2_000_000, at: start + .seconds(1))
+        #expect(rate.map { abs($0 - 2_000_000) < 1 } == true)
+        #expect(meter.record(bytes: 2_100_000, at: start + .milliseconds(1_200)) == nil) // throttled
+        // Old samples leave the 3 s window, so a stall shows up as a falling rate.
+        let later = meter.record(bytes: 2_100_000, at: start + .seconds(5))
+        #expect(later.map { $0 < 200_000 } == true)
+    }
+
+    @Test("readouts format amount, rate and percentage")
+    func text() {
+        #expect(DownloadProgressText.amount(downloaded: 42_000_000, total: 199_000_000).contains("42"))
+        #expect(DownloadProgressText.rate(3_400_000).hasSuffix("/s"))
+        #expect(DownloadProgressText.percent(1.5) == (1.0).formatted(.percent.precision(.fractionLength(0))))
+    }
+
+    @Test("a running download reports bytes, folds into Activity, and un-folds when it ends")
+    func foldsIntoActivity() async throws {
+        let gate = AsyncGate()
+        let manager = ContentSearchModelManager(
+            initialState: .notInstalled,
+            installer: { progress in
+                progress(0.475) // half of the 0…0.95 transfer range
+                await gate.wait()
+            },
+            remover: {},
+            foldDelay: .milliseconds(50)
+        )
+        manager.download()
+        for _ in 0..<200 where manager.downloadedByteCount == 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(manager.downloadedByteCount == manager.totalByteCount / 2)
+        #expect(!manager.isDownloadFoldedIntoActivity)
+        for _ in 0..<200 where !manager.isDownloadFoldedIntoActivity {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(manager.isDownloadFoldedIntoActivity)
+        await gate.open()
+        for _ in 0..<200 where manager.state != .installed {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(manager.state == .installed)
+        #expect(!manager.isDownloadFoldedIntoActivity)
+    }
+
+    private actor AsyncGate {
+        private var isOpen = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        func wait() async {
+            if isOpen { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+        func open() {
+            isOpen = true
+            waiters.forEach { $0.resume() }
+            waiters = []
+        }
+    }
+}

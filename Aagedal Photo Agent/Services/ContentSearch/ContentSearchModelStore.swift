@@ -213,18 +213,42 @@ final class ContentSearchModelManager {
     typealias Installer = @Sendable (@escaping @Sendable (Double) -> Void) async throws -> Void
 
     private(set) var state: State
+    /// True once a running download has been shown over the grid for `foldDelay`: the browser
+    /// banner steps aside and the progress lives on in the sidebar's Activity section, so a
+    /// long download doesn't keep covering the photos.
+    private(set) var isDownloadFoldedIntoActivity = false
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var foldTask: Task<Void, Never>?
     @ObservationIgnored private let installer: Installer
     @ObservationIgnored private let remover: () throws -> Void
+    @ObservationIgnored private let foldDelay: Duration
+    @ObservationIgnored private var throughput = DownloadThroughput()
+    /// Bytes received so far and the recent transfer rate, for "42 MB of 199 MB · 3.4 MB/s".
+    private(set) var downloadedByteCount: Int64 = 0
+    private(set) var bytesPerSecond: Double?
+    let totalByteCount: Int64 = ContentSearchModelStore.totalByteCount
 
     init(
         initialState: State? = nil,
         installer: @escaping Installer = { progress in try await ContentSearchModelStore.install(progress: progress) },
-        remover: @escaping () throws -> Void = { try ContentSearchModelStore.remove() }
+        remover: @escaping () throws -> Void = { try ContentSearchModelStore.remove() },
+        foldDelay: Duration = .seconds(4)
     ) {
         self.installer = installer
         self.remover = remover
+        self.foldDelay = foldDelay
         state = initialState ?? (ContentSearchModelStore.isInstalled ? .installed : .notInstalled)
+    }
+
+    /// Download progress, or nil when no download is running.
+    var downloadFraction: Double? {
+        if case .downloading(let fraction) = state { return fraction }
+        return nil
+    }
+
+    /// The last few percent are local Core ML compilation, not network transfer.
+    var isPreparingModel: Bool {
+        (downloadFraction ?? 0) >= 0.95
     }
 
     var isInstalled: Bool { state == .installed }
@@ -237,13 +261,26 @@ final class ContentSearchModelManager {
     func download() {
         guard task == nil, state != .installed else { return }
         state = .downloading(0)
+        isDownloadFoldedIntoActivity = false
+        throughput = DownloadThroughput()
+        downloadedByteCount = 0
+        bytesPerSecond = nil
+        let foldDelay = self.foldDelay
+        foldTask?.cancel()
+        foldTask = Task { [weak self] in
+            try? await Task.sleep(for: foldDelay)
+            guard !Task.isCancelled, let self, self.isDownloading else { return }
+            self.isDownloadFoldedIntoActivity = true
+        }
         let installer = self.installer
         task = Task { [weak self] in
             do {
                 try await installer { fraction in
                     Task { @MainActor in
-                        guard let self, case .downloading = self.state else { return }
+                        guard let self, case .downloading(let current) = self.state,
+                              fraction >= current else { return }
                         self.state = .downloading(fraction)
+                        self.recordTransfer(fraction: fraction)
                     }
                 }
                 self?.state = .installed
@@ -253,11 +290,23 @@ final class ContentSearchModelManager {
                 self?.state = .failed(error.localizedDescription)
             }
             self?.task = nil
+            self?.foldTask?.cancel()
+            // A failure comes back over the grid, where the user can retry.
+            self?.isDownloadFoldedIntoActivity = false
         }
     }
 
     func cancel() {
         task?.cancel()
+    }
+
+    private func recordTransfer(fraction: Double, now: ContinuousClock.Instant = .now) {
+        // `install` reports the network transfer as 0…0.95 of its progress.
+        let bytes = Int64((min(fraction / 0.95, 1) * Double(totalByteCount)).rounded())
+        downloadedByteCount = bytes
+        if let rate = throughput.record(bytes: bytes, at: now) {
+            bytesPerSecond = rate
+        }
     }
 
     func remove() {
@@ -269,5 +318,55 @@ final class ContentSearchModelManager {
         } catch {
             state = .failed(error.localizedDescription)
         }
+    }
+}
+
+/// Transfer rate over a short sliding window, published at most twice a second so the readout
+/// stays legible instead of flickering with every chunk.
+nonisolated struct DownloadThroughput: Sendable {
+    private var samples: [(time: ContinuousClock.Instant, bytes: Int64)] = []
+    private var lastPublished: ContinuousClock.Instant?
+    let window: Duration
+    let publishInterval: Duration
+
+    init(window: Duration = .seconds(3), publishInterval: Duration = .milliseconds(500)) {
+        self.window = window
+        self.publishInterval = publishInterval
+    }
+
+    /// Records a cumulative byte count; returns a new rate (bytes/second) when one is due.
+    mutating func record(bytes: Int64, at time: ContinuousClock.Instant) -> Double? {
+        samples.append((time, bytes))
+        // Drop samples older than the window, but keep the newest of them as the baseline so a
+        // stalled transfer reads as a falling rate instead of no rate at all.
+        if let lastOld = samples.lastIndex(where: { time - $0.time > window }), lastOld > 0 {
+            samples.removeFirst(lastOld)
+        }
+        guard let first = samples.first, samples.count >= 2 else { return nil }
+        if let lastPublished, time - lastPublished < publishInterval { return nil }
+        let elapsed = time - first.time
+        let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        guard seconds > 0.2 else { return nil }
+        lastPublished = time
+        return max(0, Double(bytes - first.bytes) / seconds)
+    }
+}
+
+/// "42 MB of 199 MB · 3.4 MB/s · 21 %" style readouts shared by the grid card and Activity.
+nonisolated enum DownloadProgressText {
+    static func bytes(_ count: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: count, countStyle: .decimal)
+    }
+
+    static func amount(downloaded: Int64, total: Int64) -> String {
+        String(localized: "\(bytes(downloaded)) of \(bytes(total))")
+    }
+
+    static func rate(_ bytesPerSecond: Double) -> String {
+        String(localized: "\(bytes(Int64(bytesPerSecond)))/s", comment: "Download speed, e.g. 3.4 MB/s")
+    }
+
+    static func percent(_ fraction: Double) -> String {
+        (min(max(fraction, 0), 1)).formatted(.percent.precision(.fractionLength(0)))
     }
 }

@@ -5878,6 +5878,40 @@
         }
       }
     },
+    "%@ · Preparing model for Neural Engine…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Modell wird für die Neural Engine vorbereitet …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Preparando el modelo para el Neural Engine…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Préparation du modèle pour le Neural Engine…"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Klargjør modellen for Neural Engine …"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 正在为神经网络引擎准备模型…"
+          }
+        }
+      }
+    },
     "%@ · XMP +%lld chars" : {
       "localizations" : {
         "de" : {
@@ -6917,6 +6951,10 @@
       "shouldTranslate" : false
     },
     "%@/" : {
+      "shouldTranslate" : false
+    },
+    "%@/s" : {
+      "comment" : "Download speed, e.g. 3.4 MB/s",
       "shouldTranslate" : false
     },
     "%@: %@" : {
@@ -48308,6 +48346,40 @@
         }
       }
     },
+    "Cancel content search model download" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laden des Modells für die Inhaltssuche abbrechen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelar la descarga del modelo de búsqueda por contenido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annuler le téléchargement du modèle de recherche par contenu"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avbryt nedlasting av modell for innholdssøk"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消下载内容搜索模型"
+          }
+        }
+      }
+    },
     "Cancel face scan" : {
       "localizations" : {
         "de" : {
@@ -48440,6 +48512,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取消带注释的 JPEG 导出"
+          }
+        }
+      }
+    },
+    "Cancel the content search model download" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laden des Modells für die Inhaltssuche abbrechen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelar la descarga del modelo de búsqueda por contenido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annuler le téléchargement du modèle de recherche par contenu"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avbryt nedlastingen av modellen for innholdssøk"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消下载内容搜索模型"
           }
         }
       }
@@ -67952,6 +68058,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "内容搜索模型"
+          }
+        }
+      }
+    },
+    "Content Search Model %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modell für die Inhaltssuche %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modelo de búsqueda por contenido %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modèle de recherche par contenu %@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modell for innholdssøk %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容搜索模型 %@"
+          }
+        }
+      }
+    },
+    "Content Search Model Download Failed" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laden des Modells für die Inhaltssuche fehlgeschlagen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Error al descargar el modelo de búsqueda por contenido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Échec du téléchargement du modèle de recherche par contenu"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nedlasting av modell for innholdssøk mislyktes"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容搜索模型下载失败"
           }
         }
       }
@@ -89196,6 +89370,40 @@
         }
       }
     },
+    "Downloading Content Search Model…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modell für die Inhaltssuche wird geladen …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descargando el modelo de búsqueda por contenido…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Téléchargement du modèle de recherche par contenu…"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laster ned modell for innholdssøk …"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下载内容搜索模型…"
+          }
+        }
+      }
+    },
     "Downloading Face Model" : {
       "localizations" : {
         "de" : {
@@ -89532,40 +89740,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在下载语音语言…"
-          }
-        }
-      }
-    },
-    "Downloading the content search model…" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Modell für die Inhaltssuche wird geladen …"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Descargando el modelo de búsqueda por contenido…"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Téléchargement du modèle de recherche par contenu…"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Laster ned modellen for innholdssøk …"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在下载内容搜索模型…"
           }
         }
       }
@@ -178508,6 +178682,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在准备 0/%lld"
+          }
+        }
+      }
+    },
+    "Preparing Content Search Model…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modell für die Inhaltssuche wird vorbereitet …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando el modelo de búsqueda por contenido…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Préparation du modèle de recherche par contenu…"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klargjør modell for innholdssøk …"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在准备内容搜索模型…"
           }
         }
       }
