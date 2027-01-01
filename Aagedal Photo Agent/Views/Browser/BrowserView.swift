@@ -25,6 +25,9 @@ struct BrowserView: View {
     var body: some View {
         browserContent
             .accessibilityIdentifier("browser.workspace")
+            .overlay(alignment: .top) {
+                ContentSearchStatusBanner(viewModel: viewModel)
+            }
             // Action failures should not evict a successfully loaded grid. Keep the
             // user's selection and scroll position intact and surface the error as a
             // recoverable banner instead. Folder-load failures still use the dedicated
@@ -327,9 +330,17 @@ struct BrowserToolbarSearchField: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            TextField("Search", text: $viewModel.searchText)
+            BrowserSearchModeMenu(viewModel: viewModel)
+
+            TextField(
+                viewModel.searchMode == .content ? "Describe the photo" : "Search",
+                text: $viewModel.searchText
+            )
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 200)
+                .help(viewModel.searchMode == .content
+                    ? "Find photos by describing what's in them, in any supported language"
+                    : "Search filenames, people, keywords, and metadata")
                 .focused($isFocused)
                 .accessibilityIdentifier("browser.search")
                 // Return/Escape hand the keyboard back to the grid so culling keys work
@@ -365,6 +376,44 @@ struct BrowserToolbarSearchField: View {
     private func returnFocusToGrid() {
         isFocused = false
         viewModel.shouldRestoreGridFocus = true
+    }
+}
+
+/// Chooses what the toolbar search matches: filename/metadata text or image content.
+struct BrowserSearchModeMenu: View {
+    @Bindable var viewModel: BrowserViewModel
+    @Environment(\.openSettingsDestination) private var openSettingsDestination
+
+    var body: some View {
+        Menu {
+            Picker("Search", selection: $viewModel.searchMode) {
+                Text("Filenames & Metadata").tag(BrowserViewModel.SearchMode.metadata)
+                Text("Image Content").tag(BrowserViewModel.SearchMode.content)
+            }
+            .pickerStyle(.inline)
+
+            Divider()
+
+            Toggle("Show All Photos Ranked", isOn: $viewModel.contentSearchShowsAllRanked)
+                .disabled(viewModel.searchMode != .content)
+
+            if let openSettingsDestination {
+                Button("Content Search Settings…") {
+                    openSettingsDestination(.general)
+                }
+            }
+        } label: {
+            Image(systemName: viewModel.searchMode == .content ? "sparkle.magnifyingglass" : "magnifyingglass")
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(viewModel.searchMode == .content
+            ? "Searching image content. Click to change what search matches."
+            : "Searching filenames and metadata. Click to search image content instead.")
+        .accessibilityLabel("Search mode")
+        .accessibilityValue(viewModel.searchMode == .content
+            ? String(localized: "Image Content")
+            : String(localized: "Filenames & Metadata"))
     }
 }
 

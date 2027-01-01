@@ -308,7 +308,7 @@ struct SettingsView: View {
         /// Search only built-in labels; never inspect private libraries or saved credentials.
         private var englishSearchTerms: [String] {
             switch self {
-            case .general: ["Language", "App Language", "External Editor", "Open in Editor", "Command+E", "Default Editor", "Browser", "File visibility", "Always show sub-folders in browser", "Sub-folders", "Preview", "Always show original thumbnails"]
+            case .general: ["Language", "App Language", "External Editor", "Open in Editor", "Command+E", "Default Editor", "Browser", "File visibility", "Always show sub-folders in browser", "Sub-folders", "Preview", "Always show original thumbnails", "Content Search", "Image Content", "Describe the photo", "MobileCLIP", "Query language"]
             case .rawDecoding: ["Decode Profile", "Dynamic Range", "Render RAW images as HDR", "Apple RAW Decoder", "Decoder version"]
             case .transcription: ["Transcription provider", "Apple Speech", "Speech language", "Voice memo", "Whisper model", "Download models", "Remove Downloaded Model", "Custom FFmpeg Whisper", "Transcription language", "Translate speech into English", "Request GPU acceleration"]
             case .descriptionAssistant: ["AI caption", "Local language model", "Description generation", "Description Model", "Provider", "Installed model", "Description Presets", "Preset name", "Model setup", "GPU acceleration"]
@@ -869,6 +869,8 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            ContentSearchSettingsSection()
         }
         .formStyle(.grouped)
         .padding()
