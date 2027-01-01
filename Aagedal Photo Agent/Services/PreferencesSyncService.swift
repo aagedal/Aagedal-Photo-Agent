@@ -51,6 +51,7 @@ final class PreferencesSyncService {
         UserDefaultsKeys.developSectionOrder,
         UserDefaultsKeys.thumbnailSortOrder,
         UserDefaultsKeys.thumbnailSortReversed,
+        UserDefaultsKeys.contentSearchQueryLanguage,
         UserDefaultsKeys.previewMode,
         // Metadata behavior
         UserDefaultsKeys.metadataWritePreset,
