@@ -41,6 +41,14 @@ nonisolated struct MatchRoster: Codable, Sendable {
     var clusterFlipped: Bool
     var lastUpdated: Date
 
+    /// The photographer chose to review jersey numbers without choosing teams ("Continue without
+    /// match"). Optional for backwards compatibility; `nil` ⇒ false.
+    var reviewsWithoutTeams: Bool?
+    /// Players named while reviewing without teams: number → name for this folder only. Kept out of
+    /// the team snapshots so it never reaches the Teams library or the `{team1}`/`{match}`
+    /// variables. One name per number (no sides); set up the match to tell two teams apart.
+    var folderPlayers: [RosterPlayer]?
+
     init(
         folderURL: URL,
         homeTeamID: UUID? = nil,
@@ -88,6 +96,38 @@ nonisolated struct MatchRoster: Codable, Sendable {
     var isReady: Bool {
         homeTeamSnapshot != nil || awayTeamSnapshot != nil
     }
+
+    /// Reviewing numbers with the folder's own list of names, because no team is chosen.
+    var isReviewingWithoutTeams: Bool {
+        !isReady && reviewsWithoutTeams == true
+    }
+
+    /// What number resolution runs against: the match itself once a team is chosen; while
+    /// reviewing without teams, the folder's own names as an event-style start list (numbers map
+    /// straight to a name, no shirt colours). Nil when there is nothing to resolve against.
+    var resolutionRoster: MatchRoster? {
+        if isReady { return self }
+        guard isReviewingWithoutTeams else { return nil }
+        var roster = self
+        roster.mode = .event
+        roster.homeTeamID = nil
+        roster.awayTeamID = nil
+        roster.homeTeamSnapshot = Team(
+            id: Self.folderPlayersTeamID,
+            name: String(localized: "This folder", comment: "Name of the list of players named in one folder while reviewing jersey numbers without a match"),
+            primaryColor: TeamKitColor(r: 0.5, g: 0.5, b: 0.5),
+            roster: folderPlayers ?? [],
+            createdAt: lastUpdated,
+            updatedAt: lastUpdated
+        )
+        roster.awayTeamSnapshot = nil
+        roster.clusterMappingConfirmed = true
+        roster.clusterFlipped = false
+        return roster
+    }
+
+    /// Stable id of the synthetic start list built from `folderPlayers`.
+    static let folderPlayersTeamID = UUID(uuidString: "00000000-0000-0000-0000-00000000F01D")!
 
     /// Whether both sides are configured — the case where kit-colour clustering is meaningful.
     var hasBothTeams: Bool {

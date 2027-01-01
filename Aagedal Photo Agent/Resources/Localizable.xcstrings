@@ -2215,6 +2215,46 @@
         }
       }
     },
+    "%@ already wears #%lld in this folder. If both teams have a #%lld, set up the match so shirt colours can tell them apart." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ trägt in diesem Ordner bereits die #%lld. Wenn beide Teams eine #%lld haben, richte das Spiel ein, damit die Trikotfarben sie unterscheiden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ already wears #%2$lld in this folder. If both teams have a #%3$lld, set up the match so shirt colours can tell them apart."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ya lleva el n.º %lld en esta carpeta. Si ambos equipos tienen un n.º %lld, configura el partido para que los colores de las camisetas los distingan."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ porte déjà le n° %lld dans ce dossier. Si les deux équipes ont un n° %lld, configurez le match pour que les couleurs des maillots les distinguent."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ har allerede #%lld i denne mappen. Hvis begge lag har en #%lld, setter du opp kampen så draktfargene kan skille dem."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 在此文件夹中已使用 #%lld。如果两队都有 #%lld，请设置比赛，以便通过球衣颜色区分。"
+          }
+        }
+      }
+    },
     "%@ already wears #%lld on %@'s team sheet." : {
       "localizations" : {
         "de" : {
@@ -10673,6 +10713,40 @@
         }
       }
     },
+    "%lld numbers named in this folder." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld Nummern in diesem Ordner benannt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld números con nombre en esta carpeta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld numéros nommés dans ce dossier."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld numre navngitt i denne mappen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此文件夹中已命名 %lld 个号码。"
+          }
+        }
+      }
+    },
     "%lld of %lld" : {
       "localizations" : {
         "de" : {
@@ -17587,6 +17661,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "1 个号码出现在其他照片中。"
+          }
+        }
+      }
+    },
+    "1 number named in this folder." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 Nummer in diesem Ordner benannt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 número con nombre en esta carpeta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 numéro nommé dans ce dossier."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 nummer navngitt i denne mappen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此文件夹中已命名 1 个号码。"
           }
         }
       }
@@ -56756,6 +56864,40 @@
         }
       }
     },
+    "Choose the teams, so the numbers are matched to their team sheets" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle die Teams, damit die Nummern ihren Spielbögen zugeordnet werden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige los equipos para que los números se asocien a sus hojas de equipo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez les équipes pour associer les numéros à leurs feuilles d’équipe"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg lagene, så numrene kobles til lagoppstillingene"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择球队，以便将号码与球队名单匹配"
+          }
+        }
+      }
+    },
     "Choose the teams, so the numbers can be matched to players." : {
       "localizations" : {
         "de" : {
@@ -67561,6 +67703,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "继续"
+          }
+        }
+      }
+    },
+    "Continue Without Match" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ohne Spiel fortfahren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar sin partido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuer sans match"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortsett uten kamp"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不设置比赛继续"
           }
         }
       }
@@ -95733,6 +95909,40 @@
         }
       }
     },
+    "Every #%lld in this folder then suggests this name, still for you to confirm." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jede #%lld in diesem Ordner schlägt dann diesen Namen vor, weiterhin zur Bestätigung durch dich."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cada n.º %lld de esta carpeta sugerirá entonces este nombre, siempre pendiente de tu confirmación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chaque n° %lld de ce dossier proposera ensuite ce nom, toujours à confirmer par vous."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hver #%lld i denne mappen foreslår deretter dette navnet, fortsatt for din bekreftelse."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "之后此文件夹中的每个 #%lld 都会建议此姓名，仍需你确认。"
+          }
+        }
+      }
+    },
     "Every #%lld read for %@ then names this player, still for you to confirm." : {
       "localizations" : {
         "de" : {
@@ -115829,6 +116039,74 @@
         }
       }
     },
+    "Groups nobody has named yet, most faces first. Return or E names one; Backspace leaves it out of Person Shown." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gruppen, die noch niemand benannt hat, die mit den meisten Gesichtern zuerst. Eingabe oder E benennt eine; die Rücktaste lässt sie bei „Abgebildete Person“ weg."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grupos que nadie ha nombrado aún, los de más caras primero. Retorno o E nombra uno; Retroceso lo deja fuera de Persona mostrada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Groupes que personne n’a encore nommés, les plus fournis en visages d’abord. Retour ou E en nomme un ; Retour arrière l’exclut de Personne représentée."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grupper ingen har navngitt ennå, flest ansikter først. Retur eller E navngir en; Backspace holder den utenfor Avbildet person."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未命名的组，面孔最多的排在前面。按回车键或 E 命名；按退格键将其排除在“图中人物”之外。"
+          }
+        }
+      }
+    },
+    "Groups not named yet" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch nicht benannte Gruppen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grupos aún sin nombre"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Groupes pas encore nommés"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grupper som ikke er navngitt ennå"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未命名的组"
+          }
+        }
+      }
+    },
     "Groups people by who they are." : {
       "localizations" : {
         "de" : {
@@ -132750,6 +133028,40 @@
         }
       }
     },
+    "Leave out" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weglassen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dejar fuera"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exclure"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utelat"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "排除"
+          }
+        }
+      }
+    },
     "Leave the face unmatched. It won't be suggested for these people again." : {
       "localizations" : {
         "de" : {
@@ -132985,6 +133297,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已将面孔保持未匹配"
+          }
+        }
+      }
+    },
+    "Left out of Person Shown" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bei „Abgebildete Person“ weggelassen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Excluido de Persona mostrada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exclu de Personne représentée"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utelatt fra Avbildet person"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已从“图中人物”中排除"
           }
         }
       }
@@ -149888,6 +150234,46 @@
         }
       }
     },
+    "Name who wears #%lld in this folder%@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Benenne, wer in diesem Ordner die #%lld trägt%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Name who wears #%1$lld in this folder%2$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombrar a quien lleva el n.º %lld en esta carpeta%@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nommer qui porte le n° %lld dans ce dossier%@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navngi hvem som har #%lld i denne mappen%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命名此文件夹中穿 #%lld 的人%@"
+          }
+        }
+      }
+    },
     "Name: %@ → %@" : {
       "localizations" : {
         "de" : {
@@ -157830,6 +158216,40 @@
         }
       }
     },
+    "No questions left. Name the faces below, or leave them out." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Fragen mehr. Benenne die Gesichter unten oder lass sie weg."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No quedan preguntas. Nombra las caras de abajo o déjalas fuera."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plus aucune question. Nommez les visages ci-dessous ou excluez-les."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen spørsmål igjen. Navngi ansiktene nedenfor, eller utelat dem."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有待回答的问题了。请命名下面的面孔，或将其排除。"
+          }
+        }
+      }
+    },
     "No raw metadata entries were frozen." : {
       "localizations" : {
         "de" : {
@@ -159220,6 +159640,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未配置球队名单表——点按查看选项"
+          }
+        }
+      }
+    },
+    "No teams chosen. Name a number (P) and every reading of it suggests that name." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Teams gewählt. Benenne eine Nummer (P), und jedes Lesen davon schlägt diesen Namen vor."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay equipos elegidos. Nombra un número (P) y cada lectura de él sugerirá ese nombre."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucune équipe choisie. Nommez un numéro (P) et chaque lecture de ce numéro proposera ce nom."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen lag valgt. Navngi et nummer (P), så foreslår hver avlesning av det dette navnet."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未选择球队。为号码命名（P）后，每次读取到该号码都会建议此姓名。"
           }
         }
       }
@@ -161613,6 +162067,108 @@
         }
       }
     },
+    "Not named yet" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch nicht benannt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aún sin nombre"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas encore nommés"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ikke navngitt ennå"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未命名"
+          }
+        }
+      }
+    },
+    "Not named yet." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch nicht benannt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aún sin nombre."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas encore nommé."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ikke navngitt ennå."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未命名。"
+          }
+        }
+      }
+    },
+    "Not named yet: %lld faces in this group." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch nicht benannt: %lld Gesichter in dieser Gruppe."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aún sin nombre: %lld caras en este grupo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas encore nommé : %lld visages dans ce groupe."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ikke navngitt ennå: %lld ansikter i denne gruppen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未命名：此组中有 %lld 张面孔。"
+          }
+        }
+      }
+    },
     "Not present" : {
       "localizations" : {
         "de" : {
@@ -161847,6 +162403,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未设置"
+          }
+        }
+      }
+    },
+    "Not someone to name, such as a referee or a passer-by: leave the group out of Person Shown. You can include it again from its card." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niemand, der benannt werden soll, etwa ein Schiedsrichter oder ein Passant: Die Gruppe wird bei „Abgebildete Person“ weggelassen. Über ihre Karte kannst du sie wieder aufnehmen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No es alguien a quien nombrar, como un árbitro o un transeúnte: deja el grupo fuera de Persona mostrada. Puedes volver a incluirlo desde su tarjeta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personne à nommer, comme un arbitre ou un passant : exclut le groupe de Personne représentée. Vous pouvez le réintégrer depuis sa carte."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ikke noen som skal navngis, for eksempel en dommer eller en forbipasserende: hold gruppen utenfor Avbildet person. Du kan ta den med igjen fra kortet."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不是需要命名的人，例如裁判或路人：将该组排除在“图中人物”之外。可以从其卡片重新包含。"
           }
         }
       }
@@ -181051,6 +181641,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "质量"
+          }
+        }
+      }
+    },
+    "Questions to check" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu prüfende Fragen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preguntas por revisar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questions à vérifier"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spørsmål å sjekke"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待检查的问题"
           }
         }
       }
@@ -200978,6 +201602,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请在“活动”中查看失败原因和保留的证据。"
+          }
+        }
+      }
+    },
+    "Review the numbers without choosing teams: correct or reject them, and name who wears each number. Every reading of a named number then suggests that name." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prüfe die Nummern, ohne Teams zu wählen: korrigiere oder verwirf sie und benenne, wer welche Nummer trägt. Jedes Lesen einer benannten Nummer schlägt dann diesen Namen vor."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisa los números sin elegir equipos: corrígelos o recházalos, y nombra a quien lleva cada número. Cada lectura de un número con nombre sugerirá entonces ese nombre."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passez en revue les numéros sans choisir d’équipes : corrigez-les ou rejetez-les, et nommez qui porte chaque numéro. Chaque lecture d’un numéro nommé proposera ensuite ce nom."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gå gjennom numrene uten å velge lag: rett eller avvis dem, og navngi hvem som har hvert nummer. Hver avlesning av et navngitt nummer foreslår deretter det navnet."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不选择球队即可审核号码：更正或拒绝号码，并命名每个号码的穿着者。之后每次读取到已命名的号码都会建议该姓名。"
           }
         }
       }
@@ -258195,6 +258853,41 @@
         }
       }
     },
+    "This folder" : {
+      "comment" : "Name of the list of players named in one folder while reviewing jersey numbers without a match",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Ordner"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta carpeta"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce dossier"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne mappen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此文件夹"
+          }
+        }
+      }
+    },
     "This folder contains %lld sub-folders. Choose one to open:" : {
       "localizations" : {
         "de" : {
@@ -267630,6 +268323,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请改为输入此人是谁。若其他分组已有该名称，则此分组将合并到其中。"
+          }
+        }
+      }
+    },
+    "Type who this is. A name another group has merges this group into it. (Return or E)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib ein, wer das ist. Ein Name, den eine andere Gruppe hat, führt diese Gruppe mit ihr zusammen. (Eingabe oder E)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escribe quién es. Un nombre que ya tiene otro grupo combina este grupo con él. (Retorno o E)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisissez qui c’est. Un nom déjà porté par un autre groupe fusionne ce groupe avec lui. (Retour ou E)"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv hvem dette er. Et navn en annen gruppe har, slår denne gruppen sammen med den. (Retur eller E)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入这是谁。如果其他组已使用该姓名，此组将合并到该组。（回车键或 E）"
           }
         }
       }
@@ -281735,6 +282462,40 @@
         }
       }
     },
+    "Who wears #%lld?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wer trägt die #%lld?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Quién lleva el n.º %lld?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Qui porte le n° %lld ?"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvem har #%lld?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "谁穿 #%lld？"
+          }
+        }
+      }
+    },
     "Wide gamut for print and photography workflows. Common in Adobe software." : {
       "localizations" : {
         "de" : {
@@ -290681,6 +291442,40 @@
         }
       }
     },
+    "not named yet. Name who wears it (P), or correct the number if it was misread." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "noch nicht benannt. Benenne, wer sie trägt (P), oder korrigiere die Nummer, falls sie falsch gelesen wurde."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "aún sin nombre. Nombra a quien lo lleva (P) o corrige el número si se leyó mal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "pas encore nommé. Nommez qui le porte (P), ou corrigez le numéro s’il a été mal lu."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ikke navngitt ennå. Navngi hvem som har det (P), eller rett nummeret hvis det ble feillest."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未命名。命名穿着者（P），如果识别有误，请更正号码。"
+          }
+        }
+      }
+    },
     "not performed" : {
       "localizations" : {
         "de" : {
@@ -292772,6 +293567,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "时区未解析"
+          }
+        }
+      }
+    },
+    "to name" : {
+      "comment" : "Review target note: this group is the one to name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "zu benennen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "por nombrar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "à nommer"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "skal navngis"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待命名"
           }
         }
       }
