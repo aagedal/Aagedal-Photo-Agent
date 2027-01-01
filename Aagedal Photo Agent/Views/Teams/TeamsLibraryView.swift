@@ -677,8 +677,8 @@ private struct TeamEditorView: View {
                     .foregroundStyle(.secondary)
 
                     LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach($roster) { $player in
-                            rosterRow(player: $player, peopleByID: peopleByID)
+                        ForEach(roster) { player in
+                            rosterRow(player: rowBinding(player, in: $roster), peopleByID: peopleByID)
                         }
                     }
                 }
@@ -727,8 +727,8 @@ private struct TeamEditorView: View {
             }
 
             Section {
-                ForEach($staff) { $member in
-                    staffRow(member: $member)
+                ForEach(staff) { member in
+                    staffRow(member: rowBinding(member, in: $staff))
                 }
                 Button {
                     staff.append(TeamStaffMember(
@@ -1068,8 +1068,39 @@ private struct TeamEditorView: View {
 
     private func switchToTeam(_ nextTeam: Team) {
         saveTask?.cancel()
+        commitActiveTextEdit()
         flushSaveIfDirty()
         loadFields(from: nextTeam)
+    }
+
+    /// A number field (`value:format:`) only writes its value when editing ends, and AppKit ends
+    /// it *after* the list click that switched teams. Ending it here commits the pending value
+    /// into the team being left, while its rows are still loaded, so the flush below saves it.
+    /// Only a field editor is resigned: the team list itself keeps focus for arrow-key browsing.
+    private func commitActiveTextEdit() {
+        guard let window = NSApp.keyWindow,
+              let fieldEditor = window.firstResponder as? NSTextView,
+              fieldEditor.isFieldEditor
+        else { return }
+        window.makeFirstResponder(nil)
+        // The commit's onChange(of:) hasn't run yet, so recompute dirtiness for the flush.
+        isDirty = currentSnapshot() != baselineSnapshot
+    }
+
+    /// A row binding keyed by identity, not array position. `ForEach($roster)` gives each row an
+    /// index-based binding; when a team switch (or removing a row) reshapes the array while a
+    /// row's field is still editing, AppKit's end-editing commit read that stale index — trapping
+    /// out of range, or writing the pending value onto a different player, possibly one in the
+    /// newly selected team. A late write for a row that is no longer loaded is dropped instead.
+    private func rowBinding<Row: Identifiable>(_ row: Row, in rows: Binding<[Row]>) -> Binding<Row> {
+        let id = row.id
+        return Binding(
+            get: { rows.wrappedValue.first { $0.id == id } ?? row },
+            set: { newValue in
+                guard let index = rows.wrappedValue.firstIndex(where: { $0.id == id }) else { return }
+                rows.wrappedValue[index] = newValue
+            }
+        )
     }
 
     private func applyExternalRefresh(_ updatedTeam: Team) {
