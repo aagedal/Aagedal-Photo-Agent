@@ -3788,6 +3788,7 @@ struct ContentView: View {
             || faceRecognitionViewModel.isScanning || voiceMemoBatchModel.isRunning
             || metadataViewModel.isProcessingFolder || isRenderingEditedFolder
             || panes.panes.contains(where: \.isRunningAutoDevelopBatch)
+            || ContentSearchModelManager.shared.isDownloading
     }
 
     private var sidebarOverallProgress: Double? {
@@ -3814,6 +3815,9 @@ struct ContentView: View {
             if let progress = pane.autoDevelopBatchProgress {
                 fractions.append(progress.fraction)
             }
+        }
+        if let fraction = ContentSearchModelManager.shared.downloadFraction {
+            fractions.append(fraction)
         }
         if metadataViewModel.isProcessingFolder { return nil }
         guard !fractions.isEmpty else { return nil }

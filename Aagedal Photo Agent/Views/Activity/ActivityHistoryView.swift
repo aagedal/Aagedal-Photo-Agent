@@ -36,7 +36,25 @@ struct ActivityHistoryButton: View {
                 summaries.append("\(progress.actionName) \(progress.completed)/\(progress.total)")
             }
         }
+        if let summary = contentSearchDownloadSummary {
+            summaries.append(summary)
+        }
         return summaries
+    }
+
+    private var contentSearchModels: ContentSearchModelManager { .shared }
+
+    /// "Content Search Model 42 % · 3.4 MB/s" while the model downloads.
+    private var contentSearchDownloadSummary: String? {
+        let models = contentSearchModels
+        guard models.isDownloading else { return nil }
+        if models.isPreparingModel { return String(localized: "Preparing Content Search Model…") }
+        let fraction = Double(models.downloadedByteCount) / Double(max(models.totalByteCount, 1))
+        var summary = String(localized: "Content Search Model \(DownloadProgressText.percent(fraction))")
+        if let rate = models.bytesPerSecond {
+            summary += " · " + DownloadProgressText.rate(rate)
+        }
+        return summary
     }
 
     var body: some View {
@@ -55,6 +73,8 @@ struct ActivityHistoryButton: View {
                         Label("Transcribing \(transcriptionModel.savedDraftImageURLs.count)/\(transcriptionModel.activeImageURLs.count)", systemImage: "waveform")
                     } else if let firstAutoDraft = activeAutoDraftPanes.first?.autoDevelopBatchProgress {
                         Label("\(firstAutoDraft.actionName) \(firstAutoDraft.completed)/\(firstAutoDraft.total)", systemImage: "wand.and.stars")
+                    } else if let download = contentSearchDownloadSummary {
+                        Label(download, systemImage: "arrow.down.circle")
                     } else {
                         Label("Activity", systemImage: "clock.arrow.circlepath")
                     }
@@ -188,6 +208,7 @@ struct ActivityHistoryView: View {
 
     private var hasActiveTasks: Bool {
         faceViewModel.isScanning || transcriptionModel.isRunning || !activeAutoDraftPanes.isEmpty
+            || ContentSearchModelManager.shared.isDownloading
     }
 
     private var allImportedFolderCandidates: [URL] {
@@ -260,6 +281,11 @@ struct ActivityHistoryView: View {
 
             if transcriptionModel.isRunning {
                 ActiveTranscriptionRow(model: transcriptionModel)
+                Divider()
+            }
+
+            if ContentSearchModelManager.shared.isDownloading {
+                ActiveContentSearchDownloadRow(models: .shared)
                 Divider()
             }
 
@@ -1040,6 +1066,29 @@ private struct ActivityEntryRow: View {
         case .transcription: "waveform"
         case .autoDraft: "wand.and.stars"
         }
+    }
+}
+
+private struct ActiveContentSearchDownloadRow: View {
+    var models: ContentSearchModelManager
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            ContentSearchModelDownloadProgress(models: models)
+            Button {
+                models.cancel()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.red)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Cancel the content search model download")
+            .accessibilityLabel("Cancel content search model download")
+        }
+        .accessibilityIdentifier("activity.contentSearchDownload.active")
     }
 }
 

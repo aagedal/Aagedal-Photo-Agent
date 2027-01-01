@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import os
+import Translation
 
 struct FileOperationNotice: Equatable, Identifiable {
     let id = UUID()
@@ -432,6 +433,54 @@ final class BrowserViewModel {
             }
         }
     }
+    /// What the search field matches: filenames and metadata text, or the pictures themselves
+    /// (MobileCLIP content search, queries translated to English on-device).
+    enum SearchMode: String, CaseIterable, Sendable {
+        case metadata
+        case content
+    }
+    var searchMode: SearchMode = .metadata {
+        didSet {
+            guard searchMode != oldValue else { return }
+            AppDefaults.store.set(searchMode.rawValue, forKey: UserDefaultsKeys.browserSearchMode)
+            if searchMode == .metadata { resetContentSearch() }
+            requestRevealActive()
+            setNeedsVisibleRebuild()
+        }
+    }
+    /// Content search normally shows only good matches; this shows every photo, best first.
+    var contentSearchShowsAllRanked = false {
+        didSet {
+            guard contentSearchShowsAllRanked != oldValue else { return }
+            AppDefaults.store.set(contentSearchShowsAllRanked, forKey: UserDefaultsKeys.contentSearchShowsAllRanked)
+            setNeedsVisibleRebuild()
+        }
+    }
+    private(set) var contentSearchState: ContentSearchState = .idle
+    /// Photos the current content query matched (before rating/label filters); nil while no
+    /// ranked result exists.
+    private(set) var contentSearchMatchCount: Int?
+    /// Set to ask the window to download a translation language (the system shows its sheet).
+    var translationDownloadConfiguration: TranslationSession.Configuration?
+    @ObservationIgnored private var contentSearchScores: [URL: Float]?
+    @ObservationIgnored private var contentSearchRequestKey: ContentSearchRequestKey?
+    @ObservationIgnored private var contentSearchTask: Task<Void, Never>?
+    @ObservationIgnored private var contentSearchRequestID = UUID()
+    @ObservationIgnored private var contentSearchGeneration = 0
+    @ObservationIgnored private var contentSearchLastPartialRefresh = ContinuousClock.now
+    @ObservationIgnored var contentSearchIndex: ContentSearchIndex = .shared
+    @ObservationIgnored var contentSearchModelIsInstalled: () -> Bool = { ContentSearchModelManager.shared.isInstalled }
+    @ObservationIgnored var contentSearchPrepareQuery: @Sendable (String) async throws -> ContentSearchPreparedQuery = {
+        try await ContentSearchQueryTranslator.prepare($0)
+    }
+    @ObservationIgnored var contentSearchEncodeQuery: @Sendable (String) async throws -> [Float] = {
+        try await BrowserViewModel.encodeContentSearchQuery($0)
+    }
+
+    var isContentSearchActive: Bool {
+        searchMode == .content && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var minimumStarRating: StarRating = .none {
         didSet { if !isBatchUpdating { filterSettingDidChange() } }
     }
@@ -792,6 +841,11 @@ final class BrowserViewModel {
             sortOrder = stored
         }
         sortReversed = AppDefaults.store.bool(forKey: UserDefaultsKeys.thumbnailSortReversed)
+        if let rawMode = AppDefaults.store.string(forKey: UserDefaultsKeys.browserSearchMode),
+           let storedMode = SearchMode(rawValue: rawMode) {
+            searchMode = storedMode
+        }
+        contentSearchShowsAllRanked = AppDefaults.store.bool(forKey: UserDefaultsKeys.contentSearchShowsAllRanked)
         let storedScale = AppDefaults.store.double(forKey: UserDefaultsKeys.thumbnailScale)
         if storedScale >= 0.5 && storedScale <= 2.0 {
             thumbnailScale = storedScale
@@ -1137,7 +1191,13 @@ final class BrowserViewModel {
     private func rebuildVisibleCache() {
         let previousVisible = visibleImages
         let anchor = lastClickedImageURL ?? selectedImageIDs.first
-        let filtered = isFilteringActive ? applyFilters(to: sortedImages) : sortedImages
+        var filtered = isFilteringActive ? applyFilters(to: sortedImages) : sortedImages
+        updateContentSearchIfNeeded()
+        if isContentSearchActive {
+            filtered = applyContentSearchRanking(to: filtered)
+        } else if contentSearchMatchCount != nil {
+            contentSearchMatchCount = nil
+        }
         let orderChanged: Bool = {
             guard filtered.count == previousVisible.count else { return true }
             for i in filtered.indices where filtered[i].url != previousVisible[i].url {
@@ -1390,7 +1450,10 @@ final class BrowserViewModel {
     }
 
     private func makeImageFilterContext() -> ImageFilterContext {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // Content search ranks by picture instead (see `applyContentSearchRanking`).
+        let query = searchMode == .content
+            ? ""
+            : searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard requiredMetadataFilter != .any else {
             return ImageFilterContext(
                 query: query,
@@ -6833,6 +6896,171 @@ final class BrowserViewModel {
                 self.errorMessage = error.localizedDescription
             }
         }
+    }
+
+    // MARK: - Content Search
+
+    private struct ContentSearchRequestKey: Equatable {
+        let query: String
+        let language: String
+        let generation: Int
+        let folder: URL?
+        let inputs: [ContentSearchIndex.Input]
+
+        /// Same search over the same folder: only the listing changed (files added, edited or
+        /// removed), so the previous scores stay valid for the photos that remain.
+        func sameSearch(as other: ContentSearchRequestKey?) -> Bool {
+            guard let other else { return false }
+            return query == other.query && language == other.language
+                && generation == other.generation && folder == other.folder
+        }
+    }
+
+    /// Re-runs content search after something outside the browser changed: the model finished
+    /// downloading, a translation language was installed, or the query language setting changed.
+    func refreshContentSearch() {
+        contentSearchGeneration &+= 1
+        setNeedsVisibleRebuild()
+    }
+
+    /// Asks the system to download the translation language for `language` → English.
+    func requestTranslationDownload(for language: Locale.Language) {
+        translationDownloadConfiguration = TranslationSession.Configuration(
+            source: language,
+            target: ContentSearchQueryTranslator.english
+        )
+    }
+
+    func translationDownloadDidFinish() {
+        translationDownloadConfiguration = nil
+        refreshContentSearch()
+    }
+
+    private func resetContentSearch() {
+        contentSearchTask?.cancel()
+        contentSearchTask = nil
+        contentSearchRequestID = UUID()
+        contentSearchRequestKey = nil
+        contentSearchScores = nil
+        contentSearchMatchCount = nil
+        if contentSearchState != .idle { contentSearchState = .idle }
+    }
+
+    private func applyContentSearchRanking(to filtered: [ImageFile]) -> [ImageFile] {
+        // Until the first scores arrive the grid stays as it was rather than flashing empty.
+        guard let scores = contentSearchScores else {
+            if contentSearchMatchCount != nil { contentSearchMatchCount = nil }
+            return filtered
+        }
+        let byURL = Dictionary(filtered.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+        let ranked = ContentSearchRanking.rank(
+            filtered.map(\.url),
+            scores: scores,
+            includeAll: contentSearchShowsAllRanked
+        )
+        let matches = ContentSearchRanking.rank(images.map(\.url), scores: scores, includeAll: false).count
+        if contentSearchMatchCount != matches { contentSearchMatchCount = matches }
+        return ranked.compactMap { byURL[$0] }
+    }
+
+    /// Starts (or restarts) indexing and scoring when content mode is on and the query, the
+    /// folder's photos, or the environment changed. Indexing also runs with an empty query so
+    /// results are instant once the user types.
+    private func updateContentSearchIfNeeded() {
+        guard searchMode == .content, hasImages else { return }
+        guard contentSearchModelIsInstalled() else {
+            if contentSearchRequestKey != nil || contentSearchState != .needsModel {
+                resetContentSearch()
+                contentSearchState = .needsModel
+            }
+            return
+        }
+        let key = ContentSearchRequestKey(
+            query: searchText.trimmingCharacters(in: .whitespacesAndNewlines),
+            language: ContentSearchQueryLanguage.current.storageValue,
+            generation: contentSearchGeneration,
+            folder: currentFolderURL,
+            inputs: images.map(ContentSearchIndex.Input.init)
+        )
+        guard key != contentSearchRequestKey else { return }
+        // A changed listing keeps the old scores on screen until the new ones land.
+        if !key.sameSearch(as: contentSearchRequestKey) { contentSearchScores = nil }
+        contentSearchRequestKey = key
+        contentSearchTask?.cancel()
+        let requestID = UUID()
+        contentSearchRequestID = requestID
+        // Utility priority: indexing must not compete with visible thumbnail decoding.
+        contentSearchTask = Task(priority: .utility) { @MainActor [weak self] in
+            await self?.runContentSearch(key, requestID: requestID)
+        }
+    }
+
+    private func isCurrentContentSearch(_ requestID: UUID) -> Bool {
+        !Task.isCancelled && contentSearchRequestID == requestID && searchMode == .content
+    }
+
+    private func runContentSearch(_ key: ContentSearchRequestKey, requestID: UUID) async {
+        let index = contentSearchIndex
+        let inputs = key.inputs
+        var prepared: ContentSearchPreparedQuery?
+        var queryEmbedding: [Float]?
+        if !key.query.isEmpty {
+            contentSearchState = .preparingQuery
+            do {
+                let query = try await contentSearchPrepareQuery(key.query)
+                guard isCurrentContentSearch(requestID) else { return }
+                prepared = query
+                queryEmbedding = try await contentSearchEncodeQuery(query.english)
+            } catch let error as ContentSearchTranslationError {
+                guard isCurrentContentSearch(requestID) else { return }
+                if case .languagePackNeeded(let language) = error {
+                    contentSearchState = .languagePackNeeded(language)
+                } else {
+                    contentSearchState = .failed(error.localizedDescription)
+                }
+                return
+            } catch {
+                guard isCurrentContentSearch(requestID) else { return }
+                if !(error is CancellationError) { contentSearchState = .failed(error.localizedDescription) }
+                return
+            }
+            guard isCurrentContentSearch(requestID) else { return }
+        }
+
+        contentSearchLastPartialRefresh = .now
+        do {
+            try await index.ensureIndexed(inputs) { @MainActor [weak self] progress in
+                guard let self, self.isCurrentContentSearch(requestID) else { return }
+                if progress.completed < progress.total {
+                    self.contentSearchState = .indexing(progress, query: prepared)
+                }
+                // Show partial results while a large folder is still being indexed.
+                if let queryEmbedding, ContinuousClock.now - self.contentSearchLastPartialRefresh >= .seconds(1) {
+                    self.contentSearchLastPartialRefresh = .now
+                    self.contentSearchScores = await index.scores(inputs, query: queryEmbedding)
+                    self.setNeedsVisibleRebuild()
+                }
+            }
+        } catch {
+            guard isCurrentContentSearch(requestID) else { return }
+            if !(error is CancellationError) { contentSearchState = .failed(error.localizedDescription) }
+            return
+        }
+        guard isCurrentContentSearch(requestID) else { return }
+        if let queryEmbedding {
+            let scores = await index.scores(inputs, query: queryEmbedding)
+            guard isCurrentContentSearch(requestID) else { return }
+            contentSearchScores = scores
+        } else {
+            contentSearchScores = nil
+        }
+        contentSearchState = .ready(query: prepared)
+        setNeedsVisibleRebuild()
+    }
+
+    @concurrent
+    nonisolated static func encodeContentSearchQuery(_ text: String) async throws -> [Float] {
+        try ContentSearchEncoder.shared.embedding(for: text)
     }
 
     // MARK: - Manual Sort
