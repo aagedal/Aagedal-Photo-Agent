@@ -1871,9 +1871,12 @@ final class MetadataViewModel {
                 if lhs.count != rhs.count { return lhs.count > rhs.count }
                 return lhs.value.localizedStandardCompare(rhs.value) == .orderedAscending
             }
+        // One pass over the selection for every value's anchors: a per-value scan is
+        // values × photos on the main actor, seconds for thousands of distinct captions.
+        let anchoredValues = batchAnchoredValues(for: key)
         var choices: [BatchFieldValueChoice] = ranked.map {
             BatchFieldValueChoice(value: $0.value, count: $0.count,
-                                  hasAnchors: batchAnchorSource(for: key, value: $0.value) != nil)
+                                  hasAnchors: anchoredValues.contains($0.value))
         }
         if emptyCount > 0 {
             choices.append(BatchFieldValueChoice(value: nil, count: emptyCount))
@@ -1912,6 +1915,19 @@ final class MetadataViewModel {
     @ObservationIgnored private var pendingBatchAnchorCopy: (key: String, value: String, sourceURL: URL,
                                                              provenance: FieldVariableProvenance)?
 
+    /// Every value of `key` that at least one selected photo holds with live, valid anchors.
+    private func batchAnchoredValues(for key: String) -> Set<String> {
+        guard MetadataVariableProvenance.trackedFieldKeys.contains(key) else { return [] }
+        var values = Set<String>()
+        for (url, provenance) in batchProvenanceByURL {
+            guard let fieldProv = provenance.fieldProvenance(for: key),
+                  let metadata = batchMetadataByURL[url] else { continue }
+            let text = MetadataVariableProvenance.fieldText(for: key, in: metadata)
+            if !values.contains(text), fieldProv.isValid(for: text) { values.insert(text) }
+        }
+        return values
+    }
+
     /// A selected photo whose `key` field holds exactly `value` with live variable anchors, in
     /// selection order, and those anchors.
     private func batchAnchorSource(for key: String, value: String) -> (url: URL, provenance: FieldVariableProvenance)? {
@@ -1936,7 +1952,8 @@ final class MetadataViewModel {
         guard isBatchEdit, let folderURL = currentFolderURL else { return }
         let targets = selectedURLs.filter { $0 != copy.sourceURL }
         guard !targets.isEmpty else { return }
-        let fallbackByURL = batchMetadataByURL.filter { targets.contains($0.key) }
+        let targetSet = Set(targets)
+        let fallbackByURL = batchMetadataByURL.filter { targetSet.contains($0.key) }
         let service = sidecarService
         let priorWrite = writeTask
         // Taking over `writeTask` advances its generation, so the batch write it chains behind

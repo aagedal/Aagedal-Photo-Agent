@@ -341,6 +341,21 @@ struct BatchRenameSheetStateTests {
         #expect(projected.manualOrder == [c, b, a])
     }
 
+    @Test("Renaming onto a name still listed in the manual order keeps each URL once")
+    func renameOntoStaleManualOrderEntryDeduplicates() {
+        let root = URL(fileURLWithPath: "/tmp/rename-manual-order", isDirectory: true)
+        let a = root.appendingPathComponent("A.jpg")
+        let b = root.appendingPathComponent("B.jpg")
+        let c = root.appendingPathComponent("C.jpg")
+        // B.jpg was deleted in Finder, so it is only a stale manual-order entry.
+        let state = BatchRenameBrowserURLState(selectedURLs: [a], lastClickedURL: a, manualOrder: [b, c, a])
+
+        let projected = state.applying([.init(sourceURL: a, destinationURL: b)])
+
+        #expect(projected.manualOrder == [b, c])
+        #expect(projected.selectedURLs == [b])
+    }
+
     @Test("Rename relocation preserves cached image facts without probing the destination")
     func renameRelocationPreservesCachedImageFacts() throws {
         let fixtureRoot = FileManager.default.temporaryDirectory

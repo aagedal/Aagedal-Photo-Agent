@@ -480,10 +480,14 @@ nonisolated struct BatchRenameBrowserURLState: Equatable, Sendable {
         func mapped(_ url: URL) -> URL {
             destinations[url.standardizedFileURL] ?? url
         }
+        // A destination can already be listed as a stale entry (its old file was deleted outside
+        // the app), so keep only the first occurrence of each mapped URL.
+        var seen = Set<URL>()
+        let mappedOrder = manualOrder.map(mapped).filter { seen.insert($0).inserted }
         return Self(
             selectedURLs: Set(selectedURLs.map(mapped)),
             lastClickedURL: lastClickedURL.map(mapped),
-            manualOrder: manualOrder.map(mapped)
+            manualOrder: mappedOrder
         )
     }
 }

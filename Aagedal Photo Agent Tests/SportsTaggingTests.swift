@@ -1789,6 +1789,29 @@ struct JerseyConfirmGroupingTests {
         #expect(model.lastReviewStep == nil)
     }
 
+    @Test func undoNeverRestoresGroupsOverFacesALiveScanAddedSince() throws {
+        let groupID = UUID()
+        let a = face("a", groupID: groupID)
+        let group = FaceGroup(id: groupID, name: nil, representativeFaceID: a.id, faceIDs: [a.id])
+        let number = claim(on: a, photo: "a")
+        let model = model(groups: [group], faces: [a], claims: [number])
+
+        model.confirmNumberClaim(number.id)
+        #expect(model.lastReviewStep != nil)
+
+        // A live-scan batch lands without counting as a user edit.
+        let lateGroupID = UUID()
+        let late = face("late", groupID: lateGroupID)
+        model.faceData?.faces.append(late)
+        model.faceData?.groups.append(FaceGroup(id: lateGroupID, name: nil, representativeFaceID: late.id,
+                                                faceIDs: [late.id]))
+
+        // Restoring the pre-step groups would silently drop the new face.
+        #expect(model.lastReviewStep == nil)
+        #expect(model.undoLastReviewStep() == nil)
+        #expect(model.face(byID: late.id) != nil)
+    }
+
     @Test func theFaceJoinsThePlayersGroup() throws {
         let noraID = UUID(), otherID = UUID()
         let n = face("a", groupID: noraID), x = face("b", groupID: otherID), y = face("c", groupID: otherID)

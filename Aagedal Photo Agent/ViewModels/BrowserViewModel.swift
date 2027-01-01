@@ -824,14 +824,14 @@ final class BrowserViewModel {
     /// finishes after a photo is first listed, so metadata saves add this to the editor's facts.
     func c2paURLs(among urls: [URL]) -> Set<URL> {
         Set(urls.filter { url in
-            guard let index = urlToImageIndex[url], images.indices.contains(index) else { return false }
+            guard let index = validImageIndex(for: url), images.indices.contains(index) else { return false }
             return images[index].hasC2PA
         })
     }
 
     var firstSelectedImage: ImageFile? {
         guard let firstID = selectedImageIDs.first else { return nil }
-        if let index = urlToImageIndex[firstID] { return images[index] }
+        if let index = validImageIndex(for: firstID) { return images[index] }
         return nil
     }
 
@@ -842,7 +842,7 @@ final class BrowserViewModel {
         // last value in place keeps a closing viewer from seeing a transient nil.
         guard isFullScreen else { return }
         func indexed(_ url: URL) -> ImageFile? {
-            guard let index = urlToImageIndex[url], images.indices.contains(index),
+            guard let index = validImageIndex(for: url), images.indices.contains(index),
                   images[index].url == url else { return nil }
             return images[index]
         }
@@ -898,7 +898,14 @@ final class BrowserViewModel {
                     sorted = byName
                 } else {
                     let imagesByURL = Dictionary(uniqueKeysWithValues: images.map { ($0.url, $0) })
-                    var result = manualOrder.compactMap { imagesByURL[$0] }
+                    // `manualOrder` can briefly hold a URL twice (a file deleted outside the
+                    // app, then another renamed onto its name). A repeated row would trap
+                    // `urlToSortedIndex` below and the grid's diffable snapshot, so emit each once.
+                    var emitted = Set<URL>()
+                    var result = manualOrder.compactMap { url -> ImageFile? in
+                        guard emitted.insert(url).inserted else { return nil }
+                        return imagesByURL[url]
+                    }
                     let manualSet = Set(manualOrder)
                     result.append(contentsOf: byName.filter { !manualSet.contains($0.url) })
                     sorted = result
@@ -1206,7 +1213,7 @@ final class BrowserViewModel {
     /// Used by the export/publish pipeline to render the edits the user is seeing, even
     /// before they've been flushed to a sidecar.
     func currentCameraRawSettings(for url: URL) -> CameraRawSettings? {
-        guard let index = urlToImageIndex[url] else { return nil }
+        guard let index = validImageIndex(for: url) else { return nil }
         return images[index].cameraRawSettings
     }
 
@@ -1234,7 +1241,7 @@ final class BrowserViewModel {
 
     /// `urlToImageIndex[url]`, but only while it still points at that photo. The index is
     /// not rebuilt while `suppressImagesCascade` is held, so never trust it blindly.
-    private func validImageIndex(for url: URL) -> Int? {
+    func validImageIndex(for url: URL) -> Int? {
         guard let index = urlToImageIndex[url], images.indices.contains(index),
               images[index].url == url else { return nil }
         return index
@@ -1272,7 +1279,7 @@ final class BrowserViewModel {
         guard !isFullScreen, selectedImageIDs.count == 1,
               let url = selectedImageIDs.first,
               SupportedImageFormats.isViewableImage(url: url),
-              let index = urlToImageIndex[url] else { return }
+              let index = validImageIndex(for: url) else { return }
         // Full screen opens with edits rendered unless "show originals" is on —
         // pre-cache into the matching slot (an edited render must NEVER land in
         // the unedited slot, or stale edits shadow the original). View-only formats
@@ -1766,7 +1773,7 @@ final class BrowserViewModel {
                                 files[index].developSettingsLoaded = true
                             }
                         }
-                    } else if let existingIndex = self.urlToImageIndex[scanned.url] {
+                    } else if let existingIndex = self.validImageIndex(for: scanned.url) {
                         files[index].exifOrientation = self.images[existingIndex].exifOrientation
                     }
                 }
@@ -2048,6 +2055,8 @@ final class BrowserViewModel {
             // the sidecar mtime.
             var sidecarChangedURLs: [URL] = []
             var creationDatesChanged = false
+            // Rows rebuilt from the scan (anything else reuses the existing row verbatim).
+            var rebuiltURLs: Set<URL> = []
 
             for item in scanned {
                 if let existing = existingByURL[item.url] {
@@ -2069,6 +2078,7 @@ final class BrowserViewModel {
                         merged.append(existing)
                         continue
                     }
+                    rebuiltURLs.insert(item.url)
                     var updated = item
                     updated.starRating = existing.starRating
                     updated.colorLabel = existing.colorLabel
@@ -2169,23 +2179,52 @@ final class BrowserViewModel {
                 }
             }
 
-            // Reconcile against any Auto Draft completions that landed while the async refresh
-            // was suspended across orientation/sidecar reads so freshly computed settings and
-            // review badges are never overwritten by the pre-suspension snapshot.
-            if !recentAutoDevelopModifiedURLs.isEmpty {
-                let liveByURL = Dictionary(uniqueKeysWithValues: self.images.map { ($0.url, $0) })
-                for index in merged.indices {
-                    let url = merged[index].url
-                    if recentAutoDevelopModifiedURLs.contains(url), let live = liveByURL[url] {
+            // `merged` was built from the rows as they were before the orientation/sidecar
+            // awaits. Rebase it on the live rows so ratings, labels, metadata batches, Auto
+            // Draft completions and develop loads that landed meanwhile are not overwritten
+            // by the pre-suspension snapshot.
+            let liveByURL = Dictionary(self.images.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+            let contentModifiedURLs = Set(modifiedURLs)
+            for index in merged.indices {
+                let url = merged[index].url
+                guard existingByURL[url] != nil, let live = liveByURL[url] else { continue }
+                let hasPending = merged[index].hasPendingMetadataChanges
+                let pendingNames = merged[index].pendingFieldNames
+                if !rebuiltURLs.contains(url) {
+                    merged[index] = live
+                } else {
+                    merged[index].starRating = live.starRating
+                    merged[index].colorLabel = live.colorLabel
+                    merged[index].hasC2PA = live.hasC2PA
+                    merged[index].exifOrientation = live.exifOrientation
+                    merged[index].isNativeHDR = live.isNativeHDR
+                    merged[index].metadata = live.metadata
+                    merged[index].personShown = live.personShown
+                    merged[index].keywords = live.keywords
+                    // A file rewritten on disk deliberately dropped its develop state above.
+                    if !contentModifiedURLs.contains(url) {
                         merged[index].cameraRawSettings = live.cameraRawSettings
+                        merged[index].developSettingsLoaded = live.developSettingsLoaded
                         merged[index].hasDevelopEdits = live.hasDevelopEdits
                         merged[index].hasCropEdits = live.hasCropEdits
-                        merged[index].developSettingsLoaded = live.developSettingsLoaded
+                        merged[index].cropRegion = live.cropRegion
                     }
+                }
+                if merged[index].hasPendingMetadataChanges != hasPending {
+                    merged[index].hasPendingMetadataChanges = hasPending
+                }
+                if merged[index].pendingFieldNames != pendingNames {
+                    merged[index].pendingFieldNames = pendingNames
                 }
             }
 
             self.images = merged
+            // A folder load's metadata phase can start while this refresh is suspended; its
+            // `suppressImagesCascade` makes the didSet skip the URL index rebuild, which would
+            // leave `urlToImageIndex` pointing past the end of (or at the wrong) rows.
+            if suppressImagesCascade {
+                reindexAfterInventoryChange()
+            }
             // A rewritten file (often the app's own caption/rating write — the watcher can't
             // tell) lost its known develop settings above. Re-read the ones that were known
             // right away instead of queueing them behind the folder's metadata batch, so
@@ -3379,7 +3418,7 @@ final class BrowserViewModel {
                     fieldMutationFallbacks[request.imageURL]?[field] = nil
                 }
                 guard ownsField, currentFolderURL == folder, fieldMutationDisplayID == displayID,
-                      let index = urlToImageIndex[request.imageURL] else { continue }
+                      let index = validImageIndex(for: request.imageURL) else { continue }
                 tagReadRevisions[request.imageURL] = UUID()
                 currentResults.append(contentsOf: unresolved)
                 if !unresolved.contains(where: { $0.requestID == result.requestID }) { currentResults.append(result) }
@@ -3434,7 +3473,7 @@ final class BrowserViewModel {
     /// update URL-indexed snapshots directly instead of sorting/filtering the whole folder for
     /// every photo in a batch. Reconcile the full list only when order or membership changes.
     private func publishMetadataFieldCompletion(for url: URL, sortKeyChanged: Bool) {
-        guard let imageIndex = urlToImageIndex[url] else { return }
+        guard let imageIndex = validImageIndex(for: url) else { return }
         if sortKeyChanged {
             rebuildSortedCache()
             return
@@ -3692,7 +3731,7 @@ final class BrowserViewModel {
         suppressImagesCascade = true
         defer { suppressImagesCascade = wasSuppressed }
         for url in targetURLs {
-            guard let index = urlToImageIndex[url] else { continue }
+            guard let index = validImageIndex(for: url) else { continue }
             updateImage(&images[index])
         }
 
@@ -3703,7 +3742,7 @@ final class BrowserViewModel {
             var updatedSorted = sortedImages
             var sortedMutated = false
             for url in targetURLs {
-                guard let imageIdx = urlToImageIndex[url],
+                guard let imageIdx = validImageIndex(for: url),
                       let sortedIdx = urlToSortedIndex[url],
                       sortedIdx < updatedSorted.count else { continue }
                 updatedSorted[sortedIdx] = images[imageIdx]
@@ -3717,7 +3756,7 @@ final class BrowserViewModel {
                 var visibleMutated = false
                 var needsFullRebuild = false
                 for url in targetURLs {
-                    guard let imageIdx = urlToImageIndex[url] else { continue }
+                    guard let imageIdx = validImageIndex(for: url) else { continue }
                     let updatedImage = images[imageIdx]
                     let passes = imagePassesFilter(updatedImage, context: filterContext)
                     if let visibleIdx = urlToVisibleIndex[url], visibleIdx < updatedVisible.count {
@@ -3743,7 +3782,7 @@ final class BrowserViewModel {
                 var updatedVisible = visibleImages
                 var visibleMutated = false
                 for url in targetURLs {
-                    guard let imageIdx = urlToImageIndex[url],
+                    guard let imageIdx = validImageIndex(for: url),
                           let visibleIdx = urlToVisibleIndex[url],
                           visibleIdx < updatedVisible.count else { continue }
                     updatedVisible[visibleIdx] = images[imageIdx]
@@ -4849,6 +4888,9 @@ final class BrowserViewModel {
         guard !trashedURLs.isEmpty else { return }
         let standardized = Set(trashedURLs.map(\.standardizedFileURL))
         images.removeAll { standardized.contains($0.url.standardizedFileURL) }
+        if !manualOrder.isEmpty {
+            manualOrder.removeAll { standardized.contains($0.standardizedFileURL) }
+        }
         selectedImageIDs.subtract(trashedURLs)
         selectedImageIDs = selectedImageIDs.filter { !standardized.contains($0.standardizedFileURL) }
         if suppressImagesCascade {
@@ -4954,7 +4996,7 @@ final class BrowserViewModel {
                 pendingStatusQueuedURLs.removeAll()
                 let sidecars = await sidecarService.loadSidecars(for: urls, in: folderURL)
                 guard !Task.isCancelled, currentFolderURL == folderURL else { continue }
-                let targets = urls.compactMap { url in urlToImageIndex[url].map { (url, $0) } }
+                let targets = urls.compactMap { url in validImageIndex(for: url).map { (url, $0) } }
                 applyPendingSidecarStatus(sidecars, at: targets)
             }
         }
@@ -5331,7 +5373,7 @@ final class BrowserViewModel {
     }
 
     func updatePendingStatus(for url: URL, hasPending: Bool) {
-        if let index = urlToImageIndex[url] {
+        if let index = validImageIndex(for: url) {
             images[index].hasPendingMetadataChanges = hasPending
         }
     }
@@ -5449,7 +5491,7 @@ final class BrowserViewModel {
                     let closestURL = Self.closestSurvivingImageURL(
                         in: orderedURLs,
                         around: anchorURL,
-                        deleting: deletedURLs.union(orderedURLs.filter { urlToImageIndex[$0] == nil })
+                        deleting: deletedURLs.union(orderedURLs.filter { validImageIndex(for: $0) == nil })
                     )
                     selectedImageIDs = closestURL.map { Set([$0]) } ?? []
                     lastClickedImageURL = closestURL
@@ -5841,6 +5883,11 @@ final class BrowserViewModel {
         manualOrder = projectedState.manualOrder
         selectedImageIDs = projectedState.selectedURLs
         lastClickedImageURL = projectedState.lastClickedURL
+        // While a metadata load suppresses the images cascade the didSet keeps the old URL
+        // keys, so the grid would keep showing (and failing to select) the pre-rename names.
+        if suppressImagesCascade {
+            reindexAfterInventoryChange()
+        }
 
         for pair in presentation.mappings {
             for url in [pair.sourceURL, pair.destinationURL] {
@@ -6369,7 +6416,7 @@ final class BrowserViewModel {
 
     func confirmResetAllEdits() {
         guard selectedImageIDs.contains(where: { url in
-            guard let index = urlToImageIndex[url] else { return false }
+            guard let index = validImageIndex(for: url) else { return false }
             return images[index].hasDevelopEdits || images[index].hasCropEdits
         }) else { return }
         showResetEditsConfirmation = true
@@ -6668,7 +6715,7 @@ final class BrowserViewModel {
         for url in urls {
             do {
                 try await sidecarService.deleteSidecarSerialized(for: url, in: folderURL)
-                if let index = urlToImageIndex[url] {
+                if let index = validImageIndex(for: url) {
                     images[index].starRating = .none
                     images[index].colorLabel = .none
                     images[index].metadata = nil
@@ -6678,7 +6725,7 @@ final class BrowserViewModel {
                     images[index].pendingFieldNames = []
                 }
             } catch {
-                if let index = urlToImageIndex[url] {
+                if let index = validImageIndex(for: url) {
                     images[index].starRating = .none
                     images[index].colorLabel = .none
                     images[index].metadata = nil

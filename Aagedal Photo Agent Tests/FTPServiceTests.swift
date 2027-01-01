@@ -2656,3 +2656,59 @@ struct FTPUploadVariableResolutionTests {
         #expect(result.changedDelta == nil)
     }
 }
+
+@Suite("Strict XMP document validation (pure Swift, no libxml2)")
+struct StrictXMPDocumentValidatorTests {
+    private static let packet = """
+    <?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?>
+    <x:xmpmeta xmlns:x="adobe:ns:meta/">
+     <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+      <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+       <dc:title><rdf:Alt><rdf:li xml:lang="x-default">Fish &amp; chips &#x1F41F; «æøå»</rdf:li></rdf:Alt></dc:title>
+       <!-- a comment -->
+       <dc:source><![CDATA[<raw> & text]]></dc:source>
+      </rdf:Description>
+     </rdf:RDF>
+    </x:xmpmeta>
+    <?xpacket end="w"?>
+    """
+
+    private func valid(_ xml: String) -> Bool {
+        StrictXMPDocumentValidator.isCompleteRDFDocument(Data(xml.utf8))
+    }
+
+    @Test("a complete packet with entities, comments, CDATA and padding is accepted")
+    func acceptsCompletePacket() {
+        #expect(valid(Self.packet))
+        #expect(valid(Self.packet + String(repeating: " ", count: 2048)))
+        #expect(valid(Self.packet + "\0\0"))
+        #expect(valid("\u{FEFF}" + Self.packet))
+    }
+
+    @Test("truncated, unbalanced or malformed documents are rejected")
+    func rejectsMalformedDocuments() {
+        #expect(!valid(String(Self.packet.prefix(Self.packet.count / 2))))
+        #expect(!valid(""))
+        #expect(!valid("not valid xml <<<"))
+        #expect(!valid(Self.packet.replacingOccurrences(of: "</dc:title>", with: "</dc:titl>")))
+        #expect(!valid(Self.packet.replacingOccurrences(of: "&amp;", with: "&")))
+        #expect(!valid(Self.packet.replacingOccurrences(of: "&amp;", with: "&bogus;")))
+        #expect(!valid(Self.packet.replacingOccurrences(of: "rdf:about=\"\"", with: "rdf:about=\"\" rdf:about=\"x\"")))
+        #expect(!valid(Self.packet.replacingOccurrences(of: "rdf:about=\"\"", with: "rdf:about=noquotes")))
+        #expect(!valid(Self.packet.replacingOccurrences(of: "</x:xmpmeta>", with: "</x:xmpmeta><extra/>")))
+    }
+
+    @Test("DOCTYPE/entity declarations and excessive nesting are rejected")
+    func rejectsDoctypeAndDeepNesting() {
+        #expect(!valid("<!DOCTYPE x [<!ENTITY e \"boom\">]>" + Self.packet))
+        let deep = String(repeating: "<a>", count: 80) + String(repeating: "</a>", count: 80)
+        #expect(!valid(Self.packet.replacingOccurrences(of: "<!-- a comment -->", with: deep)))
+    }
+
+    @Test("an RDF element is required, in the RDF namespace")
+    func requiresRDFInNamespace() {
+        #expect(!valid("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><x:other/></x:xmpmeta>"))
+        #expect(!valid("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"urn:not-rdf\"/></x:xmpmeta>"))
+        #expect(valid("<RDF xmlns=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"/>"))
+    }
+}

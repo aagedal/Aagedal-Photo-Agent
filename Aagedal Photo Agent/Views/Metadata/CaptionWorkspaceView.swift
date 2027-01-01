@@ -308,7 +308,11 @@ struct CaptionWorkspaceView: View {
             updateReadiness()
             installCaptionShortcutMonitor()
         }
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+        .onReceive(
+            // Posted off-main too (e.g. the RAW decoder's registerDefaults); hop before touching @State.
+            NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+                .receive(on: DispatchQueue.main)
+        ) { _ in
             guard isWorkspaceActive, deadlineProfile == nil else { return }
             let updated = Self.loadCurrentRequirementsProfile()
             if updated != cachedRequirementsProfile {
