@@ -684,27 +684,29 @@ private struct TeamEditorView: View {
             emblemSection
 
             Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 10) {
-                        Text("No.")
-                            .frame(width: Self.numberColumnWidth, alignment: .center)
-                        Text("Player")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("Face")
-                            .frame(width: Self.rowHeight, alignment: .center)
-                        Color.clear
-                            .frame(width: Self.removeColumnWidth, height: 1)
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Text("No.")
+                        .frame(width: Self.numberColumnWidth, alignment: .center)
+                    Text("Player")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Face")
+                        .frame(width: Self.rowHeight, alignment: .center)
+                    Color.clear
+                        .frame(width: Self.removeColumnWidth, height: 1)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .listRowSeparator(.hidden)
 
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        // Identity-keyed: a team switch or row removal mid-edit must not commit
-                        // a pending field value through a stale index (crash in 3.0.0 build 756).
-                        ForEach($roster.identifiedElements(), id: \.wrappedValue.id) { $player in
-                            rosterRow(player: $player, peopleByID: peopleByID)
-                        }
-                    }
+                // One Form row per player, not one row holding them all: the form's table then
+                // builds and measures only the rows on screen. A single tall row (a VStack or
+                // LazyVStack, which isn't lazy inside a Form) was re-laid out whole while
+                // scrolling, which lagged with 20+ players.
+                // Identity-keyed: a team switch or row removal mid-edit must not commit
+                // a pending field value through a stale index (crash in 3.0.0 build 756).
+                ForEach($roster.identifiedElements(), id: \.wrappedValue.id) { $player in
+                    rosterRow(player: $player, peopleByID: peopleByID)
+                        .listRowSeparator(.hidden)
                 }
 
                 HStack {
