@@ -1958,3 +1958,140 @@ extension MetadataBatchSelectionTests {
         #expect(model.canForceEmbedC2PAMetadata(knownC2PAURLs: [url]))
     }
 }
+
+// MARK: - Picking one of a mixed field's values
+
+extension MetadataBatchSelectionTests {
+    private func pickFixture(in folder: URL) async throws -> [URL] {
+        let urls = [try makeJPEG(in: folder, name: "a.jpg"), try makeJPEG(in: folder, name: "b.jpg"),
+                    try makeJPEG(in: folder, name: "c.jpg"), try makeJPEG(in: folder, name: "d.jpg")]
+        let captions: [String?] = ["Oslo", "Bergen", "Oslo", nil]
+        for (url, caption) in zip(urls, captions) {
+            try await write(IPTCMetadata(description: caption, credit: "Desk"), to: url)
+        }
+        return urls
+    }
+
+    private func loadedPickBatch(_ urls: [URL], in folder: URL) async throws -> MetadataViewModel {
+        let model = MetadataViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.loadMetadata(for: urls.map { ImageFile(url: $0) }, folderURL: folder)
+        try await waitForBatchLoad(model)
+        try #require(model.selectedCount == urls.count)
+        try #require(model.batchDifferingFields.contains("description"))
+        return model
+    }
+
+    @Test("a mixed field lists its distinct values, most common first, empty last")
+    func mixedFieldListsDistinctValues() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = try await loadedPickBatch(try await pickFixture(in: folder), in: folder)
+
+        #expect(model.canPickBatchValue(for: "description"))
+        #expect(model.batchValueChoices(for: "description") == [
+            BatchFieldValueChoice(value: "Oslo", count: 2),
+            BatchFieldValueChoice(value: "Bergen", count: 1),
+            BatchFieldValueChoice(value: nil, count: 1),
+        ])
+        // Shared fields and list fields offer nothing to pick.
+        #expect(model.batchValueChoices(for: "credit").isEmpty)
+        #expect(!model.canPickBatchValue(for: "keywords"))
+        #expect(model.batchValueChoices(for: "keywords").isEmpty)
+    }
+
+    @Test("picking a value writes it to every selected photo")
+    func pickedValueIsWrittenToAll() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try await pickFixture(in: folder)
+        let model = try await loadedPickBatch(urls, in: folder)
+
+        #expect(model.applyBatchValueChoice("Bergen", for: "description"))
+        #expect(model.editingMetadata.description == "Bergen")
+        model.writeMetadata()
+        try await waitForSave(model)
+
+        for url in urls {
+            let read = try await SwiftExifReadService().readFullMetadata(url: url)
+            #expect(read.description == "Bergen")
+            #expect(read.credit == "Desk")
+        }
+    }
+
+    @Test("picking a value supersedes a pending template append")
+    func pickedValueSupersedesTemplateIntent() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try await pickFixture(in: folder)
+        let model = try await loadedPickBatch(urls, in: folder)
+
+        model.applyTemplateFields(["description": "(NTB)"], mode: .append)
+        #expect(model.batchTextIntent(for: "description") != nil)
+        model.applyBatchValueChoice("Oslo", for: "description")
+        #expect(model.batchTextIntent(for: "description") == nil)
+        model.writeMetadata()
+        try await waitForSave(model)
+
+        for url in urls {
+            #expect(try await SwiftExifReadService().readFullMetadata(url: url).description == "Oslo")
+        }
+    }
+
+    @Test("picking the empty choice clears the field on every selected photo")
+    func pickedEmptyChoiceClearsAll() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try await pickFixture(in: folder)
+        let model = try await loadedPickBatch(urls, in: folder)
+
+        #expect(model.applyBatchValueChoice(nil, for: "description"))
+        #expect(model.batchFieldMutations[.description] == .clear)
+        model.writeMetadata()
+        try await waitForSave(model)
+
+        for url in urls {
+            let read = try await SwiftExifReadService().readFullMetadata(url: url)
+            #expect(read.description == nil)
+            #expect(read.credit == "Desk")
+        }
+    }
+
+    @Test("picking a value copies its variable anchors to the other photos")
+    func pickedValueCopiesAnchors() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try await pickFixture(in: folder)
+        // a.jpg's "Oslo" came from {field:city}.
+        let span = VariableProvenanceSpan(location: 0, length: 4, variableToken: "{field:city}",
+                                          resolvedValue: "Oslo", renderedText: "Oslo")
+        let anchored = FieldVariableProvenance(lastResolvedText: "Oslo", spans: [span])
+        _ = try await MetadataSidecarService().saveVariableProvenanceSerialized(
+            MetadataVariableProvenance(fields: ["description": anchored]),
+            fallbackMetadata: IPTCMetadata(description: "Oslo", credit: "Desk"), for: urls[0], in: folder)
+        let model = try await loadedPickBatch(urls, in: folder)
+
+        let choices = model.batchValueChoices(for: "description")
+        #expect(choices.first { $0.value == "Oslo" }?.hasAnchors == true)
+        #expect(choices.first { $0.value == "Bergen" }?.hasAnchors == false)
+
+        model.applyBatchValueChoice("Oslo", for: "description")
+        model.writeMetadata()
+        model.copyPendingBatchAnchors()
+        try await waitForSave(model)
+        await model.waitForPendingWrites()
+
+        for url in urls {
+            #expect(try await SwiftExifReadService().readFullMetadata(url: url).description == "Oslo")
+            let sidecar = try #require(MetadataSidecarService().loadSidecar(for: url, in: folder))
+            let fieldProv = try #require(sidecar.variableProvenance?.fieldProvenance(for: "description"))
+            #expect(fieldProv.lastResolvedText == "Oslo")
+            #expect(fieldProv.spans.map(\.variableToken) == ["{field:city}"])
+        }
+        // b.jpg's "Bergen" anchors were none, so nothing was archived for it; the load of a
+        // single photo now keeps the copied anchors as live.
+        let single = MetadataViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        single.loadMetadata(for: [ImageFile(url: urls[1])], folderURL: folder)
+        try await waitForSingleLoad(single)
+        #expect(single.variableProvenance?.fieldProvenance(for: "description")?.spans.count == 1)
+    }
+}

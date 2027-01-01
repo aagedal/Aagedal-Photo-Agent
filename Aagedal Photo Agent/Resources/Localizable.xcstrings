@@ -59246,6 +59246,40 @@
         }
       }
     },
+    "Clears this field on every selected photo" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leert dieses Feld bei allen ausgewählten Fotos"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Borra este campo en todas las fotos seleccionadas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Efface ce champ sur toutes les photos sélectionnées"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tømmer dette feltet på alle valgte bilder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在所有所选照片上清除此字段"
+          }
+        }
+      }
+    },
     "Click \"Scan Dates\" to detect capture dates from source files." : {
       "localizations" : {
         "de" : {
@@ -59786,6 +59820,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "点按快捷键栏并按下按键以录制，或将命令拖到某个键上。点按或按住 ⌘ ⌥ ⌃ ⇧ 可查看其他层。每个命令可有两个快捷键；菜单显示第一个。"
+          }
+        }
+      }
+    },
+    "Click a value to use it on all %lld selected photos." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klicke auf einen Wert, um ihn für alle %lld ausgewählten Fotos zu verwenden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haz clic en un valor para usarlo en las %lld fotos seleccionadas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cliquez sur une valeur pour l’appliquer aux %lld photos sélectionnées."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klikk på en verdi for å bruke den på alle %lld valgte bilder."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按一个值，将其用于全部 %lld 张所选照片。"
           }
         }
       }
@@ -116618,6 +116686,74 @@
         }
       }
     },
+    "Has variable anchors" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hat Variablenanker"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiene anclas de variable"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contient des ancres de variable"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Har variabelankre"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "含变量锚点"
+          }
+        }
+      }
+    },
+    "Has variable anchors; picking this value copies them to the other photos" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hat Variablenanker. Wenn du diesen Wert wählst, werden sie auf die anderen Fotos kopiert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiene anclas de variable. Al elegir este valor, se copian a las demás fotos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contient des ancres de variable. Choisir cette valeur les copie sur les autres photos."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Har variabelankre. Velger du denne verdien, kopieres de til de andre bildene."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "含变量锚点。选择此值会将其复制到其他照片。"
+          }
+        }
+      }
+    },
     "Hash Algorithm" : {
       "localizations" : {
         "de" : {
@@ -159696,6 +159832,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无验证问题"
+          }
+        }
+      }
+    },
+    "No value (clear on all)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein Wert (bei allen leeren)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin valor (borrar en todas)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucune valeur (effacer partout)"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingen verdi (tøm på alle)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无值（全部清除）"
           }
         }
       }
@@ -217521,6 +217691,40 @@
         }
       }
     },
+    "Show the different values and apply one to all selected photos" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die unterschiedlichen Werte anzeigen und einen für alle ausgewählten Fotos übernehmen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar los distintos valores y aplicar uno a todas las fotos seleccionadas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les différentes valeurs et en appliquer une à toutes les photos sélectionnées"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis de ulike verdiene og bruk én på alle valgte bilder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示不同的值，并将其中一个应用到所有所选照片"
+          }
+        }
+      }
+    },
     "Show the face review queue (%lld to check)" : {
       "localizations" : {
         "de" : {
@@ -218005,6 +218209,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "当打开的文件夹包含子文件夹时，在图像网格上方显示子文件夹栏。关闭后，当打开的文件夹中没有图像时仍会建议子文件夹。"
+          }
+        }
+      }
+    },
+    "Shows the different values and applies one to all selected photos" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt die unterschiedlichen Werte an und übernimmt einen für alle ausgewählten Fotos"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra los distintos valores y aplica uno a todas las fotos seleccionadas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche les différentes valeurs et en applique une à toutes les photos sélectionnées"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Viser de ulike verdiene og bruker én på alle valgte bilder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示不同的值，并将其中一个应用到所有所选照片"
           }
         }
       }
@@ -275114,6 +275352,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "数值来自缩减采样的预览；打开放大镜或放大视图以读取全分辨率数值"
+          }
+        }
+      }
+    },
+    "Values in the selection" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Werte in der Auswahl"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valores en la selección"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valeurs dans la sélection"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verdier i utvalget"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所选内容中的值"
           }
         }
       }
