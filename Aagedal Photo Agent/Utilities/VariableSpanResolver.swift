@@ -44,7 +44,7 @@ nonisolated struct VariableSpanResolver: Sendable {
 
     /// Matches every supported variable token in one pass.
     private static func makeTokenPattern() -> Regex<(Substring, Substring?)> {
-        /(?:\{(date|date:[^{}]+|dateCreated|dateCreated:[^{}]+|dateCaptured|dateCaptured:[^{}]+|filename|initials|persons:titleFirst|persons:titleAfter|persons:title|persons|keywords|voiceMemoTranscript|number|team1|team2|match|teamCategory|teamCategory:[A-Za-z]{2,3}(?:[-_][A-Za-z]{2,4})?|gps|gps:city|gps:country|latitude|longitude|field:[^{}]+|seq|seq:\d+)\}|\(number\))/
+        /(?:\{(date|date:[^{}]+|dateCreated|dateCreated:[^{}]+|dateCaptured|dateCaptured:[^{}]+|filename|initials|persons:titleFirst|persons:titleAfter|persons:title|persons|keywords|voiceMemoTranscript|number|team1|team2|match|teamCategory|teamCategory:[A-Za-z]{2,3}(?:[-_][A-Za-z]{2,4})?|event|eventVenue|guestRole|guestAffiliation|gps|gps:city|gps:country|latitude|longitude|field:[^{}]+|seq|seq:\d+)\}|\(number\))/
     }
 
     private let interpolator = PresetVariableInterpolator()

@@ -151,6 +151,12 @@ struct BrowserView: View {
                     )
                     Divider()
                 }
+                if let person = viewModel.personShownNameFilter {
+                    BrowserPersonFilterBar(name: person) {
+                        viewModel.personShownNameFilter = nil
+                    }
+                    Divider()
+                }
 
                 ZStack {
                     CollectionViewGridRepresentable(
@@ -551,6 +557,11 @@ private struct BrowserFilterPopoverContent: View {
                     ],
                     selection: $viewModel.personShownFilter
                 )
+                if let person = viewModel.personShownNameFilter {
+                    BrowserPersonFilterBar(name: person) {
+                        viewModel.personShownNameFilter = nil
+                    }
+                }
 
                 segmentedFilterRow(
                     title: "Edited",
@@ -1143,5 +1154,35 @@ private extension BrowserViewModel.SortOrder {
         case .similarity: String(localized: "Similarity", comment: "Sort order")
         case .manual: String(localized: "Manual", comment: "Sort order")
         }
+    }
+}
+
+
+/// Shows that the grid is narrowed to one person (from the guest coverage list), with a way out.
+struct BrowserPersonFilterBar: View {
+    let name: String
+    let onClear: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "person.crop.square")
+                .foregroundStyle(.secondary)
+            Text(String(localized: "Photos of \(name)", comment: "Browser: the grid only shows photos whose Person Shown names this person"))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            Button {
+                onClear()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(String(localized: "Show all photos again"))
+            .accessibilityLabel(String(localized: "Stop showing only photos of \(name)"))
+        }
+        .font(.callout)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
     }
 }

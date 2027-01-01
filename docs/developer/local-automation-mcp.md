@@ -111,6 +111,34 @@ This page keeps the detailed tool contract that used to live in the README.
   role, `removeStaff` removes them by name, and `staff` replaces the whole list. Names match ignoring
   case. With Teams iCloud sync on, staff changes are shown in **Teams → Review Imports** before they
   apply; a proposal that does not mention staff never changes it. `get_team` returns the staff list.
+- `list_events` and `get_event` read the Events library (red carpets, premieres, awards, galas,
+  festivals, political events). `list_events` filters by `year`, `kind`, `when` (`upcoming`, `past`,
+  `undated`) and `query` (which also matches guest names); `get_event` returns the guest list with
+  each guest's `guestID`, `source` (`user`, `paste`, `agent`, `copied`), `batchID` and `needsReview`,
+  plus the event's sha256 `revision`. Both need only local automation.
+- `create_event`, `update_event`, `add_guests` and `remove_guests` need **Allow event creation and
+  updates** in Settings → Automation as well. The typical use: the photographer gets the official
+  guest list as a PDF, the AI client reads it and calls `add_guests`. Names are copied exactly as
+  printed, with titles and roles in `role` and film, company or party in `affiliation`.
+  - `create_event` takes a client-generated `eventID` (reuse it with the same content on retries),
+    `name`, optional `kind` (a built-in type or a custom label), `startDate`/`endDate` as
+    `yyyy-MM-dd`, `venue`, `city` and optional first `guests`.
+  - `update_event` changes header fields only and requires `expectedRevision`. A retry after the
+    change already landed succeeds without another write.
+  - `add_guests` takes up to 2,000 guests per call and runs the same dedupe code as the app's paste
+    import (`EventGuestBulkAdd`): a name that matches an existing guest (ignoring case, accents and
+    spacing) only fills that guest's empty fields; a similar-looking name is added as a separate
+    guest and reported in `possibleDuplicates`/`possibleDuplicateRows`, never merged silently. It
+    returns `added`, `merged`, `possibleDuplicates`, `skipped` and a `batchID` derived from the event
+    and the exact rows, so re-sending a batch returns the same `batchID` and adds nothing. A stale
+    `expectedRevision` is refused unless the batch is already fully present. Every guest an agent
+    adds is marked as needing review in the app.
+  - `remove_guests` removes by `guestIDs` or by `batchID` (batch undo).
+  - No tool accepts a Known People link; guests are names first.
+  - With Events iCloud sync on, changes stay local in `Automation/EventImports` until you open
+    **Events → Review Changes** and choose **Apply** or **Reject**. Changes are stored as
+    operations and applied to the event as it is when approved. Retry the same call to check its
+    `awaiting_confirmation`, `accepted` or `rejected` status.
 - **Settings → Transcription** selects **Apple Speech**, **Whisper** with embedded FFmpeg,
   or advanced **Custom FFmpeg Whisper**. Download Tiny, Base, Small, multilingual Turbo or Large v3 explicitly in the app;
   installed models are checked against pinned size/SHA-256 before use. Inference stays local,

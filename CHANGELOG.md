@@ -4,6 +4,13 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+- Events & Guest Lists: an Events library next to Teams (Settings › Events, or Teams | Events in the library window) for red carpets, premieres, awards, galas, festivals and political events. Each event has a date or date range, venue and a guest list; paste a list (one guest per line, or a table with a header row read by columns), copy guests from earlier events, or Duplicate as Next Edition. Matching names merge; near-duplicates are flagged, never merged silently.
+- Set Up Guest List… in face management gives a folder an event: its guests are suggested first when naming faces and in Person Shown, after the mission's own people. A mission can use an event's guest list too (Import from Event…), and a folder whose capture dates fall on an event's dates is offered that event.
+- Guest coverage: which guests are photographed and which aren't yet, counted from Person Shown (so hand-tagged photos count). Click a guest to show their photos in the grid.
+- New metadata variables {event}, {eventVenue}, {guestRole} and {guestAffiliation} from the folder's guest list.
+- Optional: link a guest to a Known Person (preferred when faces are recognised), and add guests to Person Names explicitly. Guest lists never change Person Names on their own.
+- Experimental local automation can list and read events and, with Allow event creation and updates in Settings, create events and enter guest lists (for example from an official guest list PDF). Agent-added guests are marked for review and can be removed as a batch; with Events iCloud sync on, changes wait in Events › Review Changes.
+
 ## 3.0.0 — 2026-12-31
 
 Photo Agent 3.0 is a large update for 2.x users. **Back up first:** 3.0 replaces 2.x, shares its

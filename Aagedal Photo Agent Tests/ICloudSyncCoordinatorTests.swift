@@ -298,6 +298,7 @@ struct ICloudSyncCoordinatorTests {
             .knownPeople,
             .teams,
             .watermarks,
+            .events,
         ])
     }
 
@@ -1153,6 +1154,15 @@ struct ICloudSyncCoordinatorTests {
         )
         #expect(watermarkWatcherSource.contains("let root = resolvedRoot else { return }"))
         #expect(!watermarkWatcherSource.contains("AppPaths.iCloudWatermarksURL"))
+
+        let eventWatcherSource = try String(
+            contentsOf: workspace.appendingPathComponent(
+                "Aagedal Photo Agent/Services/EventCloudCoordinator.swift"
+            ),
+            encoding: .utf8
+        )
+        #expect(eventWatcherSource.contains("let root = resolvedRoot else { return }"))
+        #expect(!eventWatcherSource.contains("AppPaths.iCloudEventsURL"))
 
         let settingsSource = try String(
             contentsOf: workspace.appendingPathComponent(

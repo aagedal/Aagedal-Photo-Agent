@@ -9,22 +9,28 @@ import Foundation
 ///   delivery language (metadata stays in the data language, never the UI language).
 ///
 /// Like `(number)`, these are folder facts, resolved per image before ordinary interpolation.
+/// The folder's guest-list variables (`{event}`, `{eventVenue}`, `{guestRole}`,
+/// `{guestAffiliation}`, see `EventCaptionVariables`) ride along in `event`, so every path that
+/// resolves the match tokens resolves those as well.
 nonisolated struct SportsMatchVariables: Sendable, Equatable {
     var team1: String
     var team2: String
     var category: TeamCategory?
+    var event: EventCaptionVariables = .empty
 
     static let empty = SportsMatchVariables(team1: "", team2: "", category: nil)
 
-    init(team1: String, team2: String, category: TeamCategory?) {
+    init(team1: String, team2: String, category: TeamCategory?, event: EventCaptionVariables = .empty) {
         self.team1 = team1.trimmingCharacters(in: .whitespacesAndNewlines)
         self.team2 = team2.trimmingCharacters(in: .whitespacesAndNewlines)
         self.category = category
+        self.event = event
     }
 
-    init(roster: MatchRoster?) {
+    init(roster: MatchRoster?, event: EventCaptionVariables = .empty) {
         guard let roster else {
             self = .empty
+            self.event = event
             return
         }
         let first = roster.homeTeamSnapshot
@@ -32,7 +38,8 @@ nonisolated struct SportsMatchVariables: Sendable, Equatable {
         self.init(
             team1: first?.name ?? "",
             team2: second?.name ?? "",
-            category: first?.category ?? second?.category
+            category: first?.category ?? second?.category,
+            event: event
         )
     }
 
@@ -55,7 +62,8 @@ nonisolated struct SportsMatchVariables: Sendable, Equatable {
 
     /// Regex alternation (inside `{…}`) for every match token, shared with the span resolver's
     /// token grammar and the template placeholder detector.
-    static let tokenAlternation = #"team1|team2|match|teamCategory(?::[A-Za-z]{2,3}(?:[-_][A-Za-z]{2,4})?)?"#
+    static let tokenAlternation = #"team1|team2|match|teamCategory(?::[A-Za-z]{2,3}(?:[-_][A-Za-z]{2,4})?)?|"#
+        + EventCaptionVariables.tokenAlternation
 
     private static let tokenExpression = try! NSRegularExpression(pattern: "\\{(?:\(tokenAlternation))\\}")
 
@@ -79,6 +87,7 @@ nonisolated struct SportsMatchVariables: Sendable, Equatable {
         case Self.matchToken: return match
         case Self.categoryToken: return category?.metadataWord(languageCode: nil) ?? ""
         default:
+            if let eventValue = event.value(for: token) { return eventValue }
             guard token.hasPrefix("{teamCategory:"), token.hasSuffix("}"), Self.isMatchToken(token) else {
                 return nil
             }

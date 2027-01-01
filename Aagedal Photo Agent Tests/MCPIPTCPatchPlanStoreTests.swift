@@ -231,7 +231,7 @@ struct MCPIPTCPatchPlanStoreTests {
         #expect(try Data(contentsOf: url) == data)
     }
 
-    @Test("Known optional authorization revision, allowsTeamCreation, and bookmark survive durable reload")
+    @Test("Known optional authorization revision, allowsTeamCreation, allowsEventMutations, and bookmark survive durable reload")
     func optionalAuthorizationFields() throws {
         let directory = try temporaryStorage()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -239,6 +239,7 @@ struct MCPIPTCPatchPlanStoreTests {
         var configuration = originalConfiguration
         configuration.authorizationRevision = UUID()
         configuration.allowsTeamCreation = true
+        configuration.allowsEventMutations = true
         let root = try #require(configuration.roots.first)
         configuration.roots = [.init(id: root.id, displayName: root.displayName,
             canonicalPath: root.canonicalPath, identity: root.identity, bookmarkData: Data("bookmark fixture".utf8))]
@@ -257,6 +258,7 @@ struct MCPIPTCPatchPlanStoreTests {
             let restored = try #require(record["configuration"] as? [String: Any])
             #expect(restored["authorizationRevision"] as? String == configuration.authorizationRevision?.uuidString)
             #expect(restored["allowsTeamCreation"] as? Bool == true)
+            #expect(restored["allowsEventMutations"] as? Bool == true)
             let roots = try #require(restored["roots"] as? [[String: Any]])
             #expect(roots.first?["bookmarkData"] as? String == configuration.roots.first?.bookmarkData?.base64EncodedString())
         }

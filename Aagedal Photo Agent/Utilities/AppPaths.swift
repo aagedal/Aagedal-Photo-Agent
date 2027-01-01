@@ -62,6 +62,11 @@ nonisolated enum AppPaths {
         iCloudDocuments?.appendingPathComponent("Watermarks", isDirectory: true)
     }
 
+    /// Events library folder inside the ubiquity container.
+    static var iCloudEventsURL: URL? {
+        iCloudDocuments?.appendingPathComponent("Events", isDirectory: true)
+    }
+
     /// Base user Application Support directory without side-effecting directory creation.
     static var userApplicationSupportRoot: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first

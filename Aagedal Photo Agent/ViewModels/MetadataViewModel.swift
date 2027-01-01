@@ -4527,7 +4527,7 @@ final class MetadataViewModel {
         )
     }
 
-    private static let variablePattern = /(?:\{(date|date:[^{}]+|dateCreated|dateCreated:[^{}]+|dateCaptured|dateCaptured:[^{}]+|filename|initials|persons:titleFirst|persons:titleAfter|persons:title|persons|keywords|voiceMemoTranscript|number|team1|team2|match|teamCategory|teamCategory:[A-Za-z]{2,3}(?:[-_][A-Za-z]{2,4})?|gps|gps:city|gps:country|latitude|longitude|field:[^{}]+|seq|seq:\d+)\}|\(number\))/
+    private static let variablePattern = /(?:\{(date|date:[^{}]+|dateCreated|dateCreated:[^{}]+|dateCaptured|dateCaptured:[^{}]+|filename|initials|persons:titleFirst|persons:titleAfter|persons:title|persons|keywords|voiceMemoTranscript|number|team1|team2|match|teamCategory|teamCategory:[A-Za-z]{2,3}(?:[-_][A-Za-z]{2,4})?|event|eventVenue|guestRole|guestAffiliation|gps|gps:city|gps:country|latitude|longitude|field:[^{}]+|seq|seq:\d+)\}|\(number\))/
 
     /// Checks whether any text field, keyword, or person in editingMetadata contains variable placeholders.
     var hasVariables: Bool {
@@ -7719,11 +7719,14 @@ final class MetadataViewModel {
 
             var sportsMatch: SportsMatchVariables? = nil
             if SportsMatchVariables.isMatchToken(targetSpan.variableToken) || upstreamNeedsMatch {
-                let roster = await MatchRosterService.shared.load(
-                    for: imageURL.deletingLastPathComponent(), requestID: UUID()
-                )
+                let photoFolder = imageURL.deletingLastPathComponent()
+                let roster = await MatchRosterService.shared.load(for: photoFolder, requestID: UUID())
+                let event = await FolderEventLookup.event(forPhotoFolder: photoFolder)
+                let eventValues = EventCaptionVariables(event: event, personShown: snapshotMeta.personShown)
                 if case .loaded(let rosterSnapshot) = roster {
-                    sportsMatch = SportsMatchVariables(roster: rosterSnapshot.roster)
+                    sportsMatch = SportsMatchVariables(roster: rosterSnapshot.roster, event: eventValues)
+                } else if event != nil {
+                    sportsMatch = SportsMatchVariables(roster: nil, event: eventValues)
                 }
             }
 

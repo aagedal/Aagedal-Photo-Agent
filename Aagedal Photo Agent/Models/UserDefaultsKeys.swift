@@ -303,4 +303,6 @@ nonisolated enum UserDefaultsKeys {
     static let teamsICloudEnabled = "teams.iCloudEnabled"
     /// True when the Watermark library lives in the iCloud ubiquity container.
     static let watermarksICloudEnabled = "watermarks.iCloudEnabled"
+    /// True when the Events library lives in the iCloud ubiquity container.
+    static let eventsICloudEnabled = "events.iCloudEnabled"
 }

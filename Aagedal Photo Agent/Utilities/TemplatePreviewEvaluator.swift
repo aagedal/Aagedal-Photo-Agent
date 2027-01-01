@@ -58,7 +58,16 @@ nonisolated enum TemplatePreviewSamplePreset: String, CaseIterable, Identifiable
                 gpsCity: "Oslo",
                 gpsCountry: "Norway",
                 voiceMemoTranscript: "The prime minister addresses reporters outside City Hall.",
-                sportsNumber: "9"
+                sportsNumber: "9",
+                sportsMatch: SportsMatchVariables(
+                    team1: "", team2: "", category: nil,
+                    event: EventCaptionVariables(
+                        eventName: "Press Conference",
+                        venue: "City Hall, Oslo",
+                        guestRoles: ["Prime Minister"],
+                        guestAffiliations: ["Government"]
+                    )
+                )
             )
         case .sparse:
             return TemplatePreviewSampleInput(

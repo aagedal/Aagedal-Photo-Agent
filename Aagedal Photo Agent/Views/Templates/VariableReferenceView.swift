@@ -14,6 +14,7 @@ enum VariableCatalog {
         String(localized: "Date", comment: "Template variable category"),
         String(localized: "Shortcuts", comment: "Template variable category"),
         String(localized: "Sports", comment: "Template variable category"),
+        String(localized: "Event", comment: "Template variable category: variables from the folder's guest list"),
         String(localized: "Field Reference", comment: "Template variable category"),
     ]
     static let all: [VariableDefinition] = [
@@ -261,6 +262,32 @@ enum VariableCatalog {
         category: String(localized: "Sports", comment: "Template variable category"),
         description: String(localized: "The teams' category in the language after the colon, for the language you deliver in: en, nb, nn, sv, da, de, fr, es or zh. Other codes fall back to English."),
         example: "kvinner"
+    ),
+
+    // Event: from the folder's guest list (Faces › Set Up Guest List, or the mission's event)
+    VariableDefinition(
+        variable: "{event}",
+        category: String(localized: "Event", comment: "Template variable category: variables from the folder's guest list"),
+        description: String(localized: "Name of the event whose guest list is set up for this folder. Empty without a guest list."),
+        example: "Amanda 2027"
+    ),
+    VariableDefinition(
+        variable: "{eventVenue}",
+        category: String(localized: "Event", comment: "Template variable category: variables from the folder's guest list"),
+        description: String(localized: "The event's venue, followed by the city when both are set."),
+        example: "Haugesund Theatre, Haugesund"
+    ),
+    VariableDefinition(
+        variable: "{guestRole}",
+        category: String(localized: "Event", comment: "Template variable category: variables from the folder's guest list"),
+        description: String(localized: "Role of the guests named in this photo's Person Shown, as written in the guest list. Several are comma-separated."),
+        example: "Nominee"
+    ),
+    VariableDefinition(
+        variable: "{guestAffiliation}",
+        category: String(localized: "Event", comment: "Template variable category: variables from the folder's guest list"),
+        description: String(localized: "Affiliation (film, company, party) of the guests named in this photo's Person Shown. Several are comma-separated."),
+        example: "Film X"
     ),
 
     // Field references

@@ -10,11 +10,33 @@ import UniformTypeIdentifiers
 /// renders identically in both hosts — a nested split view inside the Settings
 /// window's own split view rendered cramped and hoisted its toolbar buttons.
 struct TeamsLibraryView: View {
+    /// The library sheet holds both libraries: "Teams | Events".
+    enum LibrarySection: String, Hashable {
+        case teams, events
+    }
+
     @Environment(\.dismiss) private var dismiss
+    @State private var section: LibrarySection
+
+    init(initialSection: LibrarySection = .teams) {
+        _section = State(initialValue: initialSection)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            TeamsLibraryContent()
+            Picker("Library", selection: $section) {
+                Text("Teams").tag(LibrarySection.teams)
+                Text("Events").tag(LibrarySection.events)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .padding(.vertical, 8)
+            Divider()
+            switch section {
+            case .teams: TeamsLibraryContent()
+            case .events: EventsLibraryContent()
+            }
             Divider()
             HStack {
                 Spacer()
@@ -662,27 +684,29 @@ private struct TeamEditorView: View {
             emblemSection
 
             Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 10) {
-                        Text("No.")
-                            .frame(width: Self.numberColumnWidth, alignment: .center)
-                        Text("Player")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("Face")
-                            .frame(width: Self.rowHeight, alignment: .center)
-                        Color.clear
-                            .frame(width: Self.removeColumnWidth, height: 1)
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Text("No.")
+                        .frame(width: Self.numberColumnWidth, alignment: .center)
+                    Text("Player")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Face")
+                        .frame(width: Self.rowHeight, alignment: .center)
+                    Color.clear
+                        .frame(width: Self.removeColumnWidth, height: 1)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .listRowSeparator(.hidden)
 
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        // Identity-keyed: a team switch or row removal mid-edit must not commit
-                        // a pending field value through a stale index (crash in 3.0.0 build 756).
-                        ForEach($roster.identifiedElements(), id: \.wrappedValue.id) { $player in
-                            rosterRow(player: $player, peopleByID: peopleByID)
-                        }
-                    }
+                // One Form row per player, not one row holding them all: the form's table then
+                // builds and measures only the rows on screen. A single tall row (a VStack or
+                // LazyVStack, which isn't lazy inside a Form) was re-laid out whole while
+                // scrolling, which lagged with 20+ players.
+                // Identity-keyed: a team switch or row removal mid-edit must not commit
+                // a pending field value through a stale index (crash in 3.0.0 build 756).
+                ForEach($roster.identifiedElements(), id: \.wrappedValue.id) { $player in
+                    rosterRow(player: $player, peopleByID: peopleByID)
+                        .listRowSeparator(.hidden)
                 }
 
                 HStack {
@@ -1418,7 +1442,7 @@ private struct PlayerFaceTileButton: View {
 
 /// On-demand searchable popover for linking a roster player to a Known Person.
 /// Built only when the user clicks a player's face tile, keeping roster rendering fast.
-private struct KnownPersonPickerPopover: View {
+struct KnownPersonPickerPopover: View {
     let playerName: String
     let linkedPersonID: UUID?
     let knownPeople: [KnownPersonOption]

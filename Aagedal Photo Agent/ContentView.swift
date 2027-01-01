@@ -2048,6 +2048,10 @@ struct ContentView: View {
                             }
                         )
                         browserViewModel.isFullScreen = true
+                    },
+                    onShowPhotosOfPerson: { name in
+                        browserViewModel.personShownNameFilter = name
+                        setMainViewMode(.browser)
                     }
                 )
                 // The review queues ask only about the photos the browser's filters show.
@@ -6225,6 +6229,10 @@ struct ContentViewModifiers: ViewModifier {
             ))
             .onChange(of: settingsViewModel.rawDecodeProfile) { _, _ in
                 discardRAWDecodeCaches(browserViewModel)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .eventsLibraryDidChange)) { _ in
+                // A guest list edited in the library changes this folder's priority people.
+                faceRecognitionViewModel.eventsLibraryDidChange()
             }
             .onChange(of: settingsViewModel.rawDecoderVersionPreference) { _, _ in
                 discardRAWDecodeCaches(browserViewModel)

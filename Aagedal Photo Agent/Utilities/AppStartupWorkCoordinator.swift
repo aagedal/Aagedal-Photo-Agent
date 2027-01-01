@@ -42,6 +42,7 @@ struct AppStartupWorkDependencies {
                 KnownPeopleCloudCoordinator.shared.refresh()
                 RosterCloudCoordinator.shared.refresh()
                 WatermarkCloudCoordinator.shared.refresh()
+                EventCloudCoordinator.shared.refresh()
             },
             startPortableServices: {
                 PreferencesSyncService.shared.start()

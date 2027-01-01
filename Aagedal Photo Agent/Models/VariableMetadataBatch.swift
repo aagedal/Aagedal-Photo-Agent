@@ -229,7 +229,9 @@ enum VariableMetadataResolver {
             return VariableSpanResolver.containsSportsMatchToken(in: text, provenance: prov)
         }
         let needsMatch = trackedNeedsMatch || listStrings.contains { SportsMatchVariables.containsToken(in: $0) }
-        let sportsMatch = needsMatch ? await sportsMatchVariables(for: input.imageURL) : SportsMatchVariables.empty
+        let sportsMatch = needsMatch
+            ? await sportsMatchVariables(for: input.imageURL, personShown: input.metadata.personShown)
+            : SportsMatchVariables.empty
         try Task.checkCancellation()
 
         // First resolve list/localized/non-scalar fields via existing interpolator path.
@@ -464,12 +466,17 @@ enum VariableMetadataResolver {
         return document.contains("{voiceMemoTranscript}")
     }
 
-    /// Team names and category from the folder's match setup. No setup resolves to empty values.
-    private static func sportsMatchVariables(for imageURL: URL) async -> SportsMatchVariables {
+    /// Team names and category from the folder's match setup, plus the event variables from its
+    /// guest list. No setup resolves to empty values.
+    private static func sportsMatchVariables(for imageURL: URL, personShown: [String]) async -> SportsMatchVariables {
         let folder = imageURL.deletingLastPathComponent()
+        let event = await FolderEventLookup.event(forPhotoFolder: folder)
+        let eventValues = EventCaptionVariables(event: event, personShown: personShown)
         let roster = await MatchRosterService.shared.load(for: folder, requestID: UUID())
-        guard !Task.isCancelled, case .loaded(let rosterSnapshot) = roster else { return .empty }
-        return SportsMatchVariables(roster: rosterSnapshot.roster)
+        guard !Task.isCancelled, case .loaded(let rosterSnapshot) = roster else {
+            return SportsMatchVariables(roster: nil, event: eventValues)
+        }
+        return SportsMatchVariables(roster: rosterSnapshot.roster, event: eventValues)
     }
 
     private static func sportsNumber(for imageURL: URL) async -> String {

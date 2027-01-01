@@ -244,6 +244,7 @@ struct SettingsView: View {
         case faceRecognition
         case knownPeople
         case teams
+        case events
         case locations
         case format
         case templates
@@ -273,6 +274,7 @@ struct SettingsView: View {
             case .faceRecognition: return String(localized: "Face Recognition")
             case .knownPeople: return String(localized: "Known People")
             case .teams: return String(localized: "Teams")
+            case .events: return String(localized: "Events")
             case .locations: return String(localized: "Locations")
             case .format: return String(localized: "Format")
             case .templates: return String(localized: "Templates")
@@ -326,6 +328,7 @@ struct SettingsView: View {
                     + ["Detection", "Scan Mode", "Fast", "Thorough", "Min Detection Confidence", "Min Face Size", "Sports Tagging", "Folder Face Data", "Auto-delete face data"]
             case .knownPeople: ["Known People Database", "People Library", "Auto-match Min Confidence", "Import / Export", "Clear Database", "Future Face Model Upgrades", "Keep reusable face crops", "Data Management", "Stored size", "Privacy"]
             case .teams: ["Sports Tagging", "Team roster", "Players", "Jersey numbers", "Team colors", "Import / Export"]
+            case .events: ["Guest list", "Guests", "Red Carpet", "Premiere", "Awards", "Gala", "Festival", "Duplicate as Next Edition", "Paste Guests…"]
             case .locations: ["Export Location", "Save Exported Files", "Sub-folder Name", "RAW Archive Location", "Save RAW Archives", "Main Ingest Folder", "Separate Archive Root"]
             case .format: Self.uniqued(["SDR Format", "HDR Format", "Default Format", "Quality", "Color Gamut", "Output Resolution", "Maximum Long Edge", "TIFF Options", "Compression"]
                 + ExportFormatSDR.allCases.map(\.displayName)
@@ -389,6 +392,7 @@ struct SettingsView: View {
             case .faceRecognition: return "person.crop.rectangle.stack"
             case .knownPeople: return "person.crop.square"
             case .teams: return "tshirt"
+            case .events: return "ticket"
             case .locations: return "folder"
             case .format: return "doc.richtext"
             case .templates: return "doc.on.clipboard"
@@ -548,7 +552,7 @@ struct SettingsView: View {
             + (DescriptionAssistantAvailability.isAvailable ? [.descriptionAssistant, .descriptionModels] : [])
             + [.developControls]),
         (String(localized: "Library & Metadata", comment: "Settings sidebar group"), [.metadata, .keywordLists, .structuredPersonShown, .quickLists, .templates, .watermarks]),
-        (String(localized: "People and Groups", comment: "Settings sidebar group"), [.faceRecognition, .knownPeople, .teams]),
+        (String(localized: "People and Groups", comment: "Settings sidebar group"), [.faceRecognition, .knownPeople, .teams, .events]),
         (String(localized: "Export & Publishing", comment: "Settings sidebar group"), [.locations, .format, .ftp, .webDownloads, .signing]),
         (String(localized: "Application", comment: "Settings sidebar group"), [.sync, .updates, .automation, .licenses])
     ]
@@ -782,6 +786,7 @@ struct SettingsView: View {
         case .faceRecognition: faceRecognitionTab
         case .knownPeople: knownPeopleTab
         case .teams: teamsTab
+        case .events: eventsTab
         case .locations: locationsTab
         case .format: formatTab
         case .templates: templatesTab
@@ -1464,6 +1469,13 @@ struct SettingsView: View {
     @ViewBuilder
     private var teamsTab: some View {
         TeamsLibraryContent()
+    }
+
+    // MARK: - Events Tab
+
+    @ViewBuilder
+    private var eventsTab: some View {
+        EventsLibraryContent()
     }
 
     // MARK: - Watermarks Tab
@@ -2785,6 +2797,14 @@ struct SettingsView: View {
                     set: { coordinator.setWatermarksEnabled($0) }
                 ))
                 Text("Named watermark images used by the watermark develop layer.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Toggle("Events", isOn: Binding(
+                    get: { coordinator.eventsEnabled },
+                    set: { coordinator.setEventsEnabled($0) }
+                ))
+                Text("Events and their guest lists.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } header: {

@@ -342,9 +342,14 @@ nonisolated enum FolderPrioritizedPeopleMerger {
     /// Builds stable 1-based prioritized slots from Mission people followed by Match/Event Roster
     /// players, then coaches/staff (last, so adding one never renumbers a player). When a Mission person also appears on the Match Roster, their Mission slot keeps
     /// its position and inherits the roster jersey `@` tag codes (e.g. `vg7`, `h7`).
+    ///
+    /// Event guests (a folder's guest list) come after Mission people and before roster players.
+    /// Their badge is the guest's role, or the event name.
     static func slots(
         missionPeople: [MissionPerson],
-        matchRoster: MatchRoster?
+        matchRoster: MatchRoster?,
+        eventGuests: [EventGuest] = [],
+        eventName: String? = nil
     ) -> [FolderPrioritizedSlot] {
         let rosterEntries = matchRoster?.taggedPlayers() ?? []
         let staffEntries = matchRoster?.taggedStaff() ?? []
@@ -391,6 +396,23 @@ nonisolated enum FolderPrioritizedPeopleMerger {
             appendEntry(
                 person: person,
                 badge: String(localized: "Mission", comment: "Badge: person comes from the planned mission"),
+                rosterTag: rosterMatch?.primaryTag,
+                extraCodes: rosterMatch?.allCodes ?? []
+            )
+        }
+
+        let guestBadgeFallback = eventName.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+            ?? String(localized: "Guest", comment: "Badge: person comes from the folder's event guest list")
+        for guest in eventGuests {
+            let trimmed = guest.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = normalizedKey(trimmed)
+            guard seen.insert(key).inserted else { continue }
+            let rosterMatch = rosterByName[key]
+            appendEntry(
+                person: guest.missionPerson,
+                badge: guest.role ?? guestBadgeFallback,
                 rosterTag: rosterMatch?.primaryTag,
                 extraCodes: rosterMatch?.allCodes ?? []
             )
@@ -549,6 +571,9 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
     var prioritizedPeople: [MissionPerson]
     /// Optional two-team match or event startlist to seed `.face_data/match_roster.json` on ingest.
     var matchConfiguration: MissionMatchConfiguration?
+    /// Optional reference to an event in the Events library. Its guest list becomes a
+    /// priority source for the folder, read live so edits to the event carry through.
+    var eventID: UUID?
 
     /// Private shoot notes (parking, accreditation, brief, embargo). Never written to IPTC/XMP.
     var shootNotes: String
@@ -591,6 +616,7 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
         includeGPS: Bool = false,
         prioritizedPeople: [MissionPerson] = [],
         matchConfiguration: MissionMatchConfiguration? = nil,
+        eventID: UUID? = nil,
         shootNotes: String = "",
         contact: MissionContact = MissionContact(),
         contacts: [MissionContact]? = nil,
@@ -609,6 +635,7 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
         self.includeGPS = includeGPS
         self.prioritizedPeople = prioritizedPeople
         self.matchConfiguration = matchConfiguration
+        self.eventID = eventID
         self.shootNotes = shootNotes
         if let contacts {
             self.contacts = contacts
@@ -623,7 +650,7 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, title, startDate, endDate, colorHex
-        case metadata, includeGPS, prioritizedPeople, matchConfiguration
+        case metadata, includeGPS, prioritizedPeople, matchConfiguration, eventID
         case shootNotes, contact, contacts
         case linkedFolderPaths, linkedFolderBookmarks, createdAt, updatedAt
     }
@@ -640,6 +667,7 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
         self.includeGPS = try container.decodeIfPresent(Bool.self, forKey: .includeGPS) ?? false
         self.prioritizedPeople = try container.decodeIfPresent([MissionPerson].self, forKey: .prioritizedPeople) ?? []
         self.matchConfiguration = try container.decodeIfPresent(MissionMatchConfiguration.self, forKey: .matchConfiguration)
+        self.eventID = try? container.decodeIfPresent(UUID.self, forKey: .eventID)
         self.shootNotes = try container.decodeIfPresent(String.self, forKey: .shootNotes) ?? ""
         if let decodedContacts = try container.decodeIfPresent([MissionContact].self, forKey: .contacts) {
             self.contacts = decodedContacts
@@ -667,6 +695,7 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
         try container.encode(includeGPS, forKey: .includeGPS)
         try container.encode(prioritizedPeople, forKey: .prioritizedPeople)
         try container.encodeIfPresent(matchConfiguration, forKey: .matchConfiguration)
+        try container.encodeIfPresent(eventID, forKey: .eventID)
         try container.encode(shootNotes, forKey: .shootNotes)
         try container.encode(contacts, forKey: .contacts)
         // Also persist the primary contact under the legacy `contact` key for backward compatibility.
@@ -771,6 +800,7 @@ nonisolated struct PlannedMission: Codable, Identifiable, Equatable, Sendable {
             scheduledStart: startDate,
             scheduledEnd: endDate,
             prioritizedPeople: prioritizedPeople,
+            eventID: eventID,
             shootNotes: shootNotes,
             contact: activeContacts.first,
             contacts: activeContacts.isEmpty ? nil : activeContacts,
@@ -814,6 +844,9 @@ nonisolated struct FolderMissionContext: Codable, Equatable, Sendable {
     var scheduledStart: Date?
     var scheduledEnd: Date?
     var prioritizedPeople: [MissionPerson]
+    /// Event (in the Events library) whose guest list the mission brought along.
+    /// Optional so older sidecars decode unchanged.
+    var eventID: UUID?
     var shootNotes: String
     /// Legacy primary contact person (retained for backward compatibility with older sidecars).
     var contact: MissionContact?
@@ -830,6 +863,7 @@ nonisolated struct FolderMissionContext: Codable, Equatable, Sendable {
         scheduledStart: Date? = nil,
         scheduledEnd: Date? = nil,
         prioritizedPeople: [MissionPerson] = [],
+        eventID: UUID? = nil,
         shootNotes: String = "",
         contact: MissionContact? = nil,
         contacts: [MissionContact]? = nil,
@@ -842,6 +876,7 @@ nonisolated struct FolderMissionContext: Codable, Equatable, Sendable {
         self.scheduledStart = scheduledStart
         self.scheduledEnd = scheduledEnd
         self.prioritizedPeople = prioritizedPeople
+        self.eventID = eventID
         self.shootNotes = shootNotes
         if let contacts {
             let nonEmpty = contacts.filter { !$0.isEmpty }
