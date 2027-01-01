@@ -184,6 +184,7 @@
 		C5A000000000000000000006 /* MCPServerCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5A000000000000000000005 /* MCPServerCore.swift */; };
 		C5A000000000000000000007 /* photo-agent-mcp in Copy MCP Helper */ = {isa = PBXBuildFile; fileRef = C5A000000000000000000003 /* photo-agent-mcp */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		C5A000000000000000000012 /* MCPServerCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5A000000000000000000011 /* MCPServerCoreTests.swift */; };
+		D15000000000000000000202 /* MCPEventLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15000000000000000000201 /* MCPEventLibraryTests.swift */; };
 		C9F000000000000000000002 /* MCPFaceScanAdmissionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9F000000000000000000001 /* MCPFaceScanAdmissionService.swift */; };
 		C74000000000000000000002 /* MCPTemplateDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = C74000000000000000000001 /* MCPTemplateDiscovery.swift */; };
 		C74000000000000000000012 /* MCPTemplateDiscoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C74000000000000000000011 /* MCPTemplateDiscoveryTests.swift */; };
@@ -265,6 +266,10 @@
 		D92000000000000000000000 /* Aagedal Photo Agent/Models/TeamRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = D91000000000000000000000 /* Aagedal Photo Agent/Models/TeamRecord.swift */; };
 		D920000000000000000000E1 /* Aagedal Photo Agent/Models/TeamEmblem.swift in Sources */ = {isa = PBXBuildFile; fileRef = D910000000000000000000E1 /* Aagedal Photo Agent/Models/TeamEmblem.swift */; };
 		D92000000000000000000001 /* Aagedal Photo Agent/Services/Automation/MCPTeamLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = D91000000000000000000001 /* Aagedal Photo Agent/Services/Automation/MCPTeamLibrary.swift */; };
+		E50000000000000000000101 /* Aagedal Photo Agent/Models/EventRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50000000000000000000100 /* Aagedal Photo Agent/Models/EventRecord.swift */; };
+		E50000000000000000000201 /* Aagedal Photo Agent/Models/EventGuestBulkAdd.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50000000000000000000200 /* Aagedal Photo Agent/Models/EventGuestBulkAdd.swift */; };
+		E50000000000000000000301 /* Aagedal Photo Agent/Models/EventCaptionVariables.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50000000000000000000300 /* Aagedal Photo Agent/Models/EventCaptionVariables.swift */; };
+		E50000000000000000001001 /* Aagedal Photo Agent/Services/Automation/MCPEventLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50000000000000000001000 /* Aagedal Photo Agent/Services/Automation/MCPEventLibrary.swift */; };
 		D920000000000000000000F1 /* Aagedal Photo Agent/Models/SportsMatchVariables.swift in Sources */ = {isa = PBXBuildFile; fileRef = D910000000000000000000F1 /* Aagedal Photo Agent/Models/SportsMatchVariables.swift */; };
 		D92000000000000000000010 /* Aagedal Photo Agent/Models/MatchRoster.swift in Sources */ = {isa = PBXBuildFile; fileRef = D91000000000000000000010 /* Aagedal Photo Agent/Models/MatchRoster.swift */; };
 		D92000000000000000000011 /* Aagedal Photo Agent/Models/PlannedMission.swift in Sources */ = {isa = PBXBuildFile; fileRef = D91000000000000000000011 /* Aagedal Photo Agent/Models/PlannedMission.swift */; };
@@ -319,6 +324,9 @@
 		D13400000000000000000202 /* MCPFaceScanReceiptInspectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D13400000000000000000201 /* MCPFaceScanReceiptInspectionTests.swift */; };
 		D13600000000000000000102 /* MCPNativeFaceScanReviewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D13600000000000000000101 /* MCPNativeFaceScanReviewModelTests.swift */; };
 		D14000000000000000000102 /* VideoStillFilesystemExecutorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D14000000000000000000101 /* VideoStillFilesystemExecutorTests.swift */; };
+		D15000000000000000000102 /* EventRecordTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15000000000000000000101 /* EventRecordTests.swift */; };
+		D15000000000000000000106 /* EventFolderIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15000000000000000000105 /* EventFolderIntegrationTests.swift */; };
+		D15000000000000000000104 /* EventStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15000000000000000000103 /* EventStoreTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -531,6 +539,7 @@
 		C5A000000000000000000003 /* photo-agent-mcp */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "photo-agent-mcp"; sourceTree = BUILT_PRODUCTS_DIR; };
 		C5A000000000000000000005 /* MCPServerCore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MCPServerCore.swift; path = "Aagedal Photo Agent/Services/Automation/MCPServerCore.swift"; sourceTree = SOURCE_ROOT; };
 		C5A000000000000000000011 /* MCPServerCoreTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MCPServerCoreTests.swift; sourceTree = "<group>"; };
+		D15000000000000000000201 /* MCPEventLibraryTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MCPEventLibraryTests.swift; sourceTree = "<group>"; };
 		C9F000000000000000000001 /* MCPFaceScanAdmissionService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MCPFaceScanAdmissionService.swift; path = "Aagedal Photo Agent/Services/Automation/MCPFaceScanAdmissionService.swift"; sourceTree = SOURCE_ROOT; };
 		C74000000000000000000001 /* MCPTemplateDiscovery.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MCPTemplateDiscovery.swift; path = "Aagedal Photo Agent/Services/Automation/MCPTemplateDiscovery.swift"; sourceTree = SOURCE_ROOT; };
 		C74000000000000000000011 /* MCPTemplateDiscoveryTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MCPTemplateDiscoveryTests.swift; sourceTree = "<group>"; };
@@ -614,6 +623,10 @@
 		D91000000000000000000000 /* Aagedal Photo Agent/Models/TeamRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/TeamRecord.swift"; sourceTree = SOURCE_ROOT; };
 		D910000000000000000000E1 /* Aagedal Photo Agent/Models/TeamEmblem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/TeamEmblem.swift"; sourceTree = SOURCE_ROOT; };
 		D91000000000000000000001 /* Aagedal Photo Agent/Services/Automation/MCPTeamLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Services/Automation/MCPTeamLibrary.swift"; sourceTree = SOURCE_ROOT; };
+		E50000000000000000000100 /* Aagedal Photo Agent/Models/EventRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/EventRecord.swift"; sourceTree = SOURCE_ROOT; };
+		E50000000000000000000200 /* Aagedal Photo Agent/Models/EventGuestBulkAdd.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/EventGuestBulkAdd.swift"; sourceTree = SOURCE_ROOT; };
+		E50000000000000000000300 /* Aagedal Photo Agent/Models/EventCaptionVariables.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/EventCaptionVariables.swift"; sourceTree = SOURCE_ROOT; };
+		E50000000000000000001000 /* Aagedal Photo Agent/Services/Automation/MCPEventLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Services/Automation/MCPEventLibrary.swift"; sourceTree = SOURCE_ROOT; };
 		D910000000000000000000F1 /* Aagedal Photo Agent/Models/SportsMatchVariables.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/SportsMatchVariables.swift"; sourceTree = SOURCE_ROOT; };
 		D91000000000000000000010 /* Aagedal Photo Agent/Models/MatchRoster.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/MatchRoster.swift"; sourceTree = SOURCE_ROOT; };
 		D91000000000000000000011 /* Aagedal Photo Agent/Models/PlannedMission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Aagedal Photo Agent/Models/PlannedMission.swift"; sourceTree = SOURCE_ROOT; };
@@ -671,6 +684,9 @@
 		D13400000000000000000201 /* MCPFaceScanReceiptInspectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPFaceScanReceiptInspectionTests.swift; sourceTree = "<group>"; };
 		D13600000000000000000101 /* MCPNativeFaceScanReviewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPNativeFaceScanReviewModelTests.swift; sourceTree = "<group>"; };
 		D14000000000000000000101 /* VideoStillFilesystemExecutorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoStillFilesystemExecutorTests.swift; sourceTree = "<group>"; };
+		D15000000000000000000101 /* EventRecordTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventRecordTests.swift; sourceTree = "<group>"; };
+		D15000000000000000000105 /* EventFolderIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventFolderIntegrationTests.swift; sourceTree = "<group>"; };
+		D15000000000000000000103 /* EventStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventStoreTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -737,6 +753,7 @@
 			isa = PBXGroup;
 			children = (
 				C5A000000000000000000011 /* MCPServerCoreTests.swift */,
+				D15000000000000000000201 /* MCPEventLibraryTests.swift */,
 				D9100000000000000000001C /* MCPExpandedCapabilitiesTests.swift */,
 				C10800000000000000000201 /* MCPNativeReviewRequestProtocolTests.swift */,
 				C10800000000000000000101 /* MCPNativeReviewRequestStoreTests.swift */,
@@ -942,6 +959,9 @@
 				25CA63E52BF84A05ABC260A7 /* VariableMetadataWriteServiceTests.swift */,
 				A770F1000000000000000001 /* ApplicationTerminationFlushCoordinatorTests.swift */,
 				D14000000000000000000101 /* VideoStillFilesystemExecutorTests.swift */,
+				D15000000000000000000101 /* EventRecordTests.swift */,
+				D15000000000000000000105 /* EventFolderIntegrationTests.swift */,
+				D15000000000000000000103 /* EventStoreTests.swift */,
 				A770F2000000000000000001 /* CaptionWorkspaceSpeedToolsTests.swift */,
 				A770F5000000000000000001 /* DescriptionAssistantBatchApplyTests.swift */,
 				A770F3000000000000000001 /* AccessibilityKeyboardAuditTests.swift */,
@@ -1025,6 +1045,10 @@
 				D910000000000000000000E1 /* Aagedal Photo Agent/Models/TeamEmblem.swift */,
 				D91000000000000000000010 /* Aagedal Photo Agent/Models/MatchRoster.swift */,
 				D910000000000000000000F1 /* Aagedal Photo Agent/Models/SportsMatchVariables.swift */,
+				E50000000000000000001000 /* Aagedal Photo Agent/Services/Automation/MCPEventLibrary.swift */,
+				E50000000000000000000300 /* Aagedal Photo Agent/Models/EventCaptionVariables.swift */,
+				E50000000000000000000200 /* Aagedal Photo Agent/Models/EventGuestBulkAdd.swift */,
+				E50000000000000000000100 /* Aagedal Photo Agent/Models/EventRecord.swift */,
 				D91000000000000000000011 /* Aagedal Photo Agent/Models/PlannedMission.swift */,
 				D91000000000000000000012 /* Aagedal Photo Agent/Models/ExportFormat.swift */,
 				D91000000000000000000013 /* Aagedal Photo Agent/Models/ExportLocationMode.swift */,
@@ -1292,6 +1316,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C5A000000000000000000012 /* MCPServerCoreTests.swift in Sources */,
+				D15000000000000000000202 /* MCPEventLibraryTests.swift in Sources */,
 				D9200000000000000000001C /* MCPExpandedCapabilitiesTests.swift in Sources */,
 				C10800000000000000000202 /* MCPNativeReviewRequestProtocolTests.swift in Sources */,
 				C10800000000000000000102 /* MCPNativeReviewRequestStoreTests.swift in Sources */,
@@ -1497,6 +1522,9 @@
 				FE9F2E70E93747F4B57B62A8 /* VariableMetadataWriteServiceTests.swift in Sources */,
 				A770F1000000000000000002 /* ApplicationTerminationFlushCoordinatorTests.swift in Sources */,
 				D14000000000000000000102 /* VideoStillFilesystemExecutorTests.swift in Sources */,
+				D15000000000000000000102 /* EventRecordTests.swift in Sources */,
+				D15000000000000000000106 /* EventFolderIntegrationTests.swift in Sources */,
+				D15000000000000000000104 /* EventStoreTests.swift in Sources */,
 				A770F2000000000000000002 /* CaptionWorkspaceSpeedToolsTests.swift in Sources */,
 				A770F5000000000000000002 /* DescriptionAssistantBatchApplyTests.swift in Sources */,
 				A770F3000000000000000002 /* AccessibilityKeyboardAuditTests.swift in Sources */,
@@ -1553,6 +1581,10 @@
 				D920000000000000000000E1 /* Aagedal Photo Agent/Models/TeamEmblem.swift in Sources */,
 				D92000000000000000000010 /* Aagedal Photo Agent/Models/MatchRoster.swift in Sources */,
 				D920000000000000000000F1 /* Aagedal Photo Agent/Models/SportsMatchVariables.swift in Sources */,
+				E50000000000000000001001 /* Aagedal Photo Agent/Services/Automation/MCPEventLibrary.swift in Sources */,
+				E50000000000000000000301 /* Aagedal Photo Agent/Models/EventCaptionVariables.swift in Sources */,
+				E50000000000000000000201 /* Aagedal Photo Agent/Models/EventGuestBulkAdd.swift in Sources */,
+				E50000000000000000000101 /* Aagedal Photo Agent/Models/EventRecord.swift in Sources */,
 				D92000000000000000000011 /* Aagedal Photo Agent/Models/PlannedMission.swift in Sources */,
 				D92000000000000000000012 /* Aagedal Photo Agent/Models/ExportFormat.swift in Sources */,
 				D92000000000000000000013 /* Aagedal Photo Agent/Models/ExportLocationMode.swift in Sources */,

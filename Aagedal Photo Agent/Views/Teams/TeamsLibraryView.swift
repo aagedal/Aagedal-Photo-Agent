@@ -10,11 +10,33 @@ import UniformTypeIdentifiers
 /// renders identically in both hosts — a nested split view inside the Settings
 /// window's own split view rendered cramped and hoisted its toolbar buttons.
 struct TeamsLibraryView: View {
+    /// The library sheet holds both libraries: "Teams | Events".
+    enum LibrarySection: String, Hashable {
+        case teams, events
+    }
+
     @Environment(\.dismiss) private var dismiss
+    @State private var section: LibrarySection
+
+    init(initialSection: LibrarySection = .teams) {
+        _section = State(initialValue: initialSection)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            TeamsLibraryContent()
+            Picker("Library", selection: $section) {
+                Text("Teams").tag(LibrarySection.teams)
+                Text("Events").tag(LibrarySection.events)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .padding(.vertical, 8)
+            Divider()
+            switch section {
+            case .teams: TeamsLibraryContent()
+            case .events: EventsLibraryContent()
+            }
             Divider()
             HStack {
                 Spacer()
@@ -1418,7 +1440,7 @@ private struct PlayerFaceTileButton: View {
 
 /// On-demand searchable popover for linking a roster player to a Known Person.
 /// Built only when the user clicks a player's face tile, keeping roster rendering fast.
-private struct KnownPersonPickerPopover: View {
+struct KnownPersonPickerPopover: View {
     let playerName: String
     let linkedPersonID: UUID?
     let knownPeople: [KnownPersonOption]

@@ -35,6 +35,7 @@ enum PlanningMissionActions {
             includeGPS: mission.includeGPS,
             prioritizedPeople: mission.prioritizedPeople,
             matchConfiguration: mission.matchConfiguration,
+            eventID: mission.eventID,
             shootNotes: mission.shootNotes,
             contacts: mission.contacts,
             linkedFolderPaths: []
@@ -60,6 +61,7 @@ enum PlanningMissionActions {
             includeGPS: mission.includeGPS,
             prioritizedPeople: mission.prioritizedPeople,
             matchConfiguration: mission.matchConfiguration,
+            eventID: mission.eventID,
             shootNotes: mission.shootNotes,
             contacts: mission.contacts,
             linkedFolderPaths: []
@@ -84,6 +86,7 @@ enum PlanningMissionActions {
             includeGPS: mission.includeGPS,
             prioritizedPeople: mission.prioritizedPeople,
             matchConfiguration: mission.matchConfiguration,
+            eventID: mission.eventID,
             shootNotes: mission.shootNotes,
             contacts: mission.contacts,
             linkedFolderPaths: []

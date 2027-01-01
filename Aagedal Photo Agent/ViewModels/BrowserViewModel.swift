@@ -175,6 +175,7 @@ final class BrowserViewModel {
                 activeFolderMissionContext = nil
                 activeFolderMissionContextOwnerURL = nil
                 activeFolderMatchRoster = nil
+                activeFolderEventSetup = nil
                 onCurrentFolderChanged?(currentFolderURL)
                 if !hasDeferredFolderLoad {
                     refreshFolderMissionContext()
@@ -191,7 +192,19 @@ final class BrowserViewModel {
     /// Per-folder Match/Event roster (loaded alongside mission context so sports/event players
     /// automatically appear in prioritized Person Shown and Face Group suggestions).
     var activeFolderMatchRoster: MatchRoster?
+    /// The folder's guest list (`.face_data/event_setup.json`), loaded with the mission context.
+    var activeFolderEventSetup: FolderEventSetup?
     @ObservationIgnored private var missionContextLoadTask: Task<Void, Never>?
+
+    /// The event whose guests this folder prioritizes: its own guest list, else the event its
+    /// mission references. Live library copy when it still exists, else the stored snapshot.
+    var activeFolderEvent: PhotoEvent? {
+        FolderEventResolver.event(
+            setup: activeFolderEventSetup,
+            missionEventID: activeFolderMissionContext?.eventID,
+            library: EventStore.shared.allEvents()
+        )
+    }
 
     /// Prioritized people for this folder: explicit mission people first, then Match/Event
     /// Roster players, deduplicated case- and diacritic-insensitively with stable 1-based slots
@@ -199,7 +212,9 @@ final class BrowserViewModel {
     var prioritizedFolderSlots: [FolderPrioritizedSlot] {
         FolderPrioritizedPeopleMerger.slots(
             missionPeople: activeFolderMissionContext?.prioritizedPeople ?? [],
-            matchRoster: activeFolderMatchRoster
+            matchRoster: activeFolderMatchRoster,
+            eventGuests: activeFolderEvent?.guests ?? [],
+            eventName: activeFolderEvent?.displayName
         )
     }
 
@@ -213,6 +228,7 @@ final class BrowserViewModel {
             activeFolderMissionContext = nil
             activeFolderMissionContextOwnerURL = nil
             activeFolderMatchRoster = nil
+            activeFolderEventSetup = nil
             return
         }
         missionContextLoadTask = Task { [weak self] in
@@ -239,6 +255,8 @@ final class BrowserViewModel {
                 loadedRoster = snapshot.roster
             }
             guard !Task.isCancelled else { return }
+            let loadedEventSetup = await FolderEventSetupService.shared.loadWithOwnerFolder(for: folderURL)
+            guard !Task.isCancelled else { return }
 
             await MainActor.run {
                 guard let self,
@@ -246,6 +264,7 @@ final class BrowserViewModel {
                 self.activeFolderMissionContext = reconciledContext
                 self.activeFolderMissionContextOwnerURL = reconciledContext != nil ? ownerFolderURL : folderURL
                 self.activeFolderMatchRoster = loadedRoster
+                self.activeFolderEventSetup = loadedEventSetup
             }
         }
     }
@@ -423,6 +442,11 @@ final class BrowserViewModel {
         didSet { if !isBatchUpdating { filterSettingDidChange() } }
     }
     var personShownFilter: PersonShownFilter = .any {
+        didSet { if !isBatchUpdating { filterSettingDidChange() } }
+    }
+    /// Shows only photos whose Person Shown names this person (matched like guest names: case,
+    /// accents and spacing ignored). Set from the guest coverage list.
+    var personShownNameFilter: String? {
         didSet { if !isBatchUpdating { filterSettingDidChange() } }
     }
     var editedFilter: EditedFilter = .any {
@@ -706,6 +730,7 @@ final class BrowserViewModel {
             || !selectedColorLabels.isEmpty
             || quickFilter != .all
             || personShownFilter != .any
+            || personShownNameFilter != nil
             || editedFilter != .any
             || requiredMetadataFilter != .any
             || !missingFieldFilters.isEmpty
@@ -1412,6 +1437,10 @@ final class BrowserViewModel {
         case .present:
             if image.personShown.isEmpty { return false }
         }
+        if let personShownNameFilter,
+           !EventCoverage.photo(image.personShown, shows: personShownNameFilter) {
+            return false
+        }
         switch editedFilter {
         case .any:
             break
@@ -1481,6 +1510,7 @@ final class BrowserViewModel {
             selectedColorLabels.removeAll()
             quickFilter = .all
             personShownFilter = .any
+            personShownNameFilter = nil
             editedFilter = .any
             requiredMetadataFilter = .any
             missingFieldFilters.removeAll()
@@ -6936,6 +6966,7 @@ final class BrowserViewModel {
         var selectedColorLabels: Set<ColorLabel> = []
         var quickFilter: QuickFilter = .all
         var personShownFilter: PersonShownFilter = .any
+        var personShownNameFilter: String?
         var editedFilter: EditedFilter = .any
         var requiredMetadataFilter: RequiredMetadataFilter = .any
         var missingFieldFilters: Set<MetadataFieldID> = []
@@ -6949,6 +6980,7 @@ final class BrowserViewModel {
             selectedColorLabels: selectedColorLabels,
             quickFilter: quickFilter,
             personShownFilter: personShownFilter,
+            personShownNameFilter: personShownNameFilter,
             editedFilter: editedFilter,
             requiredMetadataFilter: requiredMetadataFilter,
             missingFieldFilters: missingFieldFilters,
@@ -6963,6 +6995,7 @@ final class BrowserViewModel {
                 selectedColorLabels = saved.selectedColorLabels
                 quickFilter = saved.quickFilter
                 personShownFilter = saved.personShownFilter
+                personShownNameFilter = saved.personShownNameFilter
                 editedFilter = saved.editedFilter
                 requiredMetadataFilter = saved.requiredMetadataFilter
                 missingFieldFilters = saved.missingFieldFilters
@@ -6972,6 +7005,7 @@ final class BrowserViewModel {
                 selectedColorLabels = []
                 quickFilter = .all
                 personShownFilter = .any
+                personShownNameFilter = nil
                 editedFilter = .any
                 requiredMetadataFilter = .any
                 missingFieldFilters = []

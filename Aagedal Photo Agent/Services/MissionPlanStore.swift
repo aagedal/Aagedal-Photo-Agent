@@ -591,6 +591,7 @@ final class MissionPlanStore {
         let scheduleDiffers = loadedContext.scheduledStart.map { floor($0.timeIntervalSince1970) } != floor(mission.startDate.timeIntervalSince1970)
             || loadedContext.scheduledEnd.map { floor($0.timeIntervalSince1970) } != floor(mission.endDate.timeIntervalSince1970)
         let contentDiffers = mission.prioritizedPeople != loadedContext.prioritizedPeople
+            || mission.eventID != loadedContext.eventID
             || mission.shootNotes != loadedContext.shootNotes
             || mission.displayTitle != loadedContext.missionTitle
             || scheduleDiffers

@@ -45,6 +45,17 @@ private final class AutomationSettingsModel {
         }
     }
 
+    func setEventMutations(_ enabled: Bool) {
+        do {
+            var current = try store.load()
+            current.allowsEventMutations = enabled
+            try store.save(current)
+            reload()
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
     func setPlanningMutations(_ enabled: Bool) {
         do {
             var current = try store.load()
@@ -136,7 +147,7 @@ struct AutomationSettingsView: View {
         ScrollViewReader { scroll in
         Form {
             Section {
-                Text("Experimental. Lets a local AI client (Codex, Claude Code, OpenCode) inspect photos, folders, and metadata in folders you authorize, manage Planning missions and Teams (when opted in below), preview templates and Auto Draft, preflight Ingest and Export, and ask you to approve caption fixes, transcriptions, face scans, Auto Draft, Ingest, or Export in Photo Agent.")
+                Text("Experimental. Lets a local AI client (Codex, Claude Code, OpenCode) inspect photos, folders, and metadata in folders you authorize, manage Planning missions, Teams and Events (when opted in below), preview templates and Auto Draft, preflight Ingest and Export, and ask you to approve caption fixes, transcriptions, face scans, Auto Draft, Ingest, or Export in Photo Agent.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle(
@@ -159,6 +170,14 @@ struct AutomationSettingsView: View {
                 ))
                 .disabled(!model.configuration.isEnabled)
                 Text("Allows AI clients to add teams and update existing player rosters while preserving linked faces. With Teams iCloud sync enabled, review each addition or update in Teams → Review Imports before it is saved and synced.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Allow event creation and updates", isOn: Binding(
+                    get: { model.configuration.allowsEventMutations == true },
+                    set: { model.setEventMutations($0) }
+                ))
+                .disabled(!model.configuration.isEnabled)
+                Text("Allows AI clients to create events and enter guest lists, for example from an official guest list PDF. Guests they add are marked for your review and can be removed as a batch. They never link guests to Known People. With Events iCloud sync enabled, review each change in Events → Review Changes before it is saved and synced.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle("Allow mission planning creation and updates", isOn: Binding(

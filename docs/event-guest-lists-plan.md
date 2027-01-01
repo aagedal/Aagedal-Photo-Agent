@@ -1,6 +1,6 @@
 # Events & Guest Lists — plan
 
-Status: planned 2027-01-01. Not started.
+Status: planned 2027-01-01. All six phases built 2027-01-01 on `t3/events-guest-lists-phase-1` (not yet seen in the running app).
 
 ## Why
 

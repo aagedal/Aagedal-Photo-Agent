@@ -1134,7 +1134,7 @@ final class FaceRecognitionViewModel {
     var matchRoster: MatchRoster? {
         didSet {
             matchRosterRevision &+= 1
-            rematchKnownPeopleIfPrioritiesChanged(roster: oldValue, mission: folderMissionContext)
+            rematchKnownPeopleIfPrioritiesChanged()
         }
     }
     @ObservationIgnored private var matchRosterRevision: UInt64 = 0
@@ -1153,17 +1153,41 @@ final class FaceRecognitionViewModel {
     @ObservationIgnored private var matchRosterLoadRequestID = UUID()
     /// Per-folder private mission context (prioritized people, notes) loaded alongside face data.
     var folderMissionContext: FolderMissionContext? {
-        didSet { rematchKnownPeopleIfPrioritiesChanged(roster: matchRoster, mission: oldValue) }
+        didSet { rematchKnownPeopleIfPrioritiesChanged() }
     }
     @ObservationIgnored private var missionContextLoadTask: Task<Void, Never>?
+    /// The folder's own guest-list setup (`.face_data/event_setup.json`), if any.
+    var folderEventSetup: FolderEventSetup? {
+        didSet { rematchKnownPeopleIfPrioritiesChanged() }
+    }
+
+    /// The event whose guest list applies to this folder: its own setup, else the event the
+    /// linked mission references. Read live from the Events library.
+    var folderEvent: PhotoEvent? {
+        FolderEventResolver.event(
+            setup: folderEventSetup,
+            missionEventID: folderMissionContext?.eventID,
+            library: EventStore.shared.allEvents()
+        )
+    }
 
     /// Prioritized people for face-group naming in this folder with stable 1-based slots and
-    /// roster jersey tags: explicit mission people first, followed by Match/Event Roster players.
+    /// roster jersey tags: explicit mission people first, then the event's guest list, then
+    /// Match/Event Roster players.
     var prioritizedPeopleSlots: [FolderPrioritizedSlot] {
-        FolderPrioritizedPeopleMerger.slots(
+        let event = folderEvent
+        return FolderPrioritizedPeopleMerger.slots(
             missionPeople: folderMissionContext?.prioritizedPeople ?? [],
-            matchRoster: matchRoster
+            matchRoster: matchRoster,
+            eventGuests: event?.guests ?? [],
+            eventName: event?.displayName
         )
+    }
+
+    /// The Events library changed: a guest added to or removed from this folder's event
+    /// changes who Known People matching prefers.
+    func eventsLibraryDidChange() {
+        rematchKnownPeopleIfPrioritiesChanged()
     }
 
     var prioritizedPeopleSuggestions: [(name: String, badge: String?)] {
@@ -1186,16 +1210,19 @@ final class FaceRecognitionViewModel {
         missionContextLoadTask?.cancel()
         guard let targetURL = (folderURL ?? displayedFolderURL)?.standardizedFileURL else {
             folderMissionContext = nil
+            folderEventSetup = nil
             matchRoster = nil
             return
         }
         missionContextLoadTask = Task { [weak self] in
             let loaded = await FolderMissionContextService.shared.loadWithOwnerFolder(for: targetURL)
+            let loadedEventSetup = await FolderEventSetupService.shared.loadWithOwnerFolder(for: targetURL)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self,
                       self.displayedFolderURL?.standardizedFileURL == targetURL else { return }
                 self.folderMissionContext = loaded?.context
+                self.folderEventSetup = loadedEventSetup
             }
             guard let self else { return }
             _ = await self.loadMatchRoster(for: targetURL)
@@ -1612,6 +1639,7 @@ final class FaceRecognitionViewModel {
         matchRoster = nil
         missionContextLoadTask?.cancel()
         folderMissionContext = nil
+        folderEventSetup = nil
         lensPrewarmTask?.cancel()
         faceDataLoadTask?.cancel()
         mergeSuggestionsTask?.cancel()
@@ -1727,6 +1755,7 @@ final class FaceRecognitionViewModel {
             matchRoster = nil
             missionContextLoadTask?.cancel()
             folderMissionContext = nil
+            folderEventSetup = nil
         }
         displayedFolderURL = standardizedURL
         refreshFolderMissionContext(for: standardizedURL)
@@ -3520,17 +3549,22 @@ final class FaceRecognitionViewModel {
 
     /// Known People matches put the folder's own people first (see `prioritizedPersonPredicate`),
     /// and the team sheets often load after the matching ran, or change.
-    private func rematchKnownPeopleIfPrioritiesChanged(roster: MatchRoster?, mission: FolderMissionContext?) {
-        func people(_ roster: MatchRoster?, _ mission: FolderMissionContext?) -> [String] {
-            FolderPrioritizedPeopleMerger.slots(missionPeople: mission?.prioritizedPeople ?? [], matchRoster: roster)
-                .map { "\($0.person.knownPersonID?.uuidString ?? "")|\($0.person.name)" }
-        }
-        // A scan matches when it finishes. Both cleared means the folder is being switched or
-        // closed: the next folder's own team sheets and mission trigger matching when they load,
-        // so don't match the outgoing folder (or a warm-cached one) without its priorities.
+    /// The priority people last checked, by Known People link and name, so a change to any
+    /// source (mission, guest list, team sheets, or the event itself) re-runs matching once.
+    @ObservationIgnored private var lastPriorityFingerprint: [String] = []
+
+    private func rematchKnownPeopleIfPrioritiesChanged() {
+        let current = prioritizedPeopleSlots
+            .map { "\($0.person.knownPersonID?.uuidString ?? "")|\($0.person.name)" }
+        let previous = lastPriorityFingerprint
+        lastPriorityFingerprint = current
+        // A scan matches when it finishes. All sources cleared means the folder is being switched
+        // or closed: the next folder's own team sheets, mission and guest list trigger matching
+        // when they load, so don't match the outgoing folder (or a warm-cached one) without its
+        // priorities.
         guard faceData != nil, !isScanning,
-              matchRoster != nil || folderMissionContext != nil,
-              people(roster, mission) != people(matchRoster, folderMissionContext) else { return }
+              matchRoster != nil || folderMissionContext != nil || folderEventSetup != nil,
+              previous != current else { return }
         applyKnownPeopleMatches()
     }
 

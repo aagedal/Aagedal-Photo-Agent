@@ -522,6 +522,11 @@ struct MetadataPanel: View {
                                     .font(isPriorityExpandedForMention ? .caption.weight(.semibold) : .caption2.weight(.medium))
                                     .foregroundStyle(isPriorityExpandedForMention ? Color.accentColor : .secondary)
                                     .lineLimit(1)
+                            } else if let event = browserViewModel.activeFolderEvent {
+                                Text("Guest list priority · \(event.displayName)")
+                                    .font(isPriorityExpandedForMention ? .caption.weight(.semibold) : .caption2.weight(.medium))
+                                    .foregroundStyle(isPriorityExpandedForMention ? Color.accentColor : .secondary)
+                                    .lineLimit(1)
                             } else {
                                 Text("Match roster priority")
                                     .font(isPriorityExpandedForMention ? .caption.weight(.semibold) : .caption2.weight(.medium))

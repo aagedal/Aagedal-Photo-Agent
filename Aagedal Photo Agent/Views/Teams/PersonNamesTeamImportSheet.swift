@@ -15,6 +15,8 @@ struct PersonNamesTeamImportSheet: View {
     let members: [PersonNamesTeamImport.Member]
     let preselectedMemberID: UUID?
     let onClose: () -> Void
+    /// An event's guests rather than a team: no sport in the suggested category.
+    var isEventGuestList = false
 
     @AppStorage(UserDefaultsKeys.structuredPersonShownCategoryLanguage, store: AppDefaults.store)
     private var languageStorage = PersonNamesCategoryLanguageSetting.automaticStorageValue
@@ -85,7 +87,10 @@ struct PersonNamesTeamImportSheet: View {
             HStack(spacing: 8) {
                 Text("Category")
                     .frame(width: 64, alignment: .leading)
-                TextField("Sport › Football › Team", text: editableDestination)
+                TextField(
+                    isEventGuestList ? String(localized: "Events › Awards › Event") : String(localized: "Sport › Football › Team"),
+                    text: editableDestination
+                )
                     .textFieldStyle(.roundedBorder)
                     .help("Where the names go. Separate levels with › or >.")
                 Button("Choose…") { showingCategoryPicker = true }
@@ -184,7 +189,7 @@ struct PersonNamesTeamImportSheet: View {
         .listStyle(.bordered(alternatesRowBackgrounds: true))
         .overlay {
             if isPrepared && rows.isEmpty {
-                Text("This team has no named players or staff yet.")
+                Text(isEventGuestList ? "No guests selected." : "This team has no named players or staff yet.")
                     .foregroundStyle(.secondary)
             }
         }

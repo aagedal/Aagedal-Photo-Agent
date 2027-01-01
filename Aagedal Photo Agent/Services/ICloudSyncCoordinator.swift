@@ -17,6 +17,7 @@ nonisolated enum ICloudSyncCategory: CaseIterable, Sendable {
     case knownPeople
     case teams
     case watermarks
+    case events
 }
 
 extension Notification.Name {
@@ -329,6 +330,13 @@ nonisolated struct LibraryICloudRoutingFileAccess: Sendable {
         ensureDirectory: CloudCoordinatedIO.ensureDirectory,
         merge: CloudCoordinatedIO.mergeCopyPreservingNewer
     )
+
+    static let events = LibraryICloudRoutingFileAccess(
+        localRootURL: { EventStore.localEventsDirectory },
+        cloudRootURL: { AppPaths.iCloudEventsURL },
+        ensureDirectory: CloudCoordinatedIO.ensureDirectory,
+        merge: CloudCoordinatedIO.mergeCopyPreservingNewer
+    )
 }
 
 nonisolated protocol LibraryICloudRouting: Sendable {
@@ -348,6 +356,7 @@ nonisolated protocol LibraryICloudRouting: Sendable {
 actor LibraryICloudRoutingService: LibraryICloudRouting {
     static let teams = LibraryICloudRoutingService(access: .teams)
     static let watermarks = LibraryICloudRoutingService(access: .watermarks)
+    static let events = LibraryICloudRoutingService(access: .events)
 
     // Ubiquity provisioning and coordinated copies may block indefinitely. Keep the original
     // task on a retained Dispatch executor so cancellation and task-local context are preserved
@@ -739,6 +748,10 @@ final class ICloudSyncCoordinator {
     @ObservationIgnored private let watermarksRouting: any LibraryICloudRouting
     @ObservationIgnored private var watermarksRoutingTask: Task<Void, Never>?
     @ObservationIgnored private var watermarksRoutingRequestID: UUID?
+    private var pendingEventsEnabled: Bool?
+    @ObservationIgnored private let eventsRouting: any LibraryICloudRouting
+    @ObservationIgnored private var eventsRoutingTask: Task<Void, Never>?
+    @ObservationIgnored private var eventsRoutingRequestID: UUID?
 
     init(
         availabilityProbe: any ICloudAvailabilityProbing = ICloudAvailabilityProbeService.shared,
@@ -752,7 +765,8 @@ final class ICloudSyncCoordinator {
             )
         },
         teamsRouting: any LibraryICloudRouting = LibraryICloudRoutingService.teams,
-        watermarksRouting: any LibraryICloudRouting = LibraryICloudRoutingService.watermarks
+        watermarksRouting: any LibraryICloudRouting = LibraryICloudRoutingService.watermarks,
+        eventsRouting: any LibraryICloudRouting = LibraryICloudRoutingService.events
     ) {
         self.availabilityProbe = availabilityProbe
         self.preferencesSync = preferencesSync
@@ -762,6 +776,7 @@ final class ICloudSyncCoordinator {
         self.knownPeopleLocalStateRequiresReconciliation = knownPeopleLocalStateRequiresReconciliation
         self.teamsRouting = teamsRouting
         self.watermarksRouting = watermarksRouting
+        self.eventsRouting = eventsRouting
     }
 
     deinit {
@@ -771,6 +786,7 @@ final class ICloudSyncCoordinator {
         knownPeopleRoutingTask?.cancel()
         teamsRoutingTask?.cancel()
         watermarksRoutingTask?.cancel()
+        eventsRoutingTask?.cancel()
     }
 
     /// Whether iCloud Drive is reachable for this app right now.
@@ -1285,6 +1301,67 @@ final class ICloudSyncCoordinator {
         }
     }
 
+    // MARK: - Events library
+
+    var isEventsRouting: Bool {
+        _ = version
+        return eventsRoutingRequestID != nil
+    }
+
+    var eventsEnabled: Bool {
+        _ = version
+        return pendingEventsEnabled
+            ?? AppDefaults.store.bool(forKey: UserDefaultsKeys.eventsICloudEnabled)
+    }
+
+    func setEventsEnabled(_ on: Bool) {
+        eventsRoutingTask?.cancel()
+        let requestID = UUID()
+        eventsRoutingRequestID = requestID
+        pendingEventsEnabled = on
+        lastError = nil
+        bump()
+        eventsRoutingTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await eventsRouting.reconcile(
+                    enabled: on,
+                    requestID: requestID
+                )
+                guard eventsRoutingRequestID == requestID else { return }
+                eventsRoutingTask = nil
+                eventsRoutingRequestID = nil
+                pendingEventsEnabled = nil
+                switch result {
+                case .committed(let commit):
+                    AppDefaults.store.set(on, forKey: UserDefaultsKeys.eventsICloudEnabled)
+                    await EventStore.shared.reloadAfterStorageChange(
+                        resolvedStorageURL: commit.destinationURL
+                    )
+                    if on {
+                        EventCloudCoordinator.shared.refresh(resolvedRoot: commit.cloudRootURL)
+                    } else {
+                        EventCloudCoordinator.shared.refresh()
+                    }
+                case .unavailable:
+                    lastError = Self.unavailableMessage
+                    EventCloudCoordinator.shared.refresh()
+                case .cancelledBeforeResolution, .cancelledBeforeCommit:
+                    break
+                }
+                bump()
+            } catch {
+                guard eventsRoutingRequestID == requestID else { return }
+                eventsRoutingTask = nil
+                eventsRoutingRequestID = nil
+                pendingEventsEnabled = nil
+                lastError = String(localized: "Could not reconcile the Events library with iCloud Drive: \(error.localizedDescription)")
+                EventCloudCoordinator.shared.refresh()
+                bump()
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     private enum AvailabilityRequestPurpose: Equatable {
@@ -1340,6 +1417,7 @@ final class ICloudSyncCoordinator {
         case .knownPeople: return knownPeopleEnabled
         case .teams: return teamsEnabled
         case .watermarks: return watermarksEnabled
+        case .events: return eventsEnabled
         }
     }
 
@@ -1356,6 +1434,7 @@ final class ICloudSyncCoordinator {
             setKnownPeopleEnabled(on, confirmedFirstEnable: confirmedKnownPeopleFirstEnable)
         case .teams: setTeamsEnabled(on)
         case .watermarks: setWatermarksEnabled(on)
+        case .events: setEventsEnabled(on)
         }
     }
 

@@ -109,6 +109,7 @@ Non-destructive RAW development with real-time Metal GPU preview:
 - Batch metadata application via templates with variable interpolation
 - Template variables: `{date}`, `{date:FORMAT}`, `{dateCreated}`, `{dateCreated:YYYYMMDD}`, `{dateCreated:DDMMYYYY}`, `{dateCreated:YYYY-MM-DD}`, `{dateCaptured}`, `{dateCaptured:YYYYMMDD}`, `{dateCaptured:DDMMYYYY}`, `{dateCaptured:YYYY-MM-DD}`, `{filename}`, `{seq}`, `{persons}`, `{keywords}`, `{initials}`, `{field:FIELDNAME}` — variables also resolve inside keywords and Person Shown
 - Sports variables from the folder's match setup: `(number)` (confirmed jersey/bib numbers), `{team1}`, `{team2}`, `{match}` (“Team 1 – Team 2”), `{teamCategory}` (women/men/mixed in English) and `{teamCategory:LANG}` for the delivery language (`en`, `nb`, `nn`, `sv`, `da`, `de`, `fr`, `es`, `zh`). The category is a team setting (Settings › Teams), not part of the team name
+- Event variables from the folder's guest list: `{event}`, `{eventVenue}` (venue, city), `{guestRole}` and `{guestAffiliation}` (for the guests named in the photo's Person Shown)
 - Template hotkeys (Ctrl+1-9) for rapid workflows
 - Required-metadata definitions that drive the browser's missing-field filter and the pre-upload check
 - Metadata mirrored to both IPTC and XMP for cross-tool interoperability
@@ -248,7 +249,7 @@ bytes. Passwords are supplied through a private temporary mode-0600 netrc file.
 Opt-in sync that keeps your library settings in step across Macs, configured in Settings → iCloud Sync:
 
 - Master "Sync everything" toggle, or per-category control
-- Synced categories: metadata templates, keyword lists, the Known People database, the Teams / roster library, watermarks, and portable app settings
+- Synced categories: metadata templates, keyword lists, the Known People database, the Teams / roster library, the Events library, watermarks, and portable app settings
 - Stored in the app's iCloud Drive container so it follows you to your other Macs
 - Passwords, signing keys, and machine-specific values (file paths, certificates, FTP servers) stay on-device and are never synced
 - Coordinated through `NSFileCoordinator` so syncing never forks conflicting duplicate folders
@@ -332,7 +333,7 @@ MVVM with a services layer, built primarily on Apple frameworks plus a small set
 | `~/Library/Application Support/Aagedal Photo Agent/Templates/` | Metadata presets |
 | `~/Library/Application Support/Aagedal Photo Agent/Lists/` | Keyword lists |
 
-When iCloud Sync is enabled, the Templates, KnownPeople, Teams, Lists, and Watermarks folders move to the app's iCloud Drive container (`iCloud.aagedal.Aagedal-Photo-Agent/Documents/`) instead of Application Support.
+When iCloud Sync is enabled, the Templates, KnownPeople, Teams, Events, Lists, and Watermarks folders move to the app's iCloud Drive container (`iCloud.aagedal.Aagedal-Photo-Agent/Documents/`) instead of Application Support.
 
 
 ## Screenshots

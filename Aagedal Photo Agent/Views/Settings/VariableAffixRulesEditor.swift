@@ -262,6 +262,10 @@ struct VariableAffixRulesEditor: View {
         case SportsMatchVariables.team2Token: return sampleTeam2
         case SportsMatchVariables.matchToken: return "\(sampleTeam1) – \(sampleTeam2)"
         case SportsMatchVariables.categoryToken: return TeamCategory.women.metadataWord(languageCode: nil)
+        case EventCaptionVariables.eventToken: return "Amanda 2027"
+        case EventCaptionVariables.venueToken: return "Haugesund"
+        case EventCaptionVariables.guestRoleToken: return String(localized: "Nominee", comment: "Example value shown in the conditional prefix/suffix preview")
+        case EventCaptionVariables.guestAffiliationToken: return "Film X"
         case "{keywords}": return String(localized: "news, politics", comment: "Example value shown in the conditional prefix/suffix preview")
         case "{filename}": return "IMG_4023"
         default: return String(localized: "Value", comment: "Example value shown in the conditional prefix/suffix preview")

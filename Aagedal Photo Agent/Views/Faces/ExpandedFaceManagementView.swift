@@ -194,6 +194,8 @@ struct ExpandedFaceManagementView: View {
     /// The full-screen viewer covers this view, so its keyboard shortcuts must stay quiet.
     var isFullScreenOpen = false
     var onOpenFullScreen: ((URL, UUID?) -> Void)?
+    /// Shows the browser grid narrowed to photos of this person (from guest coverage).
+    var onShowPhotosOfPerson: ((String) -> Void)?
     @State private var groupToDelete: FaceGroup?
     @State private var showDeleteGroupAlert = false
     @State private var showDeleteAllFaceDataAlert = false
@@ -202,6 +204,7 @@ struct ExpandedFaceManagementView: View {
     @State private var nameFromTeamSheetGroup: NamedGroupTarget?
     @State private var showMatchSetup = false
     @State private var matchSetupInitialMode: MatchMode?
+    @State private var showEventSetup = false
     @State private var lastQuickNaming: (groupID: UUID, name: String)?
     @State private var nameListImportMessage: String?
     /// True while the review sidebar is being live-resized — freezes the grid layout so cards don't
@@ -278,6 +281,21 @@ struct ExpandedFaceManagementView: View {
                         openMatchSetup(mode)
                     }
                     Divider()
+                    EventDateSuggestionRow(
+                        viewModel: viewModel,
+                        folderURL: folderURL,
+                        images: images,
+                        onOpenSetup: { showEventSetup = true }
+                    )
+                    if viewModel.folderEvent != nil {
+                        EventGuestListRow(
+                            viewModel: viewModel,
+                            images: images,
+                            onSetUp: { showEventSetup = true },
+                            onShowPhotos: onShowPhotosOfPerson
+                        )
+                        Divider()
+                    }
                     if !viewModel.prioritizedPeopleSlots.isEmpty {
                         faceManagementPriorityStrip
                         Divider()
@@ -359,6 +377,13 @@ struct ExpandedFaceManagementView: View {
             selectionState.requestKeyboardFocus(toQueue ? .queue : .faces)
         }) {
             MatchSetupView(viewModel: viewModel, folderURL: folderURL, initialMode: matchSetupInitialMode)
+        }
+        .sheet(isPresented: $showEventSetup, onDismiss: { selectionState.requestKeyboardFocus(.faces) }) {
+            EventSetupView(
+                viewModel: viewModel,
+                folderURL: folderURL,
+                captureDates: images.compactMap { $0.metadata?.captureDate }
+            )
         }
         // The match button shows in every people lens, so the roster loads for each.
         .task(id: folderURL) {
@@ -719,6 +744,8 @@ struct ExpandedFaceManagementView: View {
                 if viewModel.activeLens.isPeopleLens {
                     Button("Match Setup…") { openMatchSetup(nil) }
                         .help("Teams, team sheets, shirt colours and the 1–9 naming slots")
+                    Button("Set Up Guest List…") { showEventSetup = true }
+                        .help("Pick an event whose guests are suggested first when naming faces")
                     Divider()
                 }
                 if viewModel.activeLens == .sports, viewModel.matchRoster?.isReady == true {

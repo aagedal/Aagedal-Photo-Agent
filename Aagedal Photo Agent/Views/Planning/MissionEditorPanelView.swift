@@ -724,6 +724,11 @@ struct MissionEditorPanelView: View {
 
                 Divider()
 
+                // Guest list from an event in the Events library (referenced, not copied)
+                MissionEventGuestListPicker(eventID: $mission.eventID, missionStart: mission.startDate)
+
+                Divider()
+
                 // Optional Match / Event Setup
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
