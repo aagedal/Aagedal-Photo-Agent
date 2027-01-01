@@ -3978,52 +3978,32 @@ final class FaceRecognitionViewModel {
         }
     }
 
-    /// Refine clustering using named groups as anchors.
-    /// Compares unnamed groups against named groups and returns merge suggestions.
-    /// Returns the number of suggestions found.
-    @discardableResult
-    func refineWithNamedGroups() -> Int {
-        guard let data = faceData else { return 0 }
-
-        let namedCount = data.groups.filter { $0.name != nil }.count
-        guard namedCount > 0 else { return 0 }
-
-        let config = detectionConfig
-        let refinementSuggestions = detectionService.computeRefinementSuggestions(
-            groups: data.groups,
-            faces: data.faces,
-            threshold: config.clusteringThreshold
-        )
-
-        // Add refinement suggestions to the existing merge suggestions
-        // Filter out duplicates (same pair of groups)
-        let existingPairs = Set(mergeSuggestions.map { Set([$0.group1ID, $0.group2ID]) })
-        let newSuggestions = refinementSuggestions.filter { suggestion in
-            !existingPairs.contains(Set([suggestion.group1ID, suggestion.group2ID]))
-        }
-
-        mergeSuggestions.append(contentsOf: newSuggestions)
-        mergeSuggestions.sort { $0.similarity > $1.similarity }
-
-        return newSuggestions.count
-    }
-
     /// Run refinement and immediately merge every confident match into its named group,
     /// in a single mutation + save. Returns the number of unnamed groups absorbed.
     /// Refinement suggestions always pair a named group (group1) with an unnamed one
     /// (group2), and each unnamed group appears at most once, so merges never conflict.
     @discardableResult
-    func refineAndApplyMatches() -> Int {
-        guard var data = faceData else { return 0 }
-        guard data.groups.contains(where: { $0.name != nil }) else { return 0 }
+    func refineAndApplyMatches() async -> Int {
+        guard !isRefining, let snapshot = faceData,
+              snapshot.groups.contains(where: { $0.name != nil }) else { return 0 }
+        isRefining = true
+        defer { isRefining = false }
 
-        let config = detectionConfig
-        let suggestions = detectionService.computeRefinementSuggestions(
-            groups: data.groups,
-            faces: data.faces,
-            threshold: config.clusteringThreshold
-        )
+        // Every unnamed face against every named face (Unmatched singletons included): seconds
+        // of cosine work on large folders, so it runs off the main actor like
+        // `updateMergeSuggestions`.
+        let groups = snapshot.groups
+        let faces = snapshot.faces
+        let folderURL = snapshot.folderURL
+        let threshold = detectionConfig.clusteringThreshold
+        let service = detectionService
+        let suggestions = await Task.detached(priority: .userInitiated) {
+            service.computeRefinementSuggestions(groups: groups, faces: faces, threshold: threshold)
+        }.value
         guard !suggestions.isEmpty else { return 0 }
+        // Apply to the live data: the merge below is ID-based and skips groups that are gone,
+        // so edits or scan batches that landed meanwhile are kept.
+        guard var data = faceData, data.folderURL == folderURL else { return 0 }
 
         let faceIdx = faceIndexMap(from: data)
         let groupIdx = groupIndexMap(from: data)
@@ -4062,6 +4042,8 @@ final class FaceRecognitionViewModel {
 
     /// Whether refinement is available (at least one named group and one unnamed group)
     private(set) var canRefine: Bool = false
+    /// A Refine is computing its matches in the background.
+    private(set) var isRefining = false
 
     func dismissMergeSuggestion(_ suggestion: MergeSuggestion) {
         mergeSuggestions.removeAll { $0.id == suggestion.id }

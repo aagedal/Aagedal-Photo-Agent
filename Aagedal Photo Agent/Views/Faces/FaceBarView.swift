@@ -811,21 +811,27 @@ struct FaceBarView: View {
     /// shows how many were absorbed, then settles into the green checkmark "done" state.
     private var refineButton: some View {
         Button {
-            let applied = viewModel.refineAndApplyMatches()
-            refinementCount = applied
-            didRefine = true
-            if applied > 0 {
-                Task {
+            Task {
+                let applied = await viewModel.refineAndApplyMatches()
+                refinementCount = applied
+                didRefine = true
+                if applied > 0 {
                     try? await Task.sleep(for: .seconds(5))
-                    await MainActor.run { refinementCount = 0 }
+                    refinementCount = 0
                 }
             }
         } label: {
             ZStack(alignment: .topTrailing) {
                 VStack(spacing: 2) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 20))
-                        .foregroundStyle(.blue)
+                    if viewModel.isRefining {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(height: 24)
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 20))
+                            .foregroundStyle(.blue)
+                    }
                     Text("Refine")
                         .font(.system(size: 10))
                 }
@@ -845,6 +851,7 @@ struct FaceBarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(viewModel.isRefining)
         .help("Auto-merge unnamed groups into matching named groups")
         .contextMenu { rescanMenuItems }
     }
