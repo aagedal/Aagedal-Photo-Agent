@@ -105,7 +105,8 @@ nonisolated enum FTPUploadRedaction {
             }
             guard let data = try? Data(contentsOf: sidecarURL),
                   !data.isEmpty,
-                  (try? XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever])) != nil,
+                  // Pure Swift: libxml2 (XMLDocument) off-main races ImageIO decode threads.
+                  StrictXMPDocumentValidator.isCompleteRDFDocument(data),
                   sidecarService.loadSidecar(fromData: data, imageAspect: { ImagePixelAspect.aspect(at: url) }) != nil else {
                 unverifiable.insert(url)
                 continue
