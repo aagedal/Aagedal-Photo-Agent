@@ -26,6 +26,7 @@ crash and freeze paths, and makes naming faces and players quicker.
 - Validation-profile patterns and Batch Rename substitutions stop after 50 ms instead of freezing the app. A validation rule that times out is reported as "could not be validated", and a rename that times out is blocked for that file (#195).
 - FTP uploads ignore settings in a personal `~/.curlrc` that could weaken FTPS, and a timeout is no longer reported as "server unreachable" (#195).
 - Experimental MCP: a path outside every authorized folder is now refused before the disk is checked, so a client can no longer learn whether that path exists (#195).
+- Experimental MCP: with the team library in iCloud, an update that only changes a team's emblem is now queued for review instead of being answered with an earlier decision (#201).
 - Deleting faces from the Face Bar, auto-refresh and Batch Rename no longer crash while a folder's metadata is still loading. Auto-refresh keeps ratings, labels, metadata and edits made while it was reading (#198).
 - Manual sort order and rename keep each file once when a file name appears twice in the saved order (#198).
 - Freezes fixed: Refine's face matching runs in the background with a spinner; Known People reloads in the background after changes; watermark images load in the background for the live preview (export still waits for them); leaving Develop and the CPU scope no longer block the app (#198).

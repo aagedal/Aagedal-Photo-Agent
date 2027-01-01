@@ -1250,6 +1250,12 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
         if !staff.isEmpty { parts.append(staff) }
         // Appended only when set, so proposals queued before categories existed keep their IDs.
         if let category = team.category { parts.append("category:\(category.rawValue)") }
+        // The same for the emblem. Without it, an emblem-only update matched the current team and
+        // was answered with an earlier accepted decision instead of being queued for review.
+        if let emblem = team.emblem {
+            let colors = emblem.colors.map { "\($0.r),\($0.g),\($0.b)" }.joined(separator: ";")
+            parts.append("emblem:\(emblem.layout.rawValue):\(colors)")
+        }
         return parts.joined(separator: "\n")
     }
 
