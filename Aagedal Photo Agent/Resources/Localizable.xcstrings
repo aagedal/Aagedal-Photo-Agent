@@ -186193,6 +186193,40 @@
         }
       }
     },
+    "Regular expression took too long to evaluate: %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Auswertung des regulären Ausdrucks hat zu lange gedauert: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La expresión regular tardó demasiado en evaluarse: %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’évaluation de l’expression régulière a pris trop de temps : %@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det regulære uttrykket tok for lang tid å evaluere: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正则表达式求值耗时过长：%@"
+          }
+        }
+      }
+    },
     "Reject" : {
       "localizations" : {
         "de" : {
@@ -254569,6 +254603,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上传意外停止。请重试；如果仍然失败，请在“设置”→“FTP”中使用“测试连接”。"
+          }
+        }
+      }
+    },
+    "The validation expression in rule %@ took too long to evaluate." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Auswertung des Validierungsausdrucks in Regel %@ hat zu lange gedauert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La expresión de validación de la regla %@ tardó demasiado en evaluarse."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’évaluation de l’expression de validation de la règle %@ a pris trop de temps."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valideringsuttrykket i regel %@ tok for lang tid å evaluere."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "规则 %@ 中的验证表达式求值耗时过长。"
           }
         }
       }

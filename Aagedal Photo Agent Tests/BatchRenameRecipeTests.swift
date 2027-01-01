@@ -238,6 +238,23 @@ struct BatchRenameRecipeTests {
         #expect(result.problems == [.invalidRegularExpression(stageIndex: 1, pattern: "(")])
     }
 
+    /// Recipes can be imported and the preview renders every file on the main actor, so a
+    /// catastrophic pattern must block that file within the time budget, not hang the sheet.
+    @Test("Catastrophic regular expressions block with a timeout instead of hanging")
+    func catastrophicRegularExpressionIsBounded() {
+        let recipe = BatchRenameRecipe(
+            name: "Shared",
+            components: [.literal(String(repeating: "a", count: 40))],
+            substitutions: [.regularExpression(pattern: "(a+)+b", replacement: "x")]
+        )
+        let started = ContinuousClock.now
+        let result = renderer.evaluate(recipe, context: BatchRenameContext(originalFilename: "a.jpg"))
+        #expect(ContinuousClock.now - started < .seconds(2))
+        #expect(result.disposition == .block)
+        #expect(result.proposedFilename == nil)
+        #expect(result.problems == [.regularExpressionTimedOut(stageIndex: 0, pattern: "(a+)+b")])
+    }
+
     @Test("Case, whitespace, sanitation, and Unicode normalization have a fixed pipeline")
     func textTransformPipeline() {
         let decomposed = "Cafe\u{301}  /  FINAL\tFile?.JPG"

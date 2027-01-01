@@ -548,6 +548,15 @@ nonisolated enum BrushDabProfile {
     static let gaussianCutoffDistance = 3.45 // C¹-tapered tail reaching exact 0 at 3.45× softness
     static let tenPercentGaussianDistance = 1.8226157288049947 // sqrt(log2(10))
 
+    /// Converts a pixel-space box edge to an `Int` clamped to `0...limit`. Dab centres and radii
+    /// come from XMP/JSON sidecars, which only guarantee finite values: a corrupt or third-party
+    /// `d 1e19 0.5` record or `Radius="1e16"` would otherwise trap in `Int(_:)` (out of range,
+    /// ±infinity, or NaN from `inf - inf`) every time the photo is browsed, opened or exported.
+    static func clampedPixelEdge(_ value: Double, limit: Int) -> Int {
+        guard !value.isNaN else { return 0 }
+        return Int(min(max(value, 0), Double(limit)))
+    }
+
     static func softnessRadius(nominalRadius: Double, hardness: Double) -> Double {
         let clampedHardness = min(max(hardness, 0), 1)
         return nominalRadius * (1 - clampedHardness)
@@ -3291,8 +3300,10 @@ final class MetalEditPipeline: @unchecked Sendable {
             minX = min(minX, cx - outerRadius); minY = min(minY, cy - outerRadius)
             maxX = max(maxX, cx + outerRadius); maxY = max(maxY, cy + outerRadius)
         }
-        let x0 = max(0, Int(minX.rounded(.down))), y0 = max(0, Int(minY.rounded(.down)))
-        let x1 = min(size.width, Int(maxX.rounded(.up))), y1 = min(size.height, Int(maxY.rounded(.up)))
+        let x0 = BrushDabProfile.clampedPixelEdge(minX.rounded(.down), limit: size.width)
+        let y0 = BrushDabProfile.clampedPixelEdge(minY.rounded(.down), limit: size.height)
+        let x1 = BrushDabProfile.clampedPixelEdge(maxX.rounded(.up), limit: size.width)
+        let y1 = BrushDabProfile.clampedPixelEdge(maxY.rounded(.up), limit: size.height)
         guard x1 > x0, y1 > y0 else { return nil }
         return (x0, y0, x1 - x0, y1 - y0)
     }
@@ -3386,9 +3397,12 @@ final class MetalEditPipeline: @unchecked Sendable {
     /// what makes a stroke rebuild identically into a 1500px preview or a 9000px export texture.
     /// The absolute scale vs. Lightroom's own brush-size display is one of the two constants
     /// flagged for the Phase 6 calibration pass.
+    /// Returns 0 (which every caller treats as "skip this stroke") when the sidecar radius scales
+    /// to a non-finite pixel radius, so a corrupt `Radius` can't feed infinity into the shader.
     nonisolated static func brushRadiusPixels(normalized radius: Double, size: MTLSize) -> Float {
         let longEdge = Double(max(size.width, size.height))
-        return Float(radius * longEdge)
+        let pixels = Float(radius * longEdge)
+        return pixels.isFinite ? pixels : 0
     }
 
     /// Encodes the compact source texture for a refined AI matte into `commandBuffer`. Levels are
@@ -3800,10 +3814,10 @@ final class MetalEditPipeline: @unchecked Sendable {
                 nominalRadius: Double(radiusPx),
                 hardness: dab.hardness
             )
-            let minX = max(0, Int((cx - outerRadius).rounded(.down)))
-            let minY = max(0, Int((cy - outerRadius).rounded(.down)))
-            let maxX = min(size.width, Int((cx + outerRadius).rounded(.up)))
-            let maxY = min(size.height, Int((cy + outerRadius).rounded(.up)))
+            let minX = BrushDabProfile.clampedPixelEdge((cx - outerRadius).rounded(.down), limit: size.width)
+            let minY = BrushDabProfile.clampedPixelEdge((cy - outerRadius).rounded(.down), limit: size.height)
+            let maxX = BrushDabProfile.clampedPixelEdge((cx + outerRadius).rounded(.up), limit: size.width)
+            let maxY = BrushDabProfile.clampedPixelEdge((cy + outerRadius).rounded(.up), limit: size.height)
             let boxW = maxX - minX
             let boxH = maxY - minY
             guard boxW > 0, boxH > 0 else { continue }
@@ -3844,10 +3858,10 @@ final class MetalEditPipeline: @unchecked Sendable {
                 nominalRadius: Double(radiusPx),
                 hardness: dab.hardness
             )
-            let minX = max(0, Int((cx - outerRadius).rounded(.down)))
-            let minY = max(0, Int((cy - outerRadius).rounded(.down)))
-            let maxX = min(size.width, Int((cx + outerRadius).rounded(.up)))
-            let maxY = min(size.height, Int((cy + outerRadius).rounded(.up)))
+            let minX = BrushDabProfile.clampedPixelEdge((cx - outerRadius).rounded(.down), limit: size.width)
+            let minY = BrushDabProfile.clampedPixelEdge((cy - outerRadius).rounded(.down), limit: size.height)
+            let maxX = BrushDabProfile.clampedPixelEdge((cx + outerRadius).rounded(.up), limit: size.width)
+            let maxY = BrushDabProfile.clampedPixelEdge((cy + outerRadius).rounded(.up), limit: size.height)
             let boxW = maxX - minX
             let boxH = maxY - minY
             guard boxW > 0, boxH > 0 else { continue }

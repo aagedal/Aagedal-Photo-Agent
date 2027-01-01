@@ -290,7 +290,7 @@ struct TemplateEditorView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach($viewModel.editingTemplate.fields) { $field in
+                    ForEach($viewModel.editingTemplate.fields.identifiedElements(), id: \.wrappedValue.id) { $field in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 Picker("Metadata Field", selection: $field.fieldKey) {

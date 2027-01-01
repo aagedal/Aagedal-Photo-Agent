@@ -159,6 +159,70 @@ struct MetadataValidationTests {
         #expect(report.issues.allSatisfy { $0.id.contains(imageURL.path) })
     }
 
+    /// `(a+)+b` backtracks exponentially (~12 s for 28 characters, doubling per character), and
+    /// readiness checks run on the main actor. The rule must fail closed within its time budget.
+    @Test("A catastrophic pattern rule fails closed quickly instead of freezing")
+    func catastrophicPatternIsBounded() {
+        let profile = MetadataValidationProfile(
+            name: "Shared desk",
+            rules: [.init(
+                id: "country.pattern",
+                severity: .warning,
+                requirement: .pattern(field: .country, expression: "(a+)+b")
+            )]
+        )
+        let started = ContinuousClock.now
+        let report = MetadataValidationEngine().validate(
+            IPTCMetadata(country: String(repeating: "a", count: 40)),
+            imageURL: imageURL,
+            profile: profile
+        )
+        #expect(ContinuousClock.now - started < .seconds(2))
+        #expect(report.issues.count == 1)
+        #expect(report.issues.first?.field == .country)
+        #expect(report.issues.first?.severity == .warning)
+        #expect(report.issues.first?.technicalDetail?.contains("country.pattern") == true)
+    }
+
+    @Test("Bounded regular expressions match Foundation when they finish")
+    func boundedRegularExpressionEquivalence() throws {
+        let cases: [(pattern: String, input: String, template: String)] = [
+            (#"(\d+)-(\d+)"#, "IMG 12-34 and 5-6", "$2_$1"),
+            ("x*", "abc", "-"),
+            ("^", "line", ">"),
+            ("é", "Café café", "e"),
+            (#"\s+"#, "  a  b ", " "),
+            ("nomatch", "anything", "zzz"),
+            ("👍", "a👍b👍", "+"),
+        ]
+        for (pattern, input, template) in cases {
+            let regex = try NSRegularExpression(pattern: pattern)
+            let range = NSRange(location: 0, length: (input as NSString).length)
+            let expected = regex.stringByReplacingMatches(in: input, range: range, withTemplate: template)
+            guard case let .completed(replaced) = BoundedRegularExpression.replacingMatches(
+                regex, in: input, template: template
+            ) else {
+                Issue.record("timed out: \(pattern)")
+                continue
+            }
+            #expect(replaced == expected, Comment(rawValue: pattern))
+            guard case let .completed(first) = BoundedRegularExpression.firstMatch(regex, in: input) else {
+                Issue.record("timed out: \(pattern)")
+                continue
+            }
+            #expect(first?.range == regex.firstMatch(in: input, range: range)?.range, Comment(rawValue: pattern))
+        }
+
+        let catastrophic = try NSRegularExpression(pattern: "(a+)+b")
+        let started = ContinuousClock.now
+        let outcome = BoundedRegularExpression.firstMatch(catastrophic, in: String(repeating: "a", count: 40))
+        guard case .timedOut = outcome else {
+            Issue.record("expected a timeout")
+            return
+        }
+        #expect(ContinuousClock.now - started < .seconds(2))
+    }
+
     @Test("Pattern, dependency, and repeated allowed-value rules")
     func structuredRules() {
         let profile = MetadataValidationProfile(

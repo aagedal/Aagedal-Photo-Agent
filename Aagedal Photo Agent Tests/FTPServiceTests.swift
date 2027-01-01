@@ -1154,6 +1154,16 @@ struct FTPAtomicUploadTests {
 
 @Suite("curl process execution")
 struct FTPCurlProcessExecutorTests {
+    @Test("curl always launches with -q first so a user curlrc can't weaken the transfer")
+    func curlIgnoresUserConfig() {
+        let curl = URL(fileURLWithPath: "/usr/bin/curl")
+        #expect(FTPCurlProcessExecutor.launchArguments(["--netrc-file", "/x"], for: curl)
+            == ["-q", "--netrc-file", "/x"])
+        #expect(FTPCurlProcessExecutor.launchArguments(["-q", "-T", "a"], for: curl) == ["-q", "-T", "a"])
+        #expect(FTPCurlProcessExecutor.launchArguments(["-c", "exit 0"], for: URL(fileURLWithPath: "/bin/sh"))
+            == ["-c", "exit 0"])
+    }
+
     @Test("the final stderr line is drained before the result is built")
     func drainsFinalErrorLine() async throws {
         let result = try await FTPCurlProcessExecutor.run(
@@ -1162,6 +1172,24 @@ struct FTPCurlProcessExecutorTests {
         )
         #expect(result.terminationStatus == 67)
         #expect(result.standardError.hasSuffix("curl: (67) Access denied: 530\n"))
+    }
+
+    /// The old readability-handler drain could lose the last chunk when the handler had already
+    /// read it but not yet appended it at exit. Repeat the exit race, and check it returns
+    /// promptly (EOF, not the drain timeout).
+    @Test("the final stderr line and stdout survive repeated exit races without waiting for the timeout")
+    func drainsFinalLineRepeatedly() async throws {
+        let started = ContinuousClock.now
+        for _ in 0..<40 {
+            let result = try await FTPCurlProcessExecutor.run(
+                executableURL: URL(fileURLWithPath: "/bin/sh"),
+                arguments: ["-c", "printf 'list\\n'; printf '#### 40.0%%\\rcurl: (28) Operation timed out\\n' >&2; exit 28"]
+            )
+            #expect(result.terminationStatus == 28)
+            #expect(result.standardOutput == "list\n")
+            #expect(result.standardError.hasSuffix("curl: (28) Operation timed out\n"))
+        }
+        #expect(ContinuousClock.now - started < .seconds(20))
     }
 
     @Test("a cancel after the transfer reached 100% lets curl finish the rename and reports success")

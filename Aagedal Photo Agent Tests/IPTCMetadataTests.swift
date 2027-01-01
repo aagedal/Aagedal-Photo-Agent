@@ -6605,6 +6605,43 @@ struct BrushRasterizationTests {
         #expect(pipeline.stampBrushStroke(stroke, layer: 5) == false)   // slice 5 doesn't exist
     }
 
+    /// Sidecar parsing only rejects non-finite numbers, so a corrupt or third-party XMP can hand
+    /// the rasterizer dabs/radii far outside any texture. These used to trap in `Int(_:)` while
+    /// computing dab bounding boxes — crashing on browse, open and export of the photo.
+    @Test("out-of-range sidecar dab positions and radii rasterize without trapping")
+    func extremeGeometryDoesNotTrap() throws {
+        #expect(BrushDabProfile.clampedPixelEdge(.nan, limit: 64) == 0)
+        #expect(BrushDabProfile.clampedPixelEdge(-.infinity, limit: 64) == 0)
+        #expect(BrushDabProfile.clampedPixelEdge(.infinity, limit: 64) == 64)
+        #expect(BrushDabProfile.clampedPixelEdge(1e19, limit: 64) == 64)
+        #expect(BrushDabProfile.clampedPixelEdge(12.0, limit: 64) == 12)
+        let size = MTLSize(width: 64, height: 64, depth: 1)
+        #expect(MetalEditPipeline.brushRadiusPixels(normalized: 1e300, size: size) == 0)
+
+        guard let pipeline = makePipeline() else { return }
+        let normal = BrushStroke(dabs: [BrushDab(x: 0.5, y: 0.5, flow: 1.0, hardness: 1.0)],
+                                 radius: 0.15, density: 1.0, erase: false)
+        let farDabs = BrushStroke(dabs: [
+            BrushDab(x: 1e19, y: 0.5, flow: 1.0, hardness: 0.0),
+            BrushDab(x: -1e19, y: -1e308, flow: 1.0, hardness: 0.0),
+            BrushDab(x: 1e308, y: 1e308, flow: 1.0, hardness: 1.0),
+        ], radius: 0.15, density: 1.0, erase: false)
+        let hugeRadius = BrushStroke(dabs: [BrushDab(x: 0.5, y: 0.5, flow: 1.0, hardness: 0.0)],
+                                     radius: 1e16, density: 1.0, erase: true)
+        let infiniteRadius = BrushStroke(dabs: [BrushDab(x: 0.5, y: 0.5, flow: 1.0, hardness: 0.5)],
+                                         radius: 1e300, density: 1.0, erase: false)
+        let geometry = BrushMaskGeometry(strokes: [normal, farDabs, hugeRadius, infiniteRadius])
+        let tex = try #require(pipeline.rebuildBrushAlpha([geometry], size: size))
+        let px = readSlice(tex, slice: 0)
+        // The 1e16 erase stroke covers the whole slice; the point is that nothing trapped and
+        // the result is finite coverage.
+        #expect(px.allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 1 })
+
+        // Live stamping shares the per-dab encoder and must survive the same input.
+        _ = pipeline.stampBrushStroke(farDabs, layer: 0)
+        pipeline.waitForCommittedGPUWork()
+    }
+
     @Test("each brush mask rasterizes into its own independent array slice")
     func multipleMasksIndependentSlices() throws {
         guard let pipeline = makePipeline() else { return }

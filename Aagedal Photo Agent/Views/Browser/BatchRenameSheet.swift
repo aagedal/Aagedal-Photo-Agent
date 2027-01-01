@@ -633,7 +633,7 @@ struct BatchRenameSheet: View {
             }
 
             List {
-                ForEach($editableSession.editor.components) { $component in
+                ForEach($editableSession.editor.components.identifiedElements(), id: \.wrappedValue.id) { $component in
                     componentRow(component: $component)
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)

@@ -192,6 +192,7 @@
 		C76000000000000000000012 /* FFmpegWhisperOutputReaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C76000000000000000000011 /* FFmpegWhisperOutputReaderTests.swift */; };
 		C76000000000000000000022 /* MCPIPTCPatchPreparationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C76000000000000000000021 /* MCPIPTCPatchPreparationTests.swift */; };
 		C76000000000000000000032 /* MetadataValidation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C76000000000000000000031 /* MetadataValidation.swift */; };
+		C76000000000000000000052 /* BoundedRegularExpression.swift in Sources */ = {isa = PBXBuildFile; fileRef = C76000000000000000000051 /* BoundedRegularExpression.swift */; };
 		C76000000000000000000042 /* MetadataRequirements.swift in Sources */ = {isa = PBXBuildFile; fileRef = C76000000000000000000041 /* MetadataRequirements.swift */; };
 		C77000000000000000000002 /* MCPIPTCPatchPlanStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C77000000000000000000001 /* MCPIPTCPatchPlanStore.swift */; };
 		C77000000000000000000102 /* MCPIPTCPatchPlanStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C77000000000000000000101 /* MCPIPTCPatchPlanStoreTests.swift */; };
@@ -538,6 +539,7 @@
 		C76000000000000000000011 /* FFmpegWhisperOutputReaderTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FFmpegWhisperOutputReaderTests.swift; sourceTree = "<group>"; };
 		C76000000000000000000021 /* MCPIPTCPatchPreparationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MCPIPTCPatchPreparationTests.swift; sourceTree = "<group>"; };
 		C76000000000000000000031 /* MetadataValidation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MetadataValidation.swift; path = "Aagedal Photo Agent/Models/MetadataValidation.swift"; sourceTree = SOURCE_ROOT; };
+		C76000000000000000000051 /* BoundedRegularExpression.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BoundedRegularExpression.swift; path = "Aagedal Photo Agent/Utilities/BoundedRegularExpression.swift"; sourceTree = SOURCE_ROOT; };
 		C76000000000000000000041 /* MetadataRequirements.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MetadataRequirements.swift; path = "Aagedal Photo Agent/Models/MetadataRequirements.swift"; sourceTree = SOURCE_ROOT; };
 		C77000000000000000000001 /* MCPIPTCPatchPlanStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MCPIPTCPatchPlanStore.swift; path = "Aagedal Photo Agent/Services/Automation/MCPIPTCPatchPlanStore.swift"; sourceTree = SOURCE_ROOT; };
 		C77000000000000000000101 /* MCPIPTCPatchPlanStoreTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MCPIPTCPatchPlanStoreTests.swift; sourceTree = "<group>"; };
@@ -1058,6 +1060,7 @@
 				C7900000000000000000011 /* MCPIPTCPatchPlanPersistence.swift */,
 				C76000000000000000000041 /* MetadataRequirements.swift */,
 				C76000000000000000000031 /* MetadataValidation.swift */,
+				C76000000000000000000051 /* BoundedRegularExpression.swift */,
 				D242B1B673325FF76F5319C3 /* Aagedal Photo Agent/Models/EditorialJSONSchema.swift */,
 				494B37051D772365BB0908B9 /* Aagedal Photo Agent/Models/ISO3166Country.swift */,
 				2A9B81B5CFF1529FFA8FC2C1 /* Aagedal Photo Agent/Models/IPTCMetadataVerification.swift */,
@@ -1586,6 +1589,7 @@
 				C7900000000000000000012 /* MCPIPTCPatchPlanPersistence.swift in Sources */,
 				C76000000000000000000042 /* MetadataRequirements.swift in Sources */,
 				C76000000000000000000032 /* MetadataValidation.swift in Sources */,
+				C76000000000000000000052 /* BoundedRegularExpression.swift in Sources */,
 				31B9081D449A9F0EEE29CEC7 /* Aagedal Photo Agent/Models/EditorialJSONSchema.swift in Sources */,
 				3C01ADAD5FE443AEA4BB439A /* Aagedal Photo Agent/Models/ISO3166Country.swift in Sources */,
 				AB96DD502657CA81F3D05475 /* Aagedal Photo Agent/Models/IPTCMetadataVerification.swift in Sources */,

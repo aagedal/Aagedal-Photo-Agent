@@ -677,7 +677,9 @@ private struct TeamEditorView: View {
                     .foregroundStyle(.secondary)
 
                     LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach($roster) { $player in
+                        // Identity-keyed: a team switch or row removal mid-edit must not commit
+                        // a pending field value through a stale index (crash in 3.0.0 build 756).
+                        ForEach($roster.identifiedElements(), id: \.wrappedValue.id) { $player in
                             rosterRow(player: $player, peopleByID: peopleByID)
                         }
                     }
@@ -727,7 +729,7 @@ private struct TeamEditorView: View {
             }
 
             Section {
-                ForEach($staff) { $member in
+                ForEach($staff.identifiedElements(), id: \.wrappedValue.id) { $member in
                     staffRow(member: $member)
                 }
                 Button {
@@ -1068,8 +1070,23 @@ private struct TeamEditorView: View {
 
     private func switchToTeam(_ nextTeam: Team) {
         saveTask?.cancel()
+        commitActiveTextEdit()
         flushSaveIfDirty()
         loadFields(from: nextTeam)
+    }
+
+    /// A number field (`value:format:`) only writes its value when editing ends, and AppKit ends
+    /// it *after* the list click that switched teams. Ending it here commits the pending value
+    /// into the team being left, while its rows are still loaded, so the flush below saves it.
+    /// Only a field editor is resigned: the team list itself keeps focus for arrow-key browsing.
+    private func commitActiveTextEdit() {
+        guard let window = NSApp.keyWindow,
+              let fieldEditor = window.firstResponder as? NSTextView,
+              fieldEditor.isFieldEditor
+        else { return }
+        window.makeFirstResponder(nil)
+        // The commit's onChange(of:) hasn't run yet, so recompute dirtiness for the flush.
+        isDirty = currentSnapshot() != baselineSnapshot
     }
 
     private func applyExternalRefresh(_ updatedTeam: Team) {

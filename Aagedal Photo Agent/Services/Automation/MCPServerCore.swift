@@ -554,6 +554,17 @@ nonisolated struct MCPAuthorizationStore: Sendable {
         }
         let candidate = URL(fileURLWithPath: path).standardizedFileURL
         guard candidate.isFileURL else { throw MCPAuthorizationError.notFileURL }
+        // Decide "outside every root" lexically before touching the filesystem. Checking existence
+        // first made `unavailable` vs `outside_authorized_roots` an existence oracle for any
+        // absolute path on disk, readable by an MCP client through inspect_path_authorization.
+        guard configuration.roots.contains(where: { root in
+            Self.isLexicallyContained(
+                candidate,
+                in: URL(fileURLWithPath: root.canonicalPath, isDirectory: true).standardizedFileURL
+            )
+        }) else {
+            throw MCPAuthorizationError.outsideAuthorizedRoots
+        }
         guard FileManager.default.fileExists(atPath: candidate.path) else { throw MCPAuthorizationError.unavailable }
 
         var sawChangedRoot = false
