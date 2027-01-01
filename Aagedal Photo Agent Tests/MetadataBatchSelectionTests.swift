@@ -1958,3 +1958,101 @@ extension MetadataBatchSelectionTests {
         #expect(model.canForceEmbedC2PAMetadata(knownC2PAURLs: [url]))
     }
 }
+
+// MARK: - Picking one of a mixed field's values
+
+extension MetadataBatchSelectionTests {
+    private func pickFixture(in folder: URL) async throws -> [URL] {
+        let urls = [try makeJPEG(in: folder, name: "a.jpg"), try makeJPEG(in: folder, name: "b.jpg"),
+                    try makeJPEG(in: folder, name: "c.jpg"), try makeJPEG(in: folder, name: "d.jpg")]
+        let captions: [String?] = ["Oslo", "Bergen", "Oslo", nil]
+        for (url, caption) in zip(urls, captions) {
+            try await write(IPTCMetadata(description: caption, credit: "Desk"), to: url)
+        }
+        return urls
+    }
+
+    private func loadedPickBatch(_ urls: [URL], in folder: URL) async throws -> MetadataViewModel {
+        let model = MetadataViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        model.loadMetadata(for: urls.map { ImageFile(url: $0) }, folderURL: folder)
+        try await waitForBatchLoad(model)
+        try #require(model.selectedCount == urls.count)
+        try #require(model.batchDifferingFields.contains("description"))
+        return model
+    }
+
+    @Test("a mixed field lists its distinct values, most common first, empty last")
+    func mixedFieldListsDistinctValues() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = try await loadedPickBatch(try await pickFixture(in: folder), in: folder)
+
+        #expect(model.canPickBatchValue(for: "description"))
+        #expect(model.batchValueChoices(for: "description") == [
+            BatchFieldValueChoice(value: "Oslo", count: 2),
+            BatchFieldValueChoice(value: "Bergen", count: 1),
+            BatchFieldValueChoice(value: nil, count: 1),
+        ])
+        // Shared fields and list fields offer nothing to pick.
+        #expect(model.batchValueChoices(for: "credit").isEmpty)
+        #expect(!model.canPickBatchValue(for: "keywords"))
+        #expect(model.batchValueChoices(for: "keywords").isEmpty)
+    }
+
+    @Test("picking a value writes it to every selected photo")
+    func pickedValueIsWrittenToAll() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try await pickFixture(in: folder)
+        let model = try await loadedPickBatch(urls, in: folder)
+
+        #expect(model.applyBatchValueChoice("Bergen", for: "description"))
+        #expect(model.editingMetadata.description == "Bergen")
+        model.writeMetadata()
+        try await waitForSave(model)
+
+        for url in urls {
+            let read = try await SwiftExifReadService().readFullMetadata(url: url)
+            #expect(read.description == "Bergen")
+            #expect(read.credit == "Desk")
+        }
+    }
+
+    @Test("picking a value supersedes a pending template append")
+    func pickedValueSupersedesTemplateIntent() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try await pickFixture(in: folder)
+        let model = try await loadedPickBatch(urls, in: folder)
+
+        model.applyTemplateFields(["description": "(NTB)"], mode: .append)
+        #expect(model.batchTextIntent(for: "description") != nil)
+        model.applyBatchValueChoice("Oslo", for: "description")
+        #expect(model.batchTextIntent(for: "description") == nil)
+        model.writeMetadata()
+        try await waitForSave(model)
+
+        for url in urls {
+            #expect(try await SwiftExifReadService().readFullMetadata(url: url).description == "Oslo")
+        }
+    }
+
+    @Test("picking the empty choice clears the field on every selected photo")
+    func pickedEmptyChoiceClearsAll() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try await pickFixture(in: folder)
+        let model = try await loadedPickBatch(urls, in: folder)
+
+        #expect(model.applyBatchValueChoice(nil, for: "description"))
+        #expect(model.batchFieldMutations[.description] == .clear)
+        model.writeMetadata()
+        try await waitForSave(model)
+
+        for url in urls {
+            let read = try await SwiftExifReadService().readFullMetadata(url: url)
+            #expect(read.description == nil)
+            #expect(read.credit == "Desk")
+        }
+    }
+}

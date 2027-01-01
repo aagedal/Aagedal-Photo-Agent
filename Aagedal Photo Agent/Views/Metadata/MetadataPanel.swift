@@ -155,6 +155,16 @@ private extension EnvironmentValues {
     @Entry var metadataEditorCurrentLoadID: MetadataEditorCurrentLoadIDReader? = nil
     @Entry var metadataProgrammaticFocusRequest: MetadataProgrammaticFocusRequest? = nil
     @Entry var metadataVariableProvenanceBridge: MetadataVariableProvenanceBridge? = nil
+    @Entry var metadataBatchValuePicker: MetadataBatchValuePicker? = nil
+}
+
+/// Lets a field's "Multiple" badge list the selection's distinct values and apply one to every
+/// selected photo. Only present in the batch editor.
+struct MetadataBatchValuePicker {
+    /// Whether `fieldKey` is a field whose values can be listed and picked (cheap; no scan).
+    let supports: (String) -> Bool
+    let choices: (String) -> [BatchFieldValueChoice]
+    let apply: (String, String?) -> Void
 }
 
 struct MetadataPanel: View {
@@ -2196,6 +2206,15 @@ struct MetadataPanel: View {
                 viewModel.detachProvenanceSpan(id: spanID, in: fieldKey)
             }
         ))
+        .environment(\.metadataBatchValuePicker, viewModel.isBatchEdit ? MetadataBatchValuePicker(
+            supports: { fieldKey in viewModel.canPickBatchValue(for: fieldKey) },
+            choices: { fieldKey in viewModel.batchValueChoices(for: fieldKey) },
+            apply: { fieldKey, value in
+                flushBufferedFields()
+                guard viewModel.applyBatchValueChoice(value, for: fieldKey) else { return }
+                commitEdits()
+            }
+        ) : nil)
         .environment(\.metadataEditorSelection, viewModel.selectedURLs)
         .environment(\.metadataEditorBufferLoadID, viewModel.editorBufferLoadID)
         .environment(\.metadataEditorCurrentLoadID, MetadataEditorCurrentLoadIDReader(viewModel: viewModel))
@@ -2729,7 +2748,7 @@ struct MetadataPanel: View {
                         .foregroundStyle(.secondary)
                     DifferenceIndicator(differs: viewModel.fieldDiffers(\.description), fieldName: String(localized: "Description"))
                     if viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("description") {
-                        MultipleValuesIndicator()
+                        MultipleValuesIndicator(fieldKey: "description")
                     }
                     Spacer()
                     if DescriptionAssistantAvailability.isAvailable {
@@ -2998,7 +3017,7 @@ struct MetadataPanel: View {
                         .foregroundStyle(.secondary)
                     DifferenceIndicator(differs: viewModel.fieldDiffers(\.extendedDescription), fieldName: String(localized: "Extended Description"))
                     if viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("extendedDescription") {
-                        MultipleValuesIndicator()
+                        MultipleValuesIndicator(fieldKey: "extendedDescription")
                     }
                 }
             }
@@ -3089,7 +3108,7 @@ struct MetadataPanel: View {
                         .foregroundStyle(.secondary)
                     DifferenceIndicator(differs: viewModel.fieldDiffers(\.rightsUsageTerms), fieldName: String(localized: "Rights Usage Terms"))
                     if viewModel.isBatchEdit && viewModel.fieldHasMultipleValues("rightsUsageTerms") {
-                        MultipleValuesIndicator()
+                        MultipleValuesIndicator(fieldKey: "rightsUsageTerms")
                     }
                     Spacer()
                     Button {
@@ -5121,14 +5140,139 @@ struct DifferenceIndicator: View {
 }
 
 struct MultipleValuesIndicator: View {
+    @Environment(\.metadataBatchValuePicker) private var picker
+    /// Editor field key. When it names a pickable text field, clicking the badge lists the
+    /// selection's values and applies the chosen one to every selected photo.
+    var fieldKey: String? = nil
+    @State private var isShowingChoices = false
+
     var body: some View {
-        Text("Multiple")
+        if let picker, let fieldKey, picker.supports(fieldKey) {
+            Button {
+                isShowingChoices.toggle()
+            } label: {
+                HStack(spacing: 2) {
+                    Text("Multiple")
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 7, weight: .bold))
+                }
+                .modifier(MultipleValuesBadgeStyle())
+            }
+            .buttonStyle(.plain)
+            .help("Show the different values and apply one to all selected photos")
+            .accessibilityHint("Shows the different values and applies one to all selected photos")
+            .instantPopover(isPresented: $isShowingChoices, arrowEdge: .bottom) {
+                BatchValueChoicesPopover(
+                    choices: picker.choices(fieldKey),
+                    onPick: { value in
+                        isShowingChoices = false
+                        picker.apply(fieldKey, value)
+                    }
+                )
+            }
+        } else {
+            Text("Multiple")
+                .modifier(MultipleValuesBadgeStyle())
+                .help("Selected images have different values for this field")
+        }
+    }
+}
+
+private struct MultipleValuesBadgeStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
             .font(.caption2)
             .foregroundStyle(.white)
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
             .background(.secondary, in: Capsule())
-            .help("Selected images have different values for this field")
+    }
+}
+
+/// The distinct values of a mixed field across the batch selection; picking one puts it in the
+/// editor for every selected photo.
+private struct BatchValueChoicesPopover: View {
+    let choices: [BatchFieldValueChoice]
+    let onPick: (String?) -> Void
+
+    private var photoCount: Int { choices.reduce(0) { $0 + $1.count } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Values in the selection")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(choices) { choice in
+                        BatchValueChoiceRow(choice: choice) { onPick(choice.value) }
+                    }
+                }
+            }
+            .frame(maxHeight: 320)
+            .fixedSize(horizontal: false, vertical: true)
+
+            Divider()
+
+            Text("Click a value to use it on all \(photoCount) selected photos.")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        // Fixed width: the popover sizes from the ideal size, where wrapping text under a
+        // min/max frame would report a one-line height and clip.
+        .frame(width: 300, alignment: .leading)
+    }
+}
+
+private struct BatchValueChoiceRow: View {
+    let choice: BatchFieldValueChoice
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Group {
+                    if let value = choice.value {
+                        Text(value)
+                            .foregroundStyle(.primary)
+                    } else {
+                        Text("No value (clear on all)")
+                            .italic()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.callout)
+                .lineLimit(3)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+
+                Text(choice.count == 1
+                     ? String(localized: "1 photo")
+                     : String(localized: "\(choice.count) photos"))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(.quaternary, in: Capsule())
+                    .fixedSize()
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .background(
+                isHovered ? Color.accentColor.opacity(0.15) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 5)
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(choice.value ?? String(localized: "Clears this field on every selected photo"))
     }
 }
 
@@ -5174,7 +5318,7 @@ struct EditableTextField: View {
                     .foregroundStyle(.secondary)
                 DifferenceIndicator(differs: showsDifference, fieldName: label)
                 if hasMultipleValues {
-                    MultipleValuesIndicator()
+                    MultipleValuesIndicator(fieldKey: focusKey)
                 }
                 if !trackedSpans.isEmpty, let focusKey {
                     Button {
@@ -5692,7 +5836,7 @@ private struct EditorialDateCreatedEditor: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 DifferenceIndicator(differs: differs, fieldName: String(localized: "Date Created"))
-                if hasMultipleValues { MultipleValuesIndicator() }
+                if hasMultipleValues { MultipleValuesIndicator(fieldKey: "dateCreated") }
             }
             TextField("YYYY-MM-DD or ISO 8601 date/time", text: $draft)
                 .focused(focusedField, equals: MetadataFieldID.dateCreated.rawValue)

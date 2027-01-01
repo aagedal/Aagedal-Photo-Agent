@@ -1828,6 +1828,69 @@ final class MetadataViewModel {
         batchDifferingFields.contains(field)
     }
 
+    /// Whether a mixed field's values can be listed and one applied to the whole selection.
+    func canPickBatchValue(for key: String) -> Bool {
+        isBatchEdit && MetadataFieldID(rawValue: key) != nil && Self.batchPickableTextPath(for: key) != nil
+    }
+
+    /// The distinct values a mixed scalar text field holds across the batch selection, most
+    /// common first, with photos lacking a value as one trailing `nil` choice. Empty for fields
+    /// without a single-value text representation (lists, GPS, urgency, …).
+    func batchValueChoices(for key: String) -> [BatchFieldValueChoice] {
+        guard isBatchEdit, batchDifferingFields.contains(key),
+              let path = Self.batchPickableTextPath(for: key),
+              !batchMetadataByURL.isEmpty else { return [] }
+        var counts: [String: Int] = [:]
+        var emptyCount = 0
+        for metadata in batchMetadataByURL.values {
+            if let value = metadata[keyPath: path], !value.isEmpty {
+                counts[value, default: 0] += 1
+            } else {
+                emptyCount += 1
+            }
+        }
+        let ranked: [(value: String, count: Int)] = counts
+            .map { (value: $0.key, count: $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.value.localizedStandardCompare(rhs.value) == .orderedAscending
+            }
+        var choices: [BatchFieldValueChoice] = ranked.map { BatchFieldValueChoice(value: $0.value, count: $0.count) }
+        if emptyCount > 0 {
+            choices.append(BatchFieldValueChoice(value: nil, count: emptyCount))
+        }
+        return choices
+    }
+
+    /// Puts one of a mixed field's existing values in the batch editor so saving writes it to
+    /// every selected photo. `nil` (the photos without a value) records a clear for all of them:
+    /// an empty mixed field otherwise means "leave each photo as it is".
+    @discardableResult
+    func applyBatchValueChoice(_ value: String?, for key: String) -> Bool {
+        guard isBatchEdit,
+              let field = MetadataFieldID(rawValue: key),
+              let path = Self.batchPickableTextPath(for: key) else { return false }
+        if let value, !value.isEmpty {
+            editingMetadata[keyPath: path] = value
+            // The picked value supersedes any pending template intent for the field.
+            batchFieldMutations.removeValue(forKey: field)
+            batchTextIntentEditorValues.removeValue(forKey: field)
+            batchTextAppendTokens.removeValue(forKey: field)
+        } else {
+            editingMetadata[keyPath: path] = nil
+            setBatchTextIntent(.clear, for: field, editorValue: nil)
+        }
+        hasChanges = true
+        return true
+    }
+
+    /// Scalar text fields whose mixed values can be listed and picked from. `source` is written
+    /// as scalar text by batch saves but is not part of `MetadataEditorFieldPaths`.
+    private nonisolated static func batchPickableTextPath(for key: String) -> WritableKeyPath<IPTCMetadata, String?>? {
+        if key == MetadataFieldID.source.rawValue { return \.source }
+        return MetadataEditorFieldPaths.scalarText(for: key)
+    }
+
     func markChanged() {
         hasChanges = true
     }
@@ -7792,6 +7855,13 @@ final class MetadataViewModel {
 }
 
 /// Batch scalar text fields keyed by the editor's field name (the `batchPlaceholder` key).
+/// One distinct value of a mixed field across a batch selection (`nil` = no value).
+nonisolated struct BatchFieldValueChoice: Identifiable, Hashable, Sendable {
+    let value: String?
+    let count: Int
+    var id: String { value.map { "v:" + $0 } ?? "empty" }
+}
+
 nonisolated enum MetadataEditorFieldPaths {
     static func scalarText(for key: String) -> WritableKeyPath<IPTCMetadata, String?>? {
         switch key {
