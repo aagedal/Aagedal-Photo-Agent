@@ -73,6 +73,13 @@ nonisolated struct BatchRenameRecipeRenderer: Sendable {
                     missingValues: missingValues,
                     problems: [.invalidRegularExpression(stageIndex: stageIndex, pattern: pattern)]
                 )
+            case let .timedOut(pattern):
+                return BatchRenameEvaluation(
+                    disposition: .block,
+                    proposedFilename: nil,
+                    missingValues: missingValues,
+                    problems: [.regularExpressionTimedOut(stageIndex: stageIndex, pattern: pattern)]
+                )
             }
         }
 
@@ -179,6 +186,7 @@ nonisolated struct BatchRenameRecipeRenderer: Sendable {
     private enum SubstitutionResult {
         case success(String)
         case failure(pattern: String)
+        case timedOut(pattern: String)
     }
 
     private func applying(_ substitution: BatchRenameSubstitution, to input: String) -> SubstitutionResult {
@@ -201,13 +209,11 @@ nonisolated struct BatchRenameRecipeRenderer: Sendable {
             guard let expression = try? NSRegularExpression(pattern: pattern, options: options) else {
                 return .failure(pattern: pattern)
             }
-            let range = NSRange(input.startIndex..<input.endIndex, in: input)
-            return .success(expression.stringByReplacingMatches(
-                in: input,
-                options: [],
-                range: range,
-                withTemplate: replacement
-            ))
+            // Recipes can be imported, and the preview renders every file on the main actor.
+            switch BoundedRegularExpression.replacingMatches(expression, in: input, template: replacement) {
+            case let .completed(output): return .success(output)
+            case .timedOut: return .timedOut(pattern: pattern)
+            }
         }
     }
 

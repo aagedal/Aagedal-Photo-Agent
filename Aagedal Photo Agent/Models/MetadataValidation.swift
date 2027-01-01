@@ -343,7 +343,22 @@ nonisolated struct MetadataValidationEngine: Sendable {
                 return makeIssue(rule, field: field, imageURL: imageURL, message: defaultMessage, detail: detail)
             }
             let range = NSRange(value.startIndex..<value.endIndex, in: value)
-            guard regex.firstMatch(in: value, range: range)?.range == range else {
+            let match: NSTextCheckingResult?
+            switch BoundedRegularExpression.firstMatch(regex, in: value, range: range) {
+            case let .completed(result):
+                match = result
+            case .timedOut:
+                // Fail closed, like an invalid expression: the value is unverified, and a
+                // catastrophic pattern must not freeze readiness checks on the main actor.
+                return makeIssue(
+                    rule,
+                    field: field,
+                    imageURL: imageURL,
+                    message: String(localized: "\(field.displayName) could not be validated."),
+                    detail: String(localized: "The validation expression in rule \(rule.id) took too long to evaluate.")
+                )
+            }
+            guard match?.range == range else {
                 return makeIssue(
                     rule,
                     field: field,

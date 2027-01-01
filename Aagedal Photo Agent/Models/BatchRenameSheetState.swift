@@ -265,6 +265,8 @@ nonisolated struct BatchRenamePreviewRow: Identifiable, Equatable, Sendable {
             return String(localized: "Missing \(tokenName(token)) (\(resolutionName(resolution)))")
         case .recipeProblem(.invalidRegularExpression(_, let pattern)):
             return String(localized: "Invalid regular expression: \(pattern)")
+        case .recipeProblem(.regularExpressionTimedOut(_, let pattern)):
+            return String(localized: "Regular expression took too long to evaluate: \(pattern)")
         case .invalidFilename(let reason):
             switch reason {
             case .empty: return String(localized: "Filename is empty")

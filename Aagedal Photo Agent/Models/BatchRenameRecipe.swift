@@ -329,6 +329,8 @@ nonisolated struct BatchRenameEvaluation: Codable, Equatable, Sendable {
 
     enum Problem: Codable, Equatable, Sendable {
         case invalidRegularExpression(stageIndex: Int, pattern: String)
+        /// The pattern backtracked past `BoundedRegularExpression`'s budget on this filename.
+        case regularExpressionTimedOut(stageIndex: Int, pattern: String)
     }
 
     let disposition: Disposition
