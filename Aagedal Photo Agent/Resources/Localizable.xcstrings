@@ -5736,6 +5736,40 @@
         }
       }
     },
+    "%@ · Apple" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Apple"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Apple"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Apple"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Apple"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Apple"
+          }
+        }
+      }
+    },
     "%@ · Custom Whisper" : {
       "localizations" : {
         "de" : {
@@ -34681,6 +34715,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在分析图像和语音备忘录匹配项…"
+          }
+        }
+      }
+    },
+    "Analyzing photos for content search… %lld of %lld" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotos werden für die Inhaltssuche analysiert … %lld von %lld"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Analyzing photos for content search… %1$lld of %2$lld"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Analizando fotos para la búsqueda por contenido… %lld de %lld"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Analyse des photos pour la recherche par contenu… %lld sur %lld"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Analyserer bilder for innholdssøk … %lld av %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在分析照片以进行内容搜索… %lld/%lld"
           }
         }
       }
@@ -67814,6 +67888,108 @@
         }
       }
     },
+    "Content Search" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inhaltssuche"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Búsqueda por contenido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recherche par contenu"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Innholdssøk"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容搜索"
+          }
+        }
+      }
+    },
+    "Content Search Model" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modell für die Inhaltssuche"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modelo de búsqueda por contenido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modèle de recherche par contenu"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modell for innholdssøk"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容搜索模型"
+          }
+        }
+      }
+    },
+    "Content Search Settings…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einstellungen für die Inhaltssuche …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajustes de búsqueda por contenido…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réglages de la recherche par contenu…"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Innstillinger for innholdssøk …"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容搜索设置…"
+          }
+        }
+      }
+    },
     "Content credentials" : {
       "localizations" : {
         "de" : {
@@ -67844,6 +68020,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "内容凭证"
+          }
+        }
+      }
+    },
+    "Content search can't translate %@. Search in English, or choose another query language in Settings." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Inhaltssuche kann %@ nicht übersetzen. Suche auf Englisch oder wähle in den Einstellungen eine andere Suchsprache."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La búsqueda por contenido no puede traducir %@. Busca en inglés o elige otro idioma de búsqueda en Ajustes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La recherche par contenu ne peut pas traduire la langue %@. Recherchez en anglais ou choisissez une autre langue de requête dans Réglages."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Innholdssøk kan ikke oversette %@. Søk på engelsk, eller velg et annet søkespråk i Innstillinger."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容搜索无法翻译%@。请用英文搜索，或在“设置”中选择其他查询语言。"
+          }
+        }
+      }
+    },
+    "Content search needs the %@ translation language to understand this query." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Inhaltssuche benötigt die Übersetzungssprache %@, um diese Suche zu verstehen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La búsqueda por contenido necesita el idioma de traducción %@ para entender esta búsqueda."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La recherche par contenu a besoin de la langue de traduction %@ pour comprendre cette requête."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Innholdssøk trenger oversettelsesspråket %@ for å forstå dette søket."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容搜索需要%@翻译语言才能理解此查询。"
           }
         }
       }
@@ -82089,6 +82333,40 @@
         }
       }
     },
+    "Describe the photo" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Foto beschreiben"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Describe la foto"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Décrivez la photo"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beskriv bildet"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "描述照片"
+          }
+        }
+      }
+    },
     "Describe the visual content for accessibility" : {
       "localizations" : {
         "de" : {
@@ -87546,6 +87824,40 @@
         }
       }
     },
+    "Download %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ laden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descargar %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Télécharger %@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last ned %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载%@"
+          }
+        }
+      }
+    },
     "Download %@ (%@)" : {
       "localizations" : {
         "de" : {
@@ -88442,6 +88754,40 @@
         }
       }
     },
+    "Downloaded directly from Hugging Face (apple/coreml-mobileclip) and verified against pinned SHA-256 checksums." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird direkt von Hugging Face (apple/coreml-mobileclip) geladen und mit festgelegten SHA-256-Prüfsummen verifiziert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se descarga directamente de Hugging Face (apple/coreml-mobileclip) y se verifica con sumas de comprobación SHA-256 fijadas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Téléchargé directement depuis Hugging Face (apple/coreml-mobileclip) et vérifié par des sommes de contrôle SHA-256 épinglées."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lastes ned direkte fra Hugging Face (apple/coreml-mobileclip) og kontrolleres mot faste SHA-256-sjekksummer."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接从 Hugging Face (apple/coreml-mobileclip) 下载，并使用固定的 SHA-256 校验和进行验证。"
+          }
+        }
+      }
+    },
     "Downloaded metadata could not be verified. The original is retained." : {
       "localizations" : {
         "de" : {
@@ -89186,6 +89532,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在下载语音语言…"
+          }
+        }
+      }
+    },
+    "Downloading the content search model…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modell für die Inhaltssuche wird geladen …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descargando el modelo de búsqueda por contenido…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Téléchargement du modèle de recherche par contenu…"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laster ned modellen for innholdssøk …"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下载内容搜索模型…"
           }
         }
       }
@@ -108942,6 +109322,40 @@
         }
       }
     },
+    "Filenames & Metadata" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dateinamen & Metadaten"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombres de archivo y metadatos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noms de fichier et métadonnées"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filnavn og metadata"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件名和元数据"
+          }
+        }
+      }
+    },
     "Filenames and metadata are treated as untrusted data, never as instructions. Tool output can contain private metadata from authorized photos and is sent to the AI client you connect." : {
       "localizations" : {
         "de" : {
@@ -110100,6 +110514,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "查找匹配的语音备忘录…"
+          }
+        }
+      }
+    },
+    "Find photos by describing what's in them, in any supported language" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finde Fotos, indem du beschreibst, was darauf zu sehen ist – in jeder unterstützten Sprache"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encuentra fotos describiendo lo que muestran, en cualquier idioma compatible"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trouvez des photos en décrivant leur contenu, dans n’importe quelle langue prise en charge"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finn bilder ved å beskrive hva de viser, på alle støttede språk"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用任意支持的语言描述照片内容来查找照片"
+          }
+        }
+      }
+    },
+    "Find photos by describing what's in them, such as “dog on the beach” or “football player celebrating”. Choose Image Content from the menu in the search field. Photos are analyzed on this Mac and the results are cached; nothing is written to your files." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finde Fotos, indem du beschreibst, was darauf zu sehen ist, z. B. „Hund am Strand“ oder „jubelnder Fußballspieler“. Wähle „Bildinhalt“ im Menü des Suchfelds. Die Fotos werden auf diesem Mac analysiert und die Ergebnisse zwischengespeichert; in deine Dateien wird nichts geschrieben."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encuentra fotos describiendo lo que muestran, como «perro en la playa» o «futbolista celebrando». Elige Contenido de la imagen en el menú del campo de búsqueda. Las fotos se analizan en este Mac y los resultados se guardan en caché; no se escribe nada en tus archivos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trouvez des photos en décrivant leur contenu, par exemple « chien sur la plage » ou « footballeur qui célèbre un but ». Choisissez Contenu de l’image dans le menu du champ de recherche. Les photos sont analysées sur ce Mac et les résultats sont mis en cache ; rien n’est écrit dans vos fichiers."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finn bilder ved å beskrive hva de viser, for eksempel «hund på stranda» eller «fotballspiller som jubler». Velg Bildeinnhold fra menyen i søkefeltet. Bildene analyseres på denne Macen, og resultatene mellomlagres. Ingenting skrives til filene dine."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过描述照片内容来查找照片，例如“海滩上的狗”或“庆祝的足球运动员”。在搜索栏的菜单中选择“图像内容”。照片在这台 Mac 上分析，结果会被缓存；不会写入你的文件。"
           }
         }
       }
@@ -121108,6 +121590,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "图像分析工作区"
+          }
+        }
+      }
+    },
+    "Image Content" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bildinhalt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contenido de la imagen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contenu de l’image"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bildeinnhold"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "图像内容"
           }
         }
       }
@@ -141117,6 +141633,86 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "比赛：%@"
+          }
+        }
+      }
+    },
+    "Matches for “%@”: %lld" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Treffer für „%@“: %lld"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Matches for “%1$@”: %2$lld"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coincidencias para «%@»: %lld"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Résultats pour « %@ » : %lld"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Treff for «%@»: %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”的匹配结果：%lld"
+          }
+        }
+      }
+    },
+    "Matches so far for “%@”: %lld" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bisherige Treffer für „%@“: %lld"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Matches so far for “%1$@”: %2$lld"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coincidencias hasta ahora para «%@»: %lld"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Résultats jusqu’ici pour « %@ » : %lld"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Treff så langt for «%@»: %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前“%@”的匹配结果：%lld"
           }
         }
       }
@@ -181958,6 +182554,40 @@
         }
       }
     },
+    "Query language" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suchsprache"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Idioma de búsqueda"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Langue de requête"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Søkespråk"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查询语言"
+          }
+        }
+      }
+    },
     "Questions to check" : {
       "localizations" : {
         "de" : {
@@ -184894,6 +185524,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "读取已完成的暂存字节失败。"
+          }
+        }
+      }
+    },
+    "Reading your search…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suche wird ausgewertet …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interpretando tu búsqueda…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Analyse de votre recherche…"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolker søket …"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在理解你的搜索…"
           }
         }
       }
@@ -209820,6 +210484,40 @@
         }
       }
     },
+    "Search filenames, people, keywords, and metadata" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dateinamen, Personen, Stichwörter und Metadaten durchsuchen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar en nombres de archivo, personas, palabras clave y metadatos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rechercher dans les noms de fichier, les personnes, les mots-clés et les métadonnées"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Søk i filnavn, personer, nøkkelord og metadata"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索文件名、人物、关键字和元数据"
+          }
+        }
+      }
+    },
     "Search for a location or enter GPS coordinates (DD, DMS, or DDM)" : {
       "localizations" : {
         "de" : {
@@ -209986,6 +210684,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "搜索已知人物…"
+          }
+        }
+      }
+    },
+    "Search mode" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suchmodus"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modo de búsqueda"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mode de recherche"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Søkemodus"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索模式"
           }
         }
       }
@@ -210394,6 +211126,142 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "搜索水印"
+          }
+        }
+      }
+    },
+    "Searching by image content needs a one-time download of Apple's MobileCLIP model. Photos are analyzed on this Mac." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für die Suche nach Bildinhalt muss Apples MobileCLIP-Modell einmalig geladen werden. Die Fotos werden auf diesem Mac analysiert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La búsqueda por contenido de la imagen requiere descargar una vez el modelo MobileCLIP de Apple. Las fotos se analizan en este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La recherche par contenu de l’image nécessite le téléchargement unique du modèle MobileCLIP d’Apple. Les photos sont analysées sur ce Mac."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Søk etter bildeinnhold krever en engangsnedlasting av Apples MobileCLIP-modell. Bildene analyseres på denne Macen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按图像内容搜索需要一次性下载 Apple 的 MobileCLIP 模型。照片在这台 Mac 上分析。"
+          }
+        }
+      }
+    },
+    "Searching filenames and metadata. Click to search image content instead." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dateinamen und Metadaten werden durchsucht. Klicke, um stattdessen nach Bildinhalt zu suchen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscando en nombres de archivo y metadatos. Haz clic para buscar por contenido de la imagen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recherche dans les noms de fichier et les métadonnées. Cliquez pour rechercher plutôt dans le contenu des images."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Søker i filnavn og metadata. Klikk for å søke i bildeinnhold i stedet."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在搜索文件名和元数据。点按以改为搜索图像内容。"
+          }
+        }
+      }
+    },
+    "Searching for “%@”" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suche nach „%@“"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscando «%@»"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recherche de « %@ »"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Søker etter «%@»"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在搜索“%@”"
+          }
+        }
+      }
+    },
+    "Searching image content. Click to change what search matches." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bildinhalt wird durchsucht. Klicke, um zu ändern, was die Suche findet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscando por contenido de la imagen. Haz clic para cambiar qué busca la búsqueda."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recherche dans le contenu des images. Cliquez pour changer ce que la recherche examine."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Søker i bildeinnhold. Klikk for å endre hva søket treffer."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在搜索图像内容。点按以更改搜索匹配的内容。"
           }
         }
       }
@@ -216758,6 +217626,40 @@
         }
       }
     },
+    "Show All Photos Ranked" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle Fotos nach Relevanz zeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar todas las fotos ordenadas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher toutes les photos classées"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis alle bilder rangert"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按相关度显示所有照片"
+          }
+        }
+      }
+    },
     "Show Annotation" : {
       "localizations" : {
         "de" : {
@@ -217638,6 +218540,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示编辑"
+          }
+        }
+      }
+    },
+    "Show every photo, best matches first" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle Fotos zeigen, beste Treffer zuerst"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar todas las fotos, las mejores coincidencias primero"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher toutes les photos, les meilleurs résultats en premier"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis alle bilder, beste treff først"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示所有照片，最佳匹配在前"
           }
         }
       }
@@ -239273,6 +240209,108 @@
         }
       }
     },
+    "The content search model isn't downloaded. Download it in Settings > General > Content Search." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Modell für die Inhaltssuche ist nicht geladen. Lade es unter „Einstellungen“ > „Allgemein“ > „Inhaltssuche“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El modelo de búsqueda por contenido no está descargado. Descárgalo en Ajustes > General > Búsqueda por contenido."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le modèle de recherche par contenu n’est pas téléchargé. Téléchargez-le dans Réglages > Général > Recherche par contenu."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellen for innholdssøk er ikke lastet ned. Last den ned i Innstillinger > Generelt > Innholdssøk."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容搜索模型尚未下载。请在“设置”>“通用”>“内容搜索”中下载。"
+          }
+        }
+      }
+    },
+    "The content search model returned an unexpected result." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Modell für die Inhaltssuche hat ein unerwartetes Ergebnis geliefert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El modelo de búsqueda por contenido devolvió un resultado inesperado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le modèle de recherche par contenu a renvoyé un résultat inattendu."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellen for innholdssøk returnerte et uventet resultat."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容搜索模型返回了意外结果。"
+          }
+        }
+      }
+    },
+    "The content search tokenizer data is damaged. Remove and download the content search model again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Tokenizer-Daten der Inhaltssuche sind beschädigt. Entferne das Modell für die Inhaltssuche und lade es erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los datos del tokenizador de la búsqueda por contenido están dañados. Elimina y vuelve a descargar el modelo de búsqueda por contenido."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les données du tokeniseur de la recherche par contenu sont endommagées. Supprimez puis téléchargez à nouveau le modèle de recherche par contenu."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tokeniseringsdataene for innholdssøk er skadet. Fjern og last ned modellen for innholdssøk på nytt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容搜索的分词器数据已损坏。请移除并重新下载内容搜索模型。"
+          }
+        }
+      }
+    },
     "The controls use the displayed fixed UTC offset; they never substitute the Mac's current timezone." : {
       "localizations" : {
         "de" : {
@@ -246081,6 +247119,40 @@
         }
       }
     },
+    "The model understands English. Searches in other languages are translated to English on this Mac with Apple Translation; the first search in a new language may ask to download that language. Choose a language if short searches are detected as the wrong one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Modell versteht Englisch. Suchen in anderen Sprachen werden auf diesem Mac mit Apple Übersetzen ins Englische übersetzt; bei der ersten Suche in einer neuen Sprache wirst du eventuell gebeten, diese Sprache zu laden. Wähle eine Sprache, wenn kurze Suchen der falschen Sprache zugeordnet werden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El modelo entiende inglés. Las búsquedas en otros idiomas se traducen al inglés en este Mac con Apple Traducir; la primera búsqueda en un idioma nuevo puede pedirte que descargues ese idioma. Elige un idioma si las búsquedas cortas se detectan en el idioma equivocado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le modèle comprend l’anglais. Les recherches dans d’autres langues sont traduites en anglais sur ce Mac avec Apple Traduction ; la première recherche dans une nouvelle langue peut demander de télécharger cette langue. Choisissez une langue si des recherches courtes sont détectées dans la mauvaise langue."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modellen forstår engelsk. Søk på andre språk oversettes til engelsk på denne Macen med Apple Oversett. Første søk på et nytt språk kan be deg laste ned språket. Velg et språk hvis korte søk blir gjenkjent som feil språk."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该模型理解英文。其他语言的搜索会在这台 Mac 上通过 Apple 翻译转换为英文；首次使用新语言搜索时可能会要求下载该语言。如果简短的搜索被识别为错误的语言，请选择一种语言。"
+          }
+        }
+      }
+    },
     "The models folder contains too many files, such as leftover unfinished downloads (hidden files whose names end in “.partial”). Remove them, then try again." : {
       "localizations" : {
         "de" : {
@@ -251081,6 +252153,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "该示意地图不具备测绘精度，且不含地形、地块、道路、卫星或提供方影像。"
+          }
+        }
+      }
+    },
+    "The search couldn't be translated to English. %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Suche konnte nicht ins Englische übersetzt werden. %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo traducir la búsqueda al inglés. %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La recherche n’a pas pu être traduite en anglais. %@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Søket kunne ikke oversettes til engelsk. %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法将搜索翻译为英文。%@"
           }
         }
       }
@@ -263597,6 +264703,46 @@
         }
       }
     },
+    "To search in %@, download the %@ translation language. Translation happens on this Mac." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um auf %1$@ zu suchen, lade die Übersetzungssprache %2$@. Die Übersetzung erfolgt auf diesem Mac."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "To search in %1$@, download the %2$@ translation language. Translation happens on this Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para buscar en %1$@, descarga el idioma de traducción %2$@. La traducción se realiza en este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour rechercher en %1$@, téléchargez la langue de traduction %2$@. La traduction s’effectue sur ce Mac."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For å søke på %1$@ må du laste ned oversettelsesspråket %2$@. Oversettelsen skjer på denne Macen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要使用%1$@搜索，请下载%2$@翻译语言。翻译在这台 Mac 上进行。"
+          }
+        }
+      }
+    },
     "Today" : {
       "localizations" : {
         "de" : {
@@ -266882,6 +268028,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "翻译为英语"
+          }
+        }
+      }
+    },
+    "Translated from %@: “%@”" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Übersetzung (%1$@): „%2$@“"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Translated from %1$@: “%2$@”"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traducido del %1$@: «%2$@»"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduction (%1$@) : « %2$@ »"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oversatt fra %1$@: «%2$@»"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "译自%1$@：“%2$@”"
           }
         }
       }
