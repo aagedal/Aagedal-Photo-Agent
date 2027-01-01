@@ -55,7 +55,7 @@ struct CaptionVoiceMemoPlayerView: View {
         onVoiceMemoChange(imageURL.standardizedFileURL)
     }
 
-    var body: some View {
+    private var playerWithLifecycle: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
                 Label("Voice memo", systemImage: "waveform")
@@ -244,6 +244,11 @@ struct CaptionVoiceMemoPlayerView: View {
             Task { await transcriptModel.refreshPersistedDraftIfEmpty(for: finished.imageURL) }
         }
         .onChange(of: refreshID) { _, _ in notifyVoiceMemoChange() }
+    }
+
+    var body: some View {
+        // Split in two: as one modifier chain, this body exceeds Xcode 26's type-checker time limit.
+        playerWithLifecycle
         .fileImporter(
             isPresented: $isSelectingRecoveryMemo,
             allowedContentTypes: [UTType(filenameExtension: "wav") ?? .audio],
