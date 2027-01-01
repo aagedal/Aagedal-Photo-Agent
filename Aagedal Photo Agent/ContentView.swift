@@ -1611,7 +1611,7 @@ struct ContentView: View {
                 // `images.didSet` cascade.
                 if let url = metadataViewModel.selectedURLs.first,
                    metadataViewModel.selectedCount == 1,
-                   let index = browserViewModel.urlToImageIndex[url] {
+                   let index = browserViewModel.validImageIndex(for: url) {
                     let editingCameraRaw = metadataViewModel.editingMetadata.cameraRaw
                     if editingCameraRaw != browserViewModel.images[index].cameraRawSettings {
                         browserViewModel.updateImagesInPlace([url]) { image in
@@ -2989,8 +2989,10 @@ struct ContentView: View {
                 browserViewModel.selectedImageIDs = urls
             },
             onPhotosDeleted: { trashedURLs in
-                browserViewModel.images.removeAll { trashedURLs.contains($0.url) }
-                browserViewModel.selectedImageIDs.subtract(trashedURLs)
+                // Never mutate `images` directly: while a metadata load suppresses the images
+                // cascade, only `removeDeletedImages` rebuilds the URL index, so a bare removal
+                // leaves stale indices that trap `images[index]` readers.
+                browserViewModel.removeDeletedImages(trashedURLs)
             },
             onToggleExpanded: {
                 setMainViewMode(mainViewMode == .faceManagement ? .browser : .faceManagement)

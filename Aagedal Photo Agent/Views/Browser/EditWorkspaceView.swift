@@ -3820,7 +3820,7 @@ struct EditWorkspaceView: View {
         var orientationByURL: [URL: Int] = [:]
         let thumbnailService = browserViewModel.thumbnailService
         for url in editedURLs {
-            guard let index = browserViewModel.urlToImageIndex[url] else { continue }
+            guard let index = browserViewModel.validImageIndex(for: url) else { continue }
             let imageFile = browserViewModel.images[index]
             orientationByURL[url] = imageFile.exifOrientation
             guard let settings = imageFile.cameraRawSettings, !settings.isEmpty else { continue }
@@ -4025,7 +4025,7 @@ struct EditWorkspaceView: View {
         let preferredFirst = browserViewModel.visibleImages.first(where: { $0.isImageFile && !$0.isICloudDownloadPending })
             ?? browserViewModel.visibleImages.first
         let validAnchor = browserViewModel.lastClickedImageURL.flatMap {
-            browserViewModel.urlToImageIndex[$0] != nil ? $0 : nil
+            browserViewModel.validImageIndex(for: $0) != nil ? $0 : nil
         }
         guard let fallback = validAnchor ?? preferredFirst?.url else { return }
         browserViewModel.selectedImageIDs = [fallback]
@@ -4065,7 +4065,7 @@ struct EditWorkspaceView: View {
         }
         metadataViewModel.editingMetadata.cameraRaw?.hdrEditMode = 1
         // Propagate to ImageFile
-        if let index = browserViewModel.urlToImageIndex[url] {
+        if let index = browserViewModel.validImageIndex(for: url) {
             if browserViewModel.images[index].cameraRawSettings == nil {
                 browserViewModel.images[index].cameraRawSettings = CameraRawSettings()
             }
@@ -5218,7 +5218,7 @@ struct EditWorkspaceView: View {
             guard isDevelopComparisonActive,
                   developVersionComparisonTarget == nil,
                   selectedImageURL != targetURL,
-                  browserViewModel.urlToImageIndex[targetURL] != nil else { return }
+                  browserViewModel.validImageIndex(for: targetURL) != nil else { return }
             isSwitchingComparisonFocus = true
             browserViewModel.applySelection(ids: [targetURL], active: targetURL)
         }
@@ -5238,7 +5238,7 @@ struct EditWorkspaceView: View {
         developComparison.close()
         isSwitchingComparisonFocus = false
         if let restore {
-            let validIDs = restore.ids.filter { browserViewModel.urlToImageIndex[$0] != nil }
+            let validIDs = restore.ids.filter { browserViewModel.validImageIndex(for: $0) != nil }
             if validIDs.count > 1 {
                 let activeURL = focusedURL.flatMap { validIDs.contains($0) ? $0 : nil }
                     ?? selectedImageURL.flatMap { validIDs.contains($0) ? $0 : nil }
@@ -5640,7 +5640,7 @@ struct EditWorkspaceView: View {
                     // A write-time Content Credentials refusal reverts the buffer; keep the grid
                     // and preview in step with it (a no-op for an ordinary retained failure).
                     if let url = selectedImageURL,
-                       let index = browserViewModel.urlToImageIndex[url],
+                       let index = browserViewModel.validImageIndex(for: url),
                        browserViewModel.images[index].cameraRawSettings != metadataViewModel.editingMetadata.cameraRaw {
                         refreshAfterPrimaryDevelopRevert()
                     }
@@ -5653,7 +5653,7 @@ struct EditWorkspaceView: View {
     private func syncCameraRawToImageFile() {
         guard canEditSingleImage, isSelectedImageMetadataReady,
               let url = selectedImageURL,
-              let index = browserViewModel.urlToImageIndex[url] else { return }
+              let index = browserViewModel.validImageIndex(for: url) else { return }
         var newSettings = metadataViewModel.editingMetadata.cameraRaw
         // Propagate as-shot WB reference so thumbnail rendering computes the correct WB matrix
         if let asShot = whiteBalanceSession.asShotNeutral {
