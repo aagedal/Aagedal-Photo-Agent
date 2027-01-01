@@ -575,7 +575,24 @@ final class FaceGroupCollectionController: NSViewController, NSCollectionViewDel
         let focusedGroupID = selectedNumber?.groupID
             ?? selectionState.previewTargetFaceID.flatMap { viewModel.face(byID: $0)?.groupID }
         guard let groupID = focusedGroupID else { return false }
+        if selectedNumber == nil, !lastSnapshotGroupIDs.contains(groupID),
+           lastSnapshotGroupIDs.contains(FaceRecognitionViewModel.unmatchedGroupID),
+           let faceID = selectionState.previewTargetFaceID {
+            return nameUnmatchedFaces(focused: faceID)
+        }
         return beginEditingName(ofGroup: groupID)
+    }
+
+    /// Return on a face in Unmatched Faces: the face (or the selection it's part of) gets a card
+    /// of its own with the name field open, so it's named without going through the menu.
+    private func nameUnmatchedFaces(focused faceID: UUID) -> Bool {
+        let selected = selectionState.selectedFaceIDs
+        let faceIDs = selected.contains(faceID) ? selected : [faceID]
+        guard let newGroupID = viewModel.createNewGroup(withFaces: faceIDs) else { return false }
+        selectionState.selectedFaceIDs.subtract(faceIDs)
+        // The grid opens the new card's name field once the card exists.
+        selectionState.pendingNameEditGroupID = newGroupID
+        return true
     }
 
     /// Scrolls a group's card into view and opens its name field.

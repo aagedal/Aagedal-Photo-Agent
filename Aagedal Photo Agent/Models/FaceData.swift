@@ -651,3 +651,25 @@ nonisolated struct FolderFaceData: Codable {
         return changedReferenceCount
     }
 }
+
+nonisolated extension FolderFaceData {
+    /// Names given to this folder's face groups, offered as Person Shown suggestions (typing
+    /// in the field, `@` mentions, Caption autocomplete). Groups left out of Person Shown are
+    /// skipped; the most-seen person comes first and each name appears once.
+    var personShownSuggestionNames: [String] {
+        var faceCounts: [String: (name: String, count: Int)] = [:]
+        for group in groups where group.excludedFromPersonShown != true {
+            guard let name = group.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !name.isEmpty else { continue }
+            let key = InlineMentionService.canonicalKey(name)
+            let existing = faceCounts[key]
+            faceCounts[key] = (existing?.name ?? name, (existing?.count ?? 0) + group.faceIDs.count)
+        }
+        return faceCounts.values
+            .sorted {
+                if $0.count != $1.count { return $0.count > $1.count }
+                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+            .map(\.name)
+    }
+}

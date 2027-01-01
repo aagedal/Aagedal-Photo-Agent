@@ -2122,3 +2122,104 @@ struct JerseyConfirmGroupingTests {
         #expect(resolved.keywords == ["Norge", "Montenegro"])
     }
 }
+
+@Suite struct MatchTeamSuggestionsTests {
+    private let blue = TeamKitColor(r: 0.2, g: 0.4, b: 0.9)
+
+    private func team(_ name: String, sport: TeamSport = .football, players: [RosterPlayer] = []) -> Team {
+        Team(name: name, primaryColor: blue, sport: sport, roster: players)
+    }
+
+    @Test("Teams with players recognised in the folder are paired first, then neighbouring folders' matches")
+    func recognisedTeamsThenRecentMatches() {
+        let knownID = UUID()
+        let home = team("Brann", players: [
+            RosterPlayer(number: 7, playerName: "Ada Hansen"),
+            RosterPlayer(number: 9, playerName: "Bo Lie", knownPersonID: knownID)
+        ])
+        let away = team("Vålerenga", players: [RosterPlayer(number: 10, playerName: "Cato Berg")])
+        let handball = team("Kolstad", sport: .handball, players: [RosterPlayer(number: 3, playerName: "Dina Moe")])
+        let other = team("Lyn")
+        let library = [other, handball, away, home]
+
+        let suggestions = MatchTeamSuggestions.suggestions(
+            library: library,
+            folderPersonNames: ["ada hansen", "Cato Berg", "Dina Moe"],
+            folderKnownPersonIDs: [knownID],
+            recentMatches: [
+                RecentFolderMatch(homeTeamID: other.id, awayTeamID: home.id, folderName: "Older", lastUpdated: .distantPast),
+                RecentFolderMatch(homeTeamID: home.id, awayTeamID: away.id, folderName: "Same pair", lastUpdated: Date()),
+                RecentFolderMatch(homeTeamID: UUID(), awayTeamID: nil, folderName: "Deleted team", lastUpdated: Date())
+            ]
+        )
+
+        // Brann (2) and Vålerenga (1) are paired; Kolstad plays handball, so it's no opponent.
+        #expect(suggestions.map(\.home.name) == ["Brann", "Lyn"])
+        #expect(suggestions.first?.away?.name == "Vålerenga")
+        #expect(suggestions.first?.reason == .recognisedPlayers(3))
+        // The same pairing from a neighbouring folder isn't offered twice; a deleted team is skipped.
+        #expect(suggestions.last?.reason == .recentMatch(folderName: "Older"))
+    }
+
+    @Test("Nothing recognised and no neighbouring matches: no suggestions")
+    func nothingToSuggest() {
+        let suggestions = MatchTeamSuggestions.suggestions(
+            library: [team("Brann", players: [RosterPlayer(number: 7, playerName: "Ada Hansen")])],
+            folderPersonNames: ["Someone Else"], folderKnownPersonIDs: [], recentMatches: []
+        )
+        #expect(suggestions.isEmpty)
+    }
+
+    @Test("Neighbouring folders' matches are read from their match files, the current folder skipped")
+    func readsNeighbouringFolders() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("match-suggestions-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let current = root.appendingPathComponent("Match 2")
+        let neighbour = root.appendingPathComponent("Match 1")
+        let homeID = UUID(), awayID = UUID()
+        for folder in [current, neighbour] {
+            try FileManager.default.createDirectory(
+                at: folder.appendingPathComponent(FaceDataStorageService.faceDataDirectoryName),
+                withIntermediateDirectories: true)
+        }
+        var roster = MatchRoster(folderURL: neighbour)
+        roster.homeTeamID = homeID
+        roster.awayTeamID = awayID
+        try JSONEncoder().encode(roster).write(to: MatchRosterService.fileURL(for: neighbour))
+        var own = MatchRoster(folderURL: current)
+        own.homeTeamID = UUID()
+        try JSONEncoder().encode(own).write(to: MatchRosterService.fileURL(for: current))
+
+        let fromShoot = await MatchTeamSuggestions.recentNeighbourMatches(around: current)
+        #expect(fromShoot.map(\.folderName) == ["Match 1"])
+        // A RAW subfolder looks next to its shoot folder, so it finds the same neighbour.
+        let fromRAW = await MatchTeamSuggestions.recentNeighbourMatches(
+            around: current.appendingPathComponent("RAW"))
+        #expect(fromRAW.map(\.folderName) == ["Match 1"])
+        #expect(fromShoot.first?.homeTeamID == homeID)
+        #expect(fromShoot.first?.awayTeamID == awayID)
+    }
+
+    @Test("Face tiles show the number read on the shirt, unless that reading was rejected")
+    func shirtNumbersPerFace() {
+        func face(jersey: Int?) -> DetectedFace {
+            var face = DetectedFace(id: UUID(), imageURL: URL(fileURLWithPath: "/tmp/a.jpg"),
+                                    faceRect: .zero, featurePrintData: Data(), detectedAt: Date())
+            face.jerseyNumber = jersey
+            return face
+        }
+        let attached = face(jersey: nil), scanned = face(jersey: 4), rejected = face(jersey: 8), plain = face(jersey: nil)
+        var rejectedClaim = NumberDetection(imageURL: rejected.imageURL, number: 8, numberConfidence: 1,
+                                            boundingBox: .zero, associatedFaceID: rejected.id)
+        rejectedClaim.claimState = .rejected
+        let numbers = FaceRecognitionViewModel.shirtNumbers(
+            faces: [attached, scanned, rejected, plain],
+            detections: [
+                NumberDetection(imageURL: attached.imageURL, number: 10, numberConfidence: 1,
+                                boundingBox: .zero, associatedFaceID: attached.id),
+                rejectedClaim
+            ])
+        #expect(numbers == [attached.id: 10, scanned.id: 4])
+    }
+}

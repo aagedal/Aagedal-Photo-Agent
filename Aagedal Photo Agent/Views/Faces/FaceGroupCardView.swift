@@ -148,6 +148,21 @@ final class FaceThumbnailSubview: NSView {
         numberCGImage.map { NSImage(cgImage: $0, size: NSSize(width: 64, height: 64)) }
     }
 
+    /// A shirt number read on this face's jersey (Sports lens), drawn in the number tag's spot.
+    private var shirtNumber: Int?
+
+    func setShirtNumber(_ newNumber: Int?) {
+        guard number == nil, newNumber != shirtNumber else { return }
+        shirtNumber = newNumber
+        if let newNumber {
+            numberTag.stringValue = " #\(newNumber) "
+            numberTag.isHidden = false
+            needsLayout = true
+        } else {
+            numberTag.isHidden = true
+        }
+    }
+
     private func clearNumber() {
         guard number != nil else { return }
         numberImageTask?.cancel()
@@ -179,6 +194,7 @@ final class FaceThumbnailSubview: NSView {
 
     /// Show a confirmed jersey number (a photo where the player's face wasn't found).
     func configure(number detection: NumberDetection) {
+        setShirtNumber(nil)
         let isSame = number?.id == detection.id && number?.imageURL == detection.imageURL
         faceID = nil
         onAccessibilityPress = nil
@@ -262,6 +278,7 @@ final class FaceThumbnailSubview: NSView {
 
     override func prepareForReuse() {
         clearNumber()
+        setShirtNumber(nil)
         setDoubt(nil)
         faceID = nil
         onAccessibilityPress = nil
@@ -829,6 +846,7 @@ final class FaceGroupCardView: NSView {
             let thumbnail = viewModel.thumbnailImage(for: face.id)
             sub.configure(faceID: face.id, ordinal: i + 1, image: thumbnail)
             sub.setDoubt(viewModel.matchDoubts[face.id])
+            sub.setShirtNumber(viewModel.shirtNumberByFaceID[face.id])
             sub.onAccessibilityPress = { [weak self] faceID in
                 self?.selectFace(faceID, modifiers: [])
             }
@@ -857,6 +875,7 @@ final class FaceGroupCardView: NSView {
         for sub in faceSubviews {
             guard let faceID = sub.faceID else { continue }
             sub.setDoubt(viewModel.matchDoubts[faceID])
+            sub.setShirtNumber(viewModel.shirtNumberByFaceID[faceID])
         }
     }
 
@@ -1313,12 +1332,24 @@ final class FaceGroupCardView: NSView {
             moveItem.target = self
             menu.addItem(moveItem)
 
-            let nameTitle = targetCount > 1
-                ? String(localized: "Move \(targetCount) to New Group and Name…")
-                : String(localized: "Move to New Group and Name…")
+            // In Unmatched Faces this is how a face gets its name (Return does the same).
+            let nameTitle: String
+            if isUnmatched {
+                nameTitle = targetCount > 1
+                    ? String(localized: "Name These \(targetCount) as One Person…")
+                    : String(localized: "Name…")
+            } else {
+                nameTitle = targetCount > 1
+                    ? String(localized: "Move \(targetCount) to New Group and Name…")
+                    : String(localized: "Move to New Group and Name…")
+            }
             let moveAndNameItem = NSMenuItem(title: nameTitle, action: #selector(faceMenuMoveToNewGroupAndName(_:)), keyEquivalent: "")
             moveAndNameItem.representedObject = faceID
             moveAndNameItem.target = self
+            if isUnmatched {
+                moveAndNameItem.keyEquivalent = "\r"
+                moveAndNameItem.keyEquivalentModifierMask = []
+            }
             menu.addItem(moveAndNameItem)
         }
 

@@ -121,8 +121,13 @@ nonisolated enum MatchTeamQuickPick {
 /// The match row of the expanded face view: Team 1 (and Team 2 for team sports) as buttons that
 /// open a searchable quick pick, with the full Match Setup sheet one click away.
 struct MatchTeamPickerRow: View {
+    /// `row` is the bar above the face groups; `stacked` is the narrow version in the jersey
+    /// review queue's empty state, without the Details button.
+    enum Layout { case row, stacked }
+
     @Bindable var viewModel: FaceRecognitionViewModel
     let folderURL: URL?
+    var layout: Layout = .row
     /// Opens the full Match Setup sheet, optionally in a given mode.
     var onOpenSetup: (MatchMode?) -> Void
 
@@ -131,6 +136,26 @@ struct MatchTeamPickerRow: View {
     private var roster: MatchRoster? { viewModel.matchRoster }
 
     var body: some View {
+        switch layout {
+        case .row: rowBody
+        case .stacked: stackedBody
+        }
+    }
+
+    private var stackedBody: some View {
+        VStack(spacing: 6) {
+            slotButton(.team1)
+            if MatchTeamQuickPick.showsSecondTeam(roster) {
+                Text("vs", comment: "Between the two teams of a match")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                slotButton(.team2)
+            }
+        }
+        .disabled(folderURL == nil)
+    }
+
+    private var rowBody: some View {
         HStack(spacing: 10) {
             Image(systemName: "sportscourt")
                 .foregroundStyle(.secondary)
