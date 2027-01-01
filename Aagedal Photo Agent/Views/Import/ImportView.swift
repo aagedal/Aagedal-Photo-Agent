@@ -1142,7 +1142,7 @@ struct ImportView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
-                        ForEach($viewModel.dateGroups) { $group in
+                        ForEach($viewModel.dateGroups.identifiedElements(), id: \.wrappedValue.id) { $group in
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 8) {
                                     Toggle("", isOn: $group.isIncluded)

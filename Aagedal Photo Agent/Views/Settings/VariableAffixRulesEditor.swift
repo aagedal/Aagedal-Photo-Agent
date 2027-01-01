@@ -68,7 +68,7 @@ struct VariableAffixRulesEditor: View {
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)
 
-                    ForEach($rules) { $rule in
+                    ForEach($rules.identifiedElements(), id: \.wrappedValue.id) { $rule in
                         ruleRow($rule)
                     }
                 }

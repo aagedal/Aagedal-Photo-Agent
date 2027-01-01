@@ -677,8 +677,10 @@ private struct TeamEditorView: View {
                     .foregroundStyle(.secondary)
 
                     LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(roster) { player in
-                            rosterRow(player: rowBinding(player, in: $roster), peopleByID: peopleByID)
+                        // Identity-keyed: a team switch or row removal mid-edit must not commit
+                        // a pending field value through a stale index (crash in 3.0.0 build 756).
+                        ForEach($roster.identifiedElements(), id: \.wrappedValue.id) { $player in
+                            rosterRow(player: $player, peopleByID: peopleByID)
                         }
                     }
                 }
@@ -727,8 +729,8 @@ private struct TeamEditorView: View {
             }
 
             Section {
-                ForEach(staff) { member in
-                    staffRow(member: rowBinding(member, in: $staff))
+                ForEach($staff.identifiedElements(), id: \.wrappedValue.id) { $member in
+                    staffRow(member: $member)
                 }
                 Button {
                     staff.append(TeamStaffMember(
@@ -1085,22 +1087,6 @@ private struct TeamEditorView: View {
         window.makeFirstResponder(nil)
         // The commit's onChange(of:) hasn't run yet, so recompute dirtiness for the flush.
         isDirty = currentSnapshot() != baselineSnapshot
-    }
-
-    /// A row binding keyed by identity, not array position. `ForEach($roster)` gives each row an
-    /// index-based binding; when a team switch (or removing a row) reshapes the array while a
-    /// row's field is still editing, AppKit's end-editing commit read that stale index — trapping
-    /// out of range, or writing the pending value onto a different player, possibly one in the
-    /// newly selected team. A late write for a row that is no longer loaded is dropped instead.
-    private func rowBinding<Row: Identifiable>(_ row: Row, in rows: Binding<[Row]>) -> Binding<Row> {
-        let id = row.id
-        return Binding(
-            get: { rows.wrappedValue.first { $0.id == id } ?? row },
-            set: { newValue in
-                guard let index = rows.wrappedValue.firstIndex(where: { $0.id == id }) else { return }
-                rows.wrappedValue[index] = newValue
-            }
-        )
     }
 
     private func applyExternalRefresh(_ updatedTeam: Team) {
