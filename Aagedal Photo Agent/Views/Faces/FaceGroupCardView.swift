@@ -1509,7 +1509,7 @@ final class FaceGroupCardView: NSView {
             other: { [weak self] in
                 (self?.settingsViewModel?.loadPersonShownList() ?? [])
                     + StructuredKeywordService.personShown.allSearchableNames()
-                    + KnownPeopleService.shared.getAllPeople().map(\.name)
+                    + KnownPeopleNameSuggestions.shared.currentNames
             }
         )
     }

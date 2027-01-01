@@ -4123,6 +4123,39 @@ final class KnownPeopleService {
         return loadDatabase().people
     }
 
+    /// `getAllPeople()` for views that reload on every `.knownPeopleDatabaseDidChange`. Each
+    /// local mutation drops the cached database and posts, so the synchronous path re-read
+    /// (coordinated reads + decode of every person file) on the main actor after every change,
+    /// blocking until iCloud downloaded any evicted file. This waits for the off-main snapshot
+    /// read instead, and only falls back to the synchronous load when that read could not
+    /// publish (repairs pending, a reserved root, or a superseded read).
+    ///
+    /// Installing the snapshot posts nothing (unlike `scheduleBackgroundDatabaseReload`), so a
+    /// view calling this from its change observer can never feed itself another notification.
+    func allPeople() async -> [KnownPerson] {
+        if let database { return database.people }
+        if backgroundReloadID != nil {
+            await waitForBackgroundDatabaseReload()
+            if let database { return database.people }
+        }
+        let revision = storageRevision
+        let generation = databaseGeneration
+        if !embeddingVersionNeedsMigration,
+           let root = try? await resolveDirectoryInBackground(),
+           revision == storageRevision, generation == databaseGeneration,
+           case .clean(let loaded) = await snapshotReader(root),
+           // Nothing loaded, mutated or invalidated the database while the read ran.
+           revision == storageRevision, generation == databaseGeneration, database == nil,
+           // Mirror loadDatabase(): never cache a listing while an import, reset or migration
+           // owns this root.
+           !Self.isReservedDestination(root),
+           Self.importCommitRoot != root.standardizedFileURL {
+            database = loaded
+            return loaded.people
+        }
+        return getAllPeople()
+    }
+
     /// Lightweight `(id, name)` options for linking players to Known People without blocking
     /// the main actor or decoding face embeddings.
     func personOptionsForLinking() async -> [KnownPersonOption] {

@@ -60,7 +60,7 @@ struct FaceGroupDetailView: View {
         }
         let other = settingsViewModel.loadPersonShownList()
             + StructuredKeywordService.personShown.allSearchableNames()
-            + KnownPeopleService.shared.getAllPeople().map(\.name)
+            + KnownPeopleNameSuggestions.shared.currentNames
         return ApprovedListService.prioritizedSuggestions(
             prefix: query,
             prioritizedWithCodes: prioritizedWithCodes,

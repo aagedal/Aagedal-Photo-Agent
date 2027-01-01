@@ -39,6 +39,7 @@ struct ExpandedKnownPeopleView: View {
     @State private var personNamesLinks = PersonNamesLinks.shared
     @State private var interchangePresenterID = UUID()
     @State private var people: [KnownPerson] = []
+    @State private var loadPeopleTask: Task<Void, Never>?
     @State private var selectedPersonIDs: Set<UUID> = []
     @State private var searchText: String = ""
     @State private var showDeleteConfirmation = false
@@ -384,9 +385,15 @@ struct ExpandedKnownPeopleView: View {
     }
 
     private func loadPeople() {
-        people = KnownPeopleService.shared.getAllPeople()
-        selectedPersonIDs.formIntersection(Set(people.map(\.id)))
-        personNamesLinks.rememberQuietUpdates(for: people)
+        loadPeopleTask?.cancel()
+        loadPeopleTask = Task { @MainActor in
+            // Off-main snapshot read: the synchronous load blocked the UI after every change.
+            let loaded = await KnownPeopleService.shared.allPeople()
+            guard !Task.isCancelled else { return }
+            people = loaded
+            selectedPersonIDs.formIntersection(Set(people.map(\.id)))
+            personNamesLinks.rememberQuietUpdates(for: people)
+        }
     }
 
     private func sortPeople(_ people: [KnownPerson]) -> [KnownPerson] {
