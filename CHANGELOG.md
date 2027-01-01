@@ -7,7 +7,7 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 ## 3.0.1 — 2027-01-02
 
 A bug-fix and face-review update for 3.0. It fixes a crash in the Teams editor and several other
-crash and freeze paths, and makes naming faces and players quicker.
+crash and freeze paths, makes naming faces and players quicker, and adds search by image content.
 
 ### Highlights
 
@@ -18,6 +18,7 @@ crash and freeze paths, and makes naming faces and players quicker.
 - Face review: drag a review card's picture onto the right group when the suggestion is wrong. A new "Not named yet" section lists unnamed groups, and Return names an unmatched face.
 - Sports: review shirt numbers without setting up a match, pick the match from suggested teams or neighbouring folders, and see shirt numbers on face tiles.
 - Named face groups in the folder are suggested in Person Shown, in @ mentions and in Caption autocomplete.
+- Search photos by what is in them: choose Image Content in the search field's menu and describe the photo, in any of the app's languages. The search model downloads on first use and runs on this Mac.
 
 ### Changes since 3.0.0
 
@@ -41,6 +42,7 @@ crash and freeze paths, and makes naming faces and players quicker.
 - Named face groups in the current folder are suggested in the Person Shown field, in @ mentions and in Caption autocomplete, the most often seen person first (#199).
 - Drag a face review card's picture onto a group in the Face Bar or the group overview: a face moves to that group (or counts as Yes on its own group, or is rejected on Unmatched), and a whole group merges into it. Shirt-number chips can be dropped on Face Bar groups too. Every drop can be undone (#200).
 - Going back to the review queue no longer scrolls the face group overview away from where you had scrolled (#200).
+- **Image Content search:** the toolbar search field has a menu to switch between Filenames & Metadata (unchanged) and Image Content. Image Content finds photos by a description of what is in them, best matches first; Show All Photos Ranked lists every photo in order, and rating and label filters still apply. It uses Apple's MobileCLIP model (about 200 MB), downloaded on first use from the grid banner or Settings › General › Content Search. Queries in other languages are translated to English on this Mac with Apple Translation. The search index is kept in Application Support; nothing is written to photos or sidecars (#202).
 
 ## 3.0.0 — 2026-12-31
 
