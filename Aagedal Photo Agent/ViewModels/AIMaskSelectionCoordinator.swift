@@ -452,11 +452,16 @@ final class AIMaskSelectionCoordinator {
 
     func endImageSession() {
         beginImageSession(nil)
-        SAM2Segmenter.shared.evictEncodingIfImageDeallocated()
-        BiRefNetSegmenter.shared.evictCacheIfImageDeallocated()
-        SkySegmenter.shared.evictCacheIfImageDeallocated()
-        AIMaskGuidedFilter.evictCacheIfImageDeallocated()
-        VisionInstanceIndexCache.shared.evictIfImageDeallocated()
+        // Each segmenter holds its lock for the whole (uncancellable) CoreML/Vision model load
+        // and encode. Taking those locks here on the main actor froze the UI on leaving Develop
+        // mid-prewarm until the work finished, so evict from a background task instead.
+        Task.detached(priority: .utility) {
+            SAM2Segmenter.shared.evictEncodingIfImageDeallocated()
+            BiRefNetSegmenter.shared.evictCacheIfImageDeallocated()
+            SkySegmenter.shared.evictCacheIfImageDeallocated()
+            AIMaskGuidedFilter.evictCacheIfImageDeallocated()
+            VisionInstanceIndexCache.shared.evictIfImageDeallocated()
+        }
     }
 
     private func cancelGenerationAndInvalidateRequest() {
