@@ -750,19 +750,9 @@ private struct TeamEditorView: View {
             guard team.id == loadedTeamID, !isDirty else { return }
             applyExternalRefresh(team)
         }
-        .onChange(of: name) { markDirtyAndScheduleSave() }
-        .onChange(of: sport) { markDirtyAndScheduleSave() }
-        .onChange(of: category) { markDirtyAndScheduleSave() }
-        .onChange(of: taggingKey) { markDirtyAndScheduleSave() }
-        .onChange(of: primary) { markDirtyAndScheduleSave() }
-        .onChange(of: hasSecondary) { markDirtyAndScheduleSave() }
-        .onChange(of: secondary) { markDirtyAndScheduleSave() }
-        .onChange(of: hasGoalkeeper) { markDirtyAndScheduleSave() }
-        .onChange(of: goalkeeper) { markDirtyAndScheduleSave() }
-        .onChange(of: emblemLayout) { markDirtyAndScheduleSave() }
-        .onChange(of: emblemColors) { markDirtyAndScheduleSave() }
-        .onChange(of: roster) { markDirtyAndScheduleSave() }
-        .onChange(of: staff) { markDirtyAndScheduleSave() }
+        // One observer for every edited field: thirteen separate .onChange modifiers made this
+        // chain too long for Xcode 26's type checker.
+        .onChange(of: editedFields) { markDirtyAndScheduleSave() }
         .onDisappear {
             saveTask?.cancel()
             exportTask?.cancel()
@@ -1173,6 +1163,33 @@ private struct TeamEditorView: View {
 
     /// Debounce writes so each keystroke or colour-wheel drag doesn't trigger a
     /// coordinated (possibly iCloud) disk write.
+    /// Every field the editor saves, so a change to any of them can be observed with one `.onChange`.
+    private struct EditedFields: Equatable {
+        var name: String
+        var sport: TeamSport
+        var category: TeamCategory?
+        var taggingKey: String
+        var primary: Color
+        var hasSecondary: Bool
+        var secondary: Color
+        var hasGoalkeeper: Bool
+        var goalkeeper: Color
+        var emblemLayout: TeamEmblem.Layout?
+        var emblemColors: [Color]
+        var roster: [RosterPlayer]
+        var staff: [TeamStaffMember]
+    }
+
+    private var editedFields: EditedFields {
+        EditedFields(
+            name: name, sport: sport, category: category, taggingKey: taggingKey,
+            primary: primary, hasSecondary: hasSecondary, secondary: secondary,
+            hasGoalkeeper: hasGoalkeeper, goalkeeper: goalkeeper,
+            emblemLayout: emblemLayout, emblemColors: emblemColors,
+            roster: roster, staff: staff
+        )
+    }
+
     private func markDirtyAndScheduleSave() {
         let snapshot = currentSnapshot()
         guard snapshot != baselineSnapshot else {

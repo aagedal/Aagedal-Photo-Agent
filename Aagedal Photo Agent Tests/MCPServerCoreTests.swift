@@ -1186,6 +1186,23 @@ struct MCPServerCoreTests {
         _ = try library.update(arguments: ["teamID": .string(id.uuidString), "category": .string("men")])
         try await approve()
         #expect(appStore.team(byID: id)?.category == .men)
+
+        // An emblem-only proposal is queued for review, not answered with the category decision above.
+        let setEmblem: [String: MCPJSONValue] = ["teamID": .string(id.uuidString), "emblem": .object([
+            "layout": .string("verticalBicolor"), "colors": .array([.string("#FF0000"), .string("#FFFFFF")]),
+        ])]
+        #expect(try library.update(arguments: setEmblem)["status"] == .string("awaiting_confirmation"))
+        try await approve()
+        #expect(appStore.team(byID: id)?.emblem?.layout == .verticalBicolor)
+        #expect(try library.update(arguments: setEmblem)["status"] == .string("accepted"))
+
+        // A different emblem is a new proposal too.
+        let otherEmblem: [String: MCPJSONValue] = ["teamID": .string(id.uuidString), "emblem": .object([
+            "layout": .string("solid"), "colors": .array([.string("#0000FF")]),
+        ])]
+        #expect(try library.update(arguments: otherEmblem)["status"] == .string("awaiting_confirmation"))
+        try await approve()
+        #expect(appStore.team(byID: id)?.emblem?.layout == .solid)
     }
 
     @Test("MCP local incremental update preserves face links on jersey change without misassigning reassigned numbers")

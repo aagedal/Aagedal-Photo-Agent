@@ -1231,18 +1231,32 @@ nonisolated struct MCPTeamReviewQueue: Sendable {
 
     static func canonicalUpdateContentFingerprint(for team: Team) -> String {
         // Staff is appended only when present, so proposals queued before staff existed keep their IDs.
-        let staff = team.effectiveStaff.map { "\($0.trimmedName):\($0.displayRole)" }.joined(separator: "|")
-        return ([
+        // Built in separate statements: one big expression exceeds Xcode 26's type-checker time limit.
+        let staff: String = team.effectiveStaff.map { "\($0.trimmedName):\($0.displayRole)" }.joined(separator: "|")
+        let primary: String = "\(team.primaryColor.r),\(team.primaryColor.g),\(team.primaryColor.b)"
+        let secondary: String = team.secondaryColor.map { "\($0.r),\($0.g),\($0.b)" } ?? ""
+        let goalkeeper: String = team.goalkeeperColor.map { "\($0.r),\($0.g),\($0.b)" } ?? ""
+        let sortedRoster: [RosterPlayer] = team.roster.sorted { $0.number < $1.number }
+        let roster: String = sortedRoster.map { "\($0.number):\($0.playerName)" }.joined(separator: "|")
+        var parts: [String] = [
             team.id.uuidString.lowercased(),
             team.name,
             team.effectiveSport.rawValue,
-            "\(team.primaryColor.r),\(team.primaryColor.g),\(team.primaryColor.b)",
-            team.secondaryColor.map { "\($0.r),\($0.g),\($0.b)" } ?? "",
-            team.goalkeeperColor.map { "\($0.r),\($0.g),\($0.b)" } ?? "",
-            team.roster.sorted { $0.number < $1.number }.map { "\($0.number):\($0.playerName)" }.joined(separator: "|"),
-        ] + (staff.isEmpty ? [] : [staff])
-          // Appended only when set, so proposals queued before categories existed keep their IDs.
-          + (team.category.map { ["category:\($0.rawValue)"] } ?? [])).joined(separator: "\n")
+            primary,
+            secondary,
+            goalkeeper,
+            roster,
+        ]
+        if !staff.isEmpty { parts.append(staff) }
+        // Appended only when set, so proposals queued before categories existed keep their IDs.
+        if let category = team.category { parts.append("category:\(category.rawValue)") }
+        // The same for the emblem. Without it, an emblem-only update matched the current team and
+        // was answered with an earlier accepted decision instead of being queued for review.
+        if let emblem = team.emblem {
+            let colors = emblem.colors.map { "\($0.r),\($0.g),\($0.b)" }.joined(separator: ";")
+            parts.append("emblem:\(emblem.layout.rawValue):\(colors)")
+        }
+        return parts.joined(separator: "\n")
     }
 
     func acceptedUpdateResult(

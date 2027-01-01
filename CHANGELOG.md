@@ -4,6 +4,46 @@ All notable user-visible changes are documented here. Signed, notarized DMGs are
 
 ## Unreleased
 
+## 3.0.1 — 2027-01-02
+
+A bug-fix and face-review update for 3.0. It fixes a crash in the Teams editor and several other
+crash and freeze paths, makes naming faces and players quicker, and adds search by image content.
+
+### Highlights
+
+- Fixed a crash when switching teams in the Teams editor while a player field was still being edited. The unconfirmed value is now kept on the team you were editing instead of landing on a player in the other team. The same problem is fixed in the template editor, variable rules, import date groups and Batch Rename.
+- Fixed crashes when deleting faces from the Face Bar, auto-refreshing a folder or batch renaming while metadata was still loading, and when a file name appeared twice in a manual sort order.
+- Fixed freezes in Refine, Known People, the watermark preview, leaving Develop and the scopes, and in validation or rename patterns that took too long to match (now stopped after 50 ms).
+- The "Multiple" badge in the batch editor now lists each value found in the selection. Click one to use it on every selected photo, or clear the field on all of them.
+- Face review: drag a review card's picture onto the right group when the suggestion is wrong. A new "Not named yet" section lists unnamed groups, and Return names an unmatched face.
+- Sports: review shirt numbers without setting up a match, pick the match from suggested teams or neighbouring folders, and see shirt numbers on face tiles.
+- Named face groups in the folder are suggested in Person Shown, in @ mentions and in Caption autocomplete.
+- Search photos by what is in them: choose Image Content in the search field's menu and describe the photo, in any of the app's languages. The search model downloads on first use and runs on this Mac.
+
+### Changes since 3.0.0
+
+- Teams editor: switching teams while a player field was still being edited crashed the app, or saved the unconfirmed value onto a player in the other team. Rows are now tracked by player, and the pending value is saved to the team being left. The same fix applies to the template editor, variable prefix/suffix rules, import date groups and Batch Rename components (#195).
+- A brush mask with out-of-range values in its XMP or JSON sidecar no longer crashes browsing, opening or exporting the photo (#195).
+- Validation-profile patterns and Batch Rename substitutions stop after 50 ms instead of freezing the app. A validation rule that times out is reported as "could not be validated", and a rename that times out is blocked for that file (#195).
+- FTP uploads ignore settings in a personal `~/.curlrc` that could weaken FTPS, and a timeout is no longer reported as "server unreachable" (#195).
+- Experimental MCP: a path outside every authorized folder is now refused before the disk is checked, so a client can no longer learn whether that path exists (#195).
+- Experimental MCP: with the team library in iCloud, an update that only changes a team's emblem is now queued for review instead of being answered with an earlier decision (#201).
+- Deleting faces from the Face Bar, auto-refresh and Batch Rename no longer crash while a folder's metadata is still loading. Auto-refresh keeps ratings, labels, metadata and edits made while it was reading (#198).
+- Manual sort order and rename keep each file once when a file name appears twice in the saved order (#198).
+- Freezes fixed: Refine's face matching runs in the background with a spinner; Known People reloads in the background after changes; watermark images load in the background for the live preview (export still waits for them); leaving Develop and the CPU scope no longer block the app (#198).
+- In the jersey queue, Undo no longer removes faces that a running scan added after that step (#198).
+- In the batch editor, the "Multiple" badge on a text field opens a list of the values in the selection with a photo count, most common first. Clicking a value saves it to every selected photo, with its variable anchors. "No value (clear on all)" empties the field on all of them (#196).
+- Variable anchor popovers are no longer cut off, long translated labels wrap, and empty anchors show a grab handle with hand cursors when you hover over them (#194).
+- Sports queue: **Continue Without Match** reviews shirt numbers without choosing teams. A name given to a number is kept for that folder only and suggested for every reading of that number. The Sports lens moves on to the face queue when the jersey queue is empty (#197).
+- Sports queue: before a match is set up, it suggests matches from teams whose players are recognised in the folder and from matches saved in neighbouring folders, and offers Team 1 / Team 2 pickers in place (#199).
+- Face tiles in the Sports lens show the shirt number read for that face (#199).
+- Face review: a **Not named yet** section lists unnamed groups no other question covers. Return or E names the group or merges it into an existing name, Delete leaves it out of Person Shown, and both can be undone (#197).
+- Unmatched Faces: Return, or Name… in the context menu, moves the selected faces to a new group with the name field open (#199).
+- Named face groups in the current folder are suggested in the Person Shown field, in @ mentions and in Caption autocomplete, the most often seen person first (#199).
+- Drag a face review card's picture onto a group in the Face Bar or the group overview: a face moves to that group (or counts as Yes on its own group, or is rejected on Unmatched), and a whole group merges into it. Shirt-number chips can be dropped on Face Bar groups too. Every drop can be undone (#200).
+- Going back to the review queue no longer scrolls the face group overview away from where you had scrolled (#200).
+- **Image Content search:** the toolbar search field has a menu to switch between Filenames & Metadata (unchanged) and Image Content. Image Content finds photos by a description of what is in them, best matches first; Show All Photos Ranked lists every photo in order, and rating and label filters still apply. It uses Apple's MobileCLIP model (about 200 MB), downloaded on first use from the grid banner or Settings › General › Content Search. Queries in other languages are translated to English on this Mac with Apple Translation. The search index is kept in Application Support; nothing is written to photos or sidecars (#202).
+
 ## 3.0.0 — 2026-12-31
 
 Photo Agent 3.0 is a large update for 2.x users. **Back up first:** 3.0 replaces 2.x, shares its

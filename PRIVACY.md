@@ -197,6 +197,10 @@ Photo Agent accesses a network only for a feature that needs it, including:
 - explicit Whisper model downloads from Hugging Face's whisper.cpp repository and its HTTPS
   delivery hosts; the requested model and ordinary connection information are visible to those hosts,
   but voice memos, photos and transcripts are not uploaded;
+- explicit Image Content search model downloads (Apple's MobileCLIP) from Hugging Face and its HTTPS
+  delivery hosts; the requested model and ordinary connection information are visible to those hosts,
+  but photos and search text are not uploaded. Queries in other languages are translated on this Mac
+  with Apple Translation, which may download a language pack from Apple when you allow it;
 - FTP or FTPS connection tests and uploads to a server/profile you configure; and
 - links that you explicitly open, including the project website, component sites, Adobe DNG Converter,
   Apple/Google maps, Meta Content Seal, and Google Gemini.
