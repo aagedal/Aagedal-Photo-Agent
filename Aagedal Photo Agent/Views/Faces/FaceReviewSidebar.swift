@@ -726,6 +726,7 @@ private struct FaceReviewRow: View {
             HStack(alignment: .top, spacing: 8) {
                 FaceReviewThumbnail(viewModel: viewModel, faceID: subjectFaceIDs.first, size: 48)
                     .faceContextPreview(subjectFaceIDs.first.flatMap { viewModel.face(byID: $0) })
+                    .onDrag(dragProvider)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.callout.weight(.medium))
@@ -799,6 +800,19 @@ private struct FaceReviewRow: View {
         }
     }
 
+    /// Dragging the face onto a group in the Face Bar or the group overview answers the card
+    /// with that group (`FaceRecognitionViewModel.dropFaceReviewItem`).
+    private func dragProvider() -> NSItemProvider {
+        NSItemProvider(object: FaceRecognitionViewModel.faceReviewDragPayload(for: item) as NSString)
+    }
+
+    private var dragHelp: String {
+        if case .uncertainFace = item.kind {
+            return String(localized: "Double-click to open the photo (Space). Drag the face onto a group to put it there.")
+        }
+        return String(localized: "Double-click to open the photo (Space). Drag onto a group to merge this group into it.")
+    }
+
     /// The face in question. The narrow queue has no room for the photo, so resting the pointer
     /// on the face shows it; the wide queue shows the photo beside the card already.
     @ViewBuilder
@@ -807,7 +821,8 @@ private struct FaceReviewRow: View {
             .reviewCardClick(activate: onActivate) {
                 if let face = focusFace { onOpenFullScreen?(face.imageURL, face.id) }
             }
-            .help("Double-click to open the photo (Space)")
+            .onDrag(dragProvider)
+            .help(dragHelp)
         if isExpanded {
             button
         } else {

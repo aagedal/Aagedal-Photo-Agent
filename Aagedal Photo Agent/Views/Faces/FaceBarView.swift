@@ -1006,7 +1006,16 @@ struct FaceBarDropDelegate: DropDelegate {
             guard let string = object as? String else { return }
 
             Task { @MainActor in
-                if string.hasPrefix("group:") {
+                if let reviewItemID = FaceRecognitionViewModel.faceReviewItemID(fromDragPayload: string) {
+                    // A face or group dragged from a review-queue card: answers that card.
+                    vm.dropFaceReviewItem(id: reviewItemID, onGroup: targetID)
+                } else if string.hasPrefix("number:") {
+                    // A jersey number from the Sports review queue: bind it to this person.
+                    if let detectionID = UUID(uuidString: String(string.dropFirst(7))),
+                       targetID != FaceRecognitionViewModel.unmatchedGroupID {
+                        vm.bindNumberDetection(detectionID, toGroup: targetID)
+                    }
+                } else if string.hasPrefix("group:") {
                     // Group merge: "group:UUID" format from expanded view header drag
                     let groupIDString = String(string.dropFirst(6))
                     if let sourceGroupID = UUID(uuidString: groupIDString),

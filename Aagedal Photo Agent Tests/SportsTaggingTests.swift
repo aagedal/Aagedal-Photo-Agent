@@ -1812,6 +1812,28 @@ struct JerseyConfirmGroupingTests {
         #expect(model.face(byID: late.id) != nil)
     }
 
+    @Test func aNumberDroppedOnAPersonIsOneUndoableStep() throws {
+        let groupID = UUID(), otherID = UUID()
+        let a = face("a", groupID: groupID), x = face("b", groupID: otherID)
+        let groups = [
+            FaceGroup(id: groupID, name: nil, representativeFaceID: a.id, faceIDs: [a.id]),
+            FaceGroup(id: otherID, name: nil, representativeFaceID: x.id, faceIDs: [x.id]),
+        ]
+        let number = claim(on: x, photo: "b")
+        let model = model(groups: groups, faces: [a, x], claims: [number])
+
+        // Dragged onto the unnamed group: the number binds to it and names it.
+        model.bindNumberDetection(number.id, toGroup: groupID)
+        #expect(model.group(byID: groupID)?.name == "Nora Mørk")
+        #expect(model.faceData?.numberDetections?.first?.associatedFaceID == a.id)
+        #expect(model.faceData?.numberDetections?.first?.effectiveClaimState == .confirmed)
+
+        #expect(model.undoLastReviewStep() == number.id)
+        #expect(model.group(byID: groupID)?.name == nil)
+        #expect(model.faceData?.numberDetections?.first?.associatedFaceID == x.id)
+        #expect(model.faceData?.numberDetections?.first?.effectiveClaimState == .suggested)
+    }
+
     @Test func theFaceJoinsThePlayersGroup() throws {
         let noraID = UUID(), otherID = UUID()
         let n = face("a", groupID: noraID), x = face("b", groupID: otherID), y = face("c", groupID: otherID)

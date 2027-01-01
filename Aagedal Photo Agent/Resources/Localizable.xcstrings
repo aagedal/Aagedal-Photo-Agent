@@ -87443,36 +87443,70 @@
         }
       }
     },
-    "Double-click to open the photo (Space)" : {
+    "Double-click to open the photo (Space). Drag onto a group to merge this group into it." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Doppelklicken, um das Foto zu öffnen (Leertaste)"
+            "value" : "Doppelklicken, um das Foto zu öffnen (Leertaste). Zieh es auf eine Gruppe, um diese Gruppe mit ihr zusammenzuführen."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Haz doble clic para abrir la foto (Espacio)"
+            "value" : "Haz doble clic para abrir la foto (Espacio). Arrástrala a un grupo para combinar este grupo con él."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Double-cliquez pour ouvrir la photo (Espace)"
+            "value" : "Double-cliquez pour ouvrir la photo (Espace). Faites glisser sur un groupe pour y fusionner ce groupe."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dobbeltklikk for å åpne bildet (mellomrom)"
+            "value" : "Dobbeltklikk for å åpne bildet (mellomrom). Dra til en gruppe for å slå denne gruppen sammen med den."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "双击以打开照片（空格键）"
+            "value" : "双击以打开照片（空格键）。拖到某个分组上即可将此分组合并到其中。"
+          }
+        }
+      }
+    },
+    "Double-click to open the photo (Space). Drag the face onto a group to put it there." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doppelklicken, um das Foto zu öffnen (Leertaste). Zieh das Gesicht auf eine Gruppe, um es dort abzulegen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haz doble clic para abrir la foto (Espacio). Arrastra la cara a un grupo para ponerla allí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Double-cliquez pour ouvrir la photo (Espace). Faites glisser le visage sur un groupe pour l’y placer."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dobbeltklikk for å åpne bildet (mellomrom). Dra ansiktet til en gruppe for å legge det der."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双击以打开照片（空格键）。将面孔拖到某个分组上即可放入该分组。"
           }
         }
       }
@@ -148482,6 +148516,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已将面孔移到“未匹配”"
+          }
+        }
+      }
+    },
+    "Moved face to another group" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gesicht in eine andere Gruppe verschoben"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cara movida a otro grupo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visage déplacé vers un autre groupe"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flyttet ansiktet til en annen gruppe"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已将面孔移到另一个分组"
           }
         }
       }

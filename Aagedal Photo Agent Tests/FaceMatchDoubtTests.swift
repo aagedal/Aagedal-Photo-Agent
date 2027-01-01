@@ -618,6 +618,82 @@ private func planar(_ degrees: Double) -> [Float] {
         #expect(model.face(byID: stray.id)?.groupID == noraID)
     }
 
+    @Test func draggingACardsFaceOntoAGroupPutsItThereInOneUndoableStep() throws {
+        let noraID = UUID(), kariID = UUID()
+        let a = face(0, photo: "a", groupID: noraID), b = face(5, photo: "b", groupID: noraID)
+        let stray = face(50, photo: "c", groupID: noraID)
+        let k = face(55, photo: "d", groupID: kariID)
+        let groups = [
+            FaceGroup(id: noraID, name: "Nora", representativeFaceID: a.id, faceIDs: [a.id, b.id, stray.id]),
+            FaceGroup(id: kariID, name: "Kari", representativeFaceID: k.id, faceIDs: [k.id]),
+        ]
+        let model = model(groups: groups, faces: [a, b, stray, k])
+        let item = FaceRecognitionViewModel.FaceReviewItem(kind: .uncertainFace(
+            faceID: stray.id, groupID: noraID, doubt: .weakResemblance
+        ))
+
+        #expect(model.dropFaceReviewItem(item, onGroup: kariID))
+        #expect(model.face(byID: stray.id)?.groupID == kariID)
+        #expect(model.lastFaceReviewStep?.summary == "Moved face to Kari")
+
+        model.undoLastFaceReviewStep()
+        #expect(model.face(byID: stray.id)?.groupID == noraID)
+
+        // Onto its own group it stays, as Yes.
+        #expect(model.dropFaceReviewItem(item, onGroup: noraID))
+        #expect(model.face(byID: stray.id)?.groupID == noraID)
+        #expect(model.lastFaceReviewStep?.summary == "Kept face in its group")
+
+        // Onto empty space it is someone else.
+        model.undoLastFaceReviewStep()
+        #expect(model.dropFaceReviewItemOnEmptySpace(item))
+        let newGroupID = try #require(model.face(byID: stray.id)?.groupID)
+        #expect(newGroupID != noraID && newGroupID != kariID)
+    }
+
+    @Test func draggingACardsGroupOntoAnotherGroupMergesIt() throws {
+        let olaGroupID = UUID(), otherID = UUID(), kariID = UUID(), personID = UUID()
+        let a = face(0, photo: "a", groupID: olaGroupID), b = face(5, photo: "b", groupID: otherID)
+        let k = face(60, photo: "c", groupID: kariID)
+        var ola = FaceGroup(id: olaGroupID, name: "Ola", representativeFaceID: a.id, faceIDs: [a.id])
+        ola.knownPersonID = personID
+        let other = FaceGroup(id: otherID, name: nil, representativeFaceID: b.id, faceIDs: [b.id], userCreated: true)
+        let kari = FaceGroup(id: kariID, name: "Kari", representativeFaceID: k.id, faceIDs: [k.id])
+        let model = model(groups: [ola, other, kari], faces: [a, b, k])
+        model.knownPersonSuggestions = [KnownPersonSuggestion(
+            groupID: otherID, personID: personID, personName: "Ola", confidence: 0.6,
+            sampledFaceCount: 1, matchedFaceCount: 1, targetGroupID: olaGroupID
+        )]
+        // The card suggests Ola; the photographer sees it is Kari and drags it there.
+        let item = try #require(model.faceReviewItems.first)
+        let payload = FaceRecognitionViewModel.faceReviewDragPayload(for: item)
+        let id = try #require(FaceRecognitionViewModel.faceReviewItemID(fromDragPayload: payload))
+        #expect(!model.faceReviewDragIsFace(payload))
+
+        // A whole group can't go to Unmatched, onto itself, or onto empty space.
+        #expect(!model.dropFaceReviewItem(id: id, onGroup: FaceRecognitionViewModel.unmatchedGroupID))
+        #expect(!model.dropFaceReviewItem(id: id, onGroup: otherID))
+        #expect(!model.dropFaceReviewItemOnEmptySpace(id: id))
+        #expect(model.group(byID: otherID) != nil)
+
+        #expect(model.dropFaceReviewItem(id: id, onGroup: kariID))
+        #expect(model.group(byID: otherID) == nil)
+        #expect(Set(model.group(byID: kariID)?.faceIDs ?? []) == [k.id, b.id])
+        #expect(model.knownPersonSuggestions.isEmpty)
+        #expect(model.lastFaceReviewStep?.summary == "Merged into Kari")
+
+        model.undoLastFaceReviewStep()
+        #expect(model.group(byID: otherID)?.faceIDs == [b.id])
+        #expect(model.knownPersonSuggestions.map(\.groupID) == [otherID])
+    }
+
+    @Test func aDragPayloadThatIsNoCardIsIgnored() {
+        #expect(FaceRecognitionViewModel.faceReviewItemID(fromDragPayload: "number:\(UUID().uuidString)") == nil)
+        #expect(FaceRecognitionViewModel.faceReviewItemID(fromDragPayload: "review:") == nil)
+        let model = model(groups: [], faces: [])
+        #expect(!model.dropFaceReviewItem(id: "face:\(UUID().uuidString)", onGroup: UUID()))
+    }
+
     @Test func groupsWhoseFacesAreAllTooBlurryAreNotAsked() throws {
         let sharpID = UUID(), blurryID = UUID(), personID = UUID()
         let sharpBest = face(0, photo: "a", groupID: sharpID, quality: 0.6)
