@@ -11,6 +11,7 @@ nonisolated struct MatchRosterFileIO: Sendable {
     let readData: @Sendable (URL) throws -> Data
     let createDirectory: @Sendable (URL) throws -> Void
     let writeData: @Sendable (Data, URL, Data.WritingOptions) throws -> Void
+    var removeItem: @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
 
     static let system = MatchRosterFileIO(
         fileExists: { FileManager.default.fileExists(atPath: $0.path) },
@@ -170,5 +171,12 @@ actor MatchRosterService {
             persistedLastUpdated: toSave.lastUpdated,
             cancellationRequestedAfterCommit: Task.isCancelled
         ))
+    }
+
+    /// Deletes the folder's match setup: the folder is no match any more.
+    func remove(for folderURL: URL) throws {
+        let url = fileURL(for: folderURL)
+        guard fileIO.fileExists(url) else { return }
+        try fileIO.removeItem(url)
     }
 }

@@ -4340,6 +4340,32 @@ final class FaceRecognitionViewModel {
         return await persistMatchRoster(roster)
     }
 
+    /// Removes the folder's match: the teams or start list, and the folder's own number list,
+    /// are deleted with `match_roster.json`, and the match row hides again (unless the folder's
+    /// photos have shirt numbers). Names already given to face groups stay.
+    @discardableResult
+    func removeMatch(folderURL: URL) async -> Bool {
+        let owner = matchRoster?.folderURL ?? folderURL
+        matchRosterLoadTask?.cancel()
+        matchRosterLoadRequestID = UUID()
+        do {
+            try await matchRosterService.remove(for: owner)
+        } catch {
+            errorMessage = String(localized: "The match couldn't be removed from this folder. \(UserFacingErrorCause.sentence(for: error))")
+            return false
+        }
+        clearManualTeamSides()
+        matchRoster = nil
+        NotificationCenter.default.post(name: .folderMissionContextDidChange, object: owner)
+        return true
+    }
+
+    /// Whether the folder has a match to show: teams or a start list, or numbers being reviewed
+    /// with the folder's own names.
+    var hasMatchSetUp: Bool {
+        matchRoster?.isReady == true || matchRoster?.isReviewingWithoutTeams == true
+    }
+
     /// "Continue without match": review the folder's jersey numbers with no teams chosen. Numbers
     /// can still be corrected and rejected, and naming one ("Name player…") adds it to the folder's
     /// own list, so every reading of that number then suggests the name. Choosing teams later
@@ -6920,6 +6946,12 @@ extension FaceRecognitionViewModel {
                 case knownPerson(KnownPersonSuggestion.Alternative)
                 /// A player whose shirt number is in the photo: the same as typing their name.
                 case player
+                /// Someone on the folder's guest list no group is named yet: the same as typing
+                /// their name.
+                case guest
+
+                /// Answering is the same as typing the name.
+                var answersByName: Bool { self == .player || self == .guest }
             }
 
             let name: String
@@ -6933,6 +6965,19 @@ extension FaceRecognitionViewModel {
         /// unmatched face's second candidate, or the runner-ups for a group. Then the players
         /// whose numbers are elsewhere in the photo.
         var alternatives: [Alternative] {
+            let found = recognitionAlternatives
+            guard !guestAnswers.isEmpty else { return found }
+            let key = ApprovedListService.normalize
+            let taken = Set(found.map { key($0.name) })
+            return found + guestAnswers
+                .filter { !taken.contains(key($0)) }
+                .map { Alternative(name: $0, target: .guest) }
+        }
+
+        /// Guests still to find, offered last on a group still to name (see `unnamedGuestAnswers`).
+        var guestAnswers: [String] = []
+
+        private var recognitionAlternatives: [Alternative] {
             let lookalikes = lookalikeAlternatives
             guard !jerseyHints.isEmpty else { return lookalikes }
             let key = ApprovedListService.normalize
@@ -7064,7 +7109,30 @@ extension FaceRecognitionViewModel {
                 return lhs.group.id.uuidString < rhs.group.id.uuidString
             }
             .map { FaceReviewItem(kind: .unnamed(groupID: $0.group.id)) }
-        return attachingJerseyHints(to: items)
+        let guests = unnamedGuestAnswers()
+        return attachingJerseyHints(to: guests.isEmpty ? items : items.map { item in
+            var item = item
+            item.guestAnswers = guests
+            return item
+        })
+    }
+
+    /// Most guests offered as one-click answers on a group still to name.
+    static let maxGuestAnswers = 3
+
+    /// The folder's guests no face group is named yet, offered as answers on "Who is this?"
+    /// while only a few are left. A longer list would be a guess, so it stays in the name field,
+    /// which lists the guests first.
+    func unnamedGuestAnswers() -> [String] {
+        guard let guests = folderEvent?.guests, !guests.isEmpty else { return [] }
+        let key = ApprovedListService.normalize
+        let named = assignedGroupNamesNormalized(excluding: nil)
+        var seen = Set<String>()
+        let remaining = guests.map(\.name).filter { name in
+            let normalized = key(name)
+            return !normalized.isEmpty && !named.contains(normalized) && seen.insert(normalized).inserted
+        }
+        return remaining.count <= Self.maxGuestAnswers ? remaining : []
     }
 
     /// Everything waiting for a decision, whatever the browser's filters, most consequential
@@ -7371,7 +7439,7 @@ extension FaceRecognitionViewModel {
     /// from a shirt number answers as if their name were typed.
     func chooseFaceReviewAlternative(_ alternative: FaceReviewItem.Alternative, for item: FaceReviewItem) {
         switch (item.kind, alternative.target) {
-        case (_, .player):
+        case (_, .player), (_, .guest):
             nameFaceReviewItem(item, name: alternative.name)
         case (.uncertainFace(let faceID, _, _), .group(let groupID)):
             recordingFaceReviewStep(String(localized: "Moved face to \(alternative.name)")) { moveFaces([faceID], toGroup: groupID) }
@@ -7583,7 +7651,7 @@ extension FaceRecognitionViewModel {
         case .knownPerson(let suggestion):
             if isNamed(suggestion.personName) { return acceptFaceReviewItem(item) }
             // A player from a shirt number is answered by the name itself, below.
-            if let alternative = item.alternatives.first(where: { isNamed($0.name) && $0.target != .player }) {
+            if let alternative = item.alternatives.first(where: { isNamed($0.name) && !$0.target.answersByName }) {
                 return chooseFaceReviewAlternative(alternative, for: item)
             }
             recordingFaceReviewStep(String(localized: "Named \(name)")) {

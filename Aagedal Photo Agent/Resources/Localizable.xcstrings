@@ -3884,6 +3884,40 @@
         }
       }
     },
+    "%@ is on the guest list and no group is named after them yet." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ steht auf der Gästeliste, und noch keine Gruppe trägt diesen Namen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está en la lista de invitados y ningún grupo tiene todavía ese nombre."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ figure sur la liste d’invités et aucun groupe ne porte encore ce nom."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ står på gjestelisten, og ingen gruppe har fått navnet ennå."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 在嘉宾名单上，目前还没有以此命名的分组。"
+          }
+        }
+      }
+    },
     "%@ is outside the configured main ingest folder (%@). Choose the correct ingest folder in Settings → Locations or use another archive location." : {
       "localizations" : {
         "de" : {
@@ -122274,6 +122308,40 @@
         }
       }
     },
+    "Hide Match Row" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spielzeile ausblenden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ocultar la fila del partido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Masquer la ligne du match"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skjul kamplinjen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏比赛行"
+          }
+        }
+      }
+    },
     "Hide Preview" : {
       "localizations" : {
         "de" : {
@@ -122848,6 +122916,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "隐藏实时示例预览栏"
+          }
+        }
+      }
+    },
+    "Hide the match row for this folder. Match Setup… in the menu brings it back." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blende die Spielzeile für diesen Ordner aus. Mit „Spieleinrichtung …“ im Menü holst du sie zurück."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oculta la fila del partido para esta carpeta. Configuración del partido… en el menú la recupera."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Masquer la ligne du match pour ce dossier. Configuration du match… dans le menu la fait revenir."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skjul kamplinjen for denne mappen. Kampoppsett… i menyen henter den tilbake."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏此文件夹的比赛行。菜单中的“比赛设置…”可将其恢复。"
           }
         }
       }
@@ -195130,6 +195232,74 @@
         }
       }
     },
+    "Remove Match" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spiel entfernen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar el partido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirer le match"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fjern kamp"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除比赛"
+          }
+        }
+      }
+    },
+    "Remove Match: this folder isn't a match. Names already given to faces stay." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spiel entfernen: Dieser Ordner ist kein Spiel. Namen, die Gesichtern bereits gegeben wurden, bleiben."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar el partido: esta carpeta no es un partido. Los nombres ya asignados a las caras se mantienen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirer le match : ce dossier n’est pas un match. Les noms déjà donnés aux visages sont conservés."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fjern kamp: denne mappen er ikke en kamp. Navn som allerede er gitt til ansikter, blir værende."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除比赛：此文件夹不是比赛。已为人脸设置的姓名会保留。"
+          }
+        }
+      }
+    },
     "Remove Measurement Calibration" : {
       "localizations" : {
         "de" : {
@@ -197037,6 +197207,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要移除这 %lld 个已审阅的已取消请求并轮换提交周期吗？它们的历史状态将不再可用。活动请求、照片和已存储的面孔数据保持不变。"
+          }
+        }
+      }
+    },
+    "Remove the match from this folder?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spiel aus diesem Ordner entfernen?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Quitar el partido de esta carpeta?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirer le match de ce dossier ?"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fjerne kampen fra denne mappen?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要从此文件夹移除比赛吗？"
           }
         }
       }
@@ -241473,6 +241677,40 @@
         }
       }
     },
+    "The %lld numbers you named in this folder are removed too. Names already given to faces stay." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die %lld Nummern, die du in diesem Ordner benannt hast, werden ebenfalls entfernt. Namen, die Gesichtern bereits gegeben wurden, bleiben."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "También se quitan los %lld números que nombraste en esta carpeta. Los nombres ya asignados a las caras se mantienen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les %lld numéros que vous avez nommés dans ce dossier sont aussi supprimés. Les noms déjà donnés aux visages sont conservés."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De %lld numrene du har navngitt i denne mappen, fjernes også. Navn som allerede er gitt til ansikter, blir værende."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在此文件夹中命名的 %lld 个号码也会被移除。已为人脸设置的姓名会保留。"
+          }
+        }
+      }
+    },
     "The 16-bit JPEG XL conversion requires a RAW source image." : {
       "localizations" : {
         "de" : {
@@ -253219,6 +253457,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法生成蒙版。"
+          }
+        }
+      }
+    },
+    "The match couldn't be removed from this folder. %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Spiel konnte nicht aus diesem Ordner entfernt werden. %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha podido quitar el partido de esta carpeta. %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le match n’a pas pu être retiré de ce dossier. %@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kampen kunne ikke fjernes fra denne mappen. %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法从此文件夹移除比赛。%@"
           }
         }
       }
@@ -267361,6 +267633,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此文件夹过大，无法检查是否含有面孔模糊，因此不能拖出 App。请使用“导出”来共享模糊后的副本。"
+          }
+        }
+      }
+    },
+    "This folder isn't a match: remove its teams or start list. Names already given to faces stay." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Ordner ist kein Spiel: Entferne seine Teams oder seine Startliste. Namen, die Gesichtern bereits gegeben wurden, bleiben."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta carpeta no es un partido: quita sus equipos o su lista de salida. Los nombres ya asignados a las caras se mantienen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce dossier n’est pas un match : retirer ses équipes ou sa liste de départ. Les noms déjà donnés aux visages sont conservés."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne mappen er ikke en kamp: fjern lagene eller startlisten. Navn som allerede er gitt til ansikter, blir værende."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此文件夹不是比赛：移除其球队或出发名单。已为人脸设置的姓名会保留。"
           }
         }
       }

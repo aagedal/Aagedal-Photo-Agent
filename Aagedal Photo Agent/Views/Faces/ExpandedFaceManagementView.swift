@@ -277,10 +277,23 @@ struct ExpandedFaceManagementView: View {
                     }
                     // The match: Team 1 (and Team 2 for team sports) picked inline. The sort and
                     // sharpness filter moved to the window toolbar.
-                    MatchTeamPickerRow(viewModel: viewModel, folderURL: folderURL) { mode in
-                        openMatchSetup(mode)
+                    // The match row shows for a folder with a match, or whose photos have shirt
+                    // numbers; anywhere else Match Setup… in the menu starts one.
+                    if MatchRowVisibility.showsRow(
+                        hasMatch: viewModel.hasMatchSetUp,
+                        isSportsLens: viewModel.activeLens == .sports,
+                        hasJerseyNumbers: viewModel.folderHasJerseyData,
+                        isHidden: MatchRowVisibility.shared.isHidden(folderURL)
+                    ) {
+                        MatchTeamPickerRow(
+                            viewModel: viewModel,
+                            folderURL: folderURL,
+                            onHide: { MatchRowVisibility.shared.hide(folderURL) }
+                        ) { mode in
+                            openMatchSetup(mode)
+                        }
+                        Divider()
                     }
-                    Divider()
                     EventDateSuggestionRow(
                         viewModel: viewModel,
                         folderURL: folderURL,
@@ -744,6 +757,12 @@ struct ExpandedFaceManagementView: View {
                 if viewModel.activeLens.isPeopleLens {
                     Button("Match Setup…") { openMatchSetup(nil) }
                         .help("Teams, team sheets, shirt colours and the 1–9 naming slots")
+                    if viewModel.hasMatchSetUp, let folderURL {
+                        Button("Remove Match") {
+                            Task { await viewModel.removeMatch(folderURL: folderURL) }
+                        }
+                        .help("This folder isn't a match: remove its teams or start list. Names already given to faces stay.")
+                    }
                     Button("Set Up Guest List…") { showEventSetup = true }
                         .help("Pick an event whose guests are suggested first when naming faces")
                     Divider()

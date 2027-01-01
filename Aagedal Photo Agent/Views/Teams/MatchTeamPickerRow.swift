@@ -118,6 +118,28 @@ nonisolated enum MatchTeamQuickPick {
 
 // MARK: - Match row
 
+/// Folders whose empty match row the photographer hid this session. The row shows by itself
+/// only when the photos have shirt numbers; a folder with a match always shows it.
+@MainActor @Observable
+final class MatchRowVisibility {
+    static let shared = MatchRowVisibility()
+    private(set) var hiddenFolderPaths: Set<String> = []
+
+    func isHidden(_ folderURL: URL?) -> Bool {
+        folderURL.map { hiddenFolderPaths.contains($0.standardizedFileURL.path) } ?? false
+    }
+
+    func hide(_ folderURL: URL?) {
+        guard let folderURL else { return }
+        hiddenFolderPaths.insert(folderURL.standardizedFileURL.path)
+    }
+
+    /// Whether the face view shows the match row for the folder.
+    static func showsRow(hasMatch: Bool, isSportsLens: Bool, hasJerseyNumbers: Bool, isHidden: Bool) -> Bool {
+        hasMatch || ((isSportsLens || hasJerseyNumbers) && !isHidden)
+    }
+}
+
 /// The match row of the expanded face view: Team 1 (and Team 2 for team sports) as buttons that
 /// open a searchable quick pick, with the full Match Setup sheet one click away.
 struct MatchTeamPickerRow: View {
@@ -128,10 +150,14 @@ struct MatchTeamPickerRow: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let folderURL: URL?
     var layout: Layout = .row
+    /// Hides the empty row for this folder (shown because the photos have shirt numbers).
+    var onHide: (() -> Void)? = nil
     /// Opens the full Match Setup sheet, optionally in a given mode.
     var onOpenSetup: (MatchMode?) -> Void
 
     @State private var openSlot: MatchTeamQuickPickSlot?
+    @State private var confirmsRemoval = false
+    @State private var isRemoving = false
 
     private var roster: MatchRoster? { viewModel.matchRoster }
 
@@ -176,10 +202,44 @@ struct MatchTeamPickerRow: View {
             Button("Details…") { onOpenSetup(nil) }
                 .controlSize(.small)
                 .help("Match Setup: team sheets, shirt colours and the 1–9 naming slots")
+            if viewModel.hasMatchSetUp {
+                Button {
+                    if viewModel.folderPlayers.isEmpty { removeMatch() } else { confirmsRemoval = true }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .disabled(isRemoving)
+                .help("Remove Match: this folder isn't a match. Names already given to faces stay.")
+                .accessibilityLabel(Text("Remove Match"))
+            } else if let onHide {
+                Button(action: onHide) {
+                    Image(systemName: "xmark")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("Hide the match row for this folder. Match Setup… in the menu brings it back.")
+                .accessibilityLabel(Text("Hide Match Row"))
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .disabled(folderURL == nil)
+        .confirmationDialog("Remove the match from this folder?", isPresented: $confirmsRemoval) {
+            Button("Remove Match", role: .destructive) { removeMatch() }
+        } message: {
+            Text("The \(viewModel.folderPlayers.count) numbers you named in this folder are removed too. Names already given to faces stay.")
+        }
+    }
+
+    private func removeMatch() {
+        guard let folderURL, !isRemoving else { return }
+        isRemoving = true
+        Task {
+            await viewModel.removeMatch(folderURL: folderURL)
+            isRemoving = false
+        }
     }
 
     @ViewBuilder

@@ -269,4 +269,95 @@ struct EventFolderIntegrationTests {
         #expect(EventGuestCSVImport.splitRow(#""Hansen, Per","say ""hi""",x"#, delimiter: ",")
             == ["Hansen, Per", #"say "hi""#, "x"])
     }
+
+    @MainActor
+    @Test("Opening a folder with a guest list puts its guests in the face-naming suggestions")
+    func faceViewModelLoadsGuestSuggestions() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("EventGuests-Rød-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let event = PhotoEvent(name: "Test Event", guests: [EventGuest(name: "Erica Norwich"), EventGuest(name: "Sophie Elise")])
+        try await FolderEventSetupService.shared.save(FolderEventSetup(folderURL: folder, event: event))
+
+        let viewModel = FaceRecognitionViewModel(readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine(), faceModelAvailability: .available)
+        viewModel.loadFaceData(for: folder, cleanupPolicy: .never)
+        for _ in 0..<200 where viewModel.prioritizedPeopleSlots.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(viewModel.folderEvent?.name == "Test Event")
+        #expect(viewModel.prioritizedPeopleSlots.map(\.person.name) == ["Erica Norwich", "Sophie Elise"])
+    }
+
+    @MainActor
+    @Test("Opening a folder with a guest list puts its guests in the Person Shown suggestions")
+    func browserViewModelLoadsGuestSuggestions() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("EventGuestsBrowser-Rød-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let event = PhotoEvent(name: "Test Event", guests: [EventGuest(name: "Erica Norwich"), EventGuest(name: "Sophie Elise")])
+        try await FolderEventSetupService.shared.save(FolderEventSetup(folderURL: folder, event: event))
+
+        let browser = BrowserViewModel()
+        browser.loadFolder(url: folder, revealInSidebar: false, trackInRecentFolders: false)
+        for _ in 0..<200 where browser.prioritizedFolderSlots.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(browser.prioritizedFolderSlots.map(\.person.name) == ["Erica Norwich", "Sophie Elise"])
+    }
+
+    @MainActor
+    @Test("A few guests still to find are offered as answers on groups still to name")
+    func guestAnswersInReviewQueue() throws {
+        let viewModel = FaceRecognitionViewModel(readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine(), faceModelAvailability: .available)
+        let folder = URL(fileURLWithPath: "/tmp/guest-answers", isDirectory: true)
+        let two = PhotoEvent(name: "Gala", guests: [EventGuest(name: "Erica Norwich"), EventGuest(name: "Sophie Elise")])
+        viewModel.folderEventSetup = FolderEventSetup(folderURL: folder, event: two)
+        #expect(viewModel.unnamedGuestAnswers() == ["Erica Norwich", "Sophie Elise"])
+
+        let many = PhotoEvent(name: "Gala", guests: ["A One", "B Two", "C Three", "D Four"].map { EventGuest(name: $0) })
+        viewModel.folderEventSetup = FolderEventSetup(folderURL: folder, event: many)
+        #expect(viewModel.unnamedGuestAnswers().isEmpty)
+
+        var item = FaceRecognitionViewModel.FaceReviewItem(kind: .unnamed(groupID: UUID()))
+        item.guestAnswers = ["Erica Norwich"]
+        #expect(item.alternatives.map(\.name) == ["Erica Norwich"])
+        #expect(item.alternatives.first?.target == .guest)
+        #expect(item.alternatives.first?.target.answersByName == true)
+    }
+
+    @MainActor
+    @Test("The match row shows for a match or shirt numbers, and hides when dismissed")
+    func matchRowVisibility() {
+        #expect(!MatchRowVisibility.showsRow(hasMatch: false, isSportsLens: false, hasJerseyNumbers: false, isHidden: false))
+        #expect(MatchRowVisibility.showsRow(hasMatch: true, isSportsLens: false, hasJerseyNumbers: false, isHidden: true))
+        #expect(MatchRowVisibility.showsRow(hasMatch: false, isSportsLens: false, hasJerseyNumbers: true, isHidden: false))
+        #expect(!MatchRowVisibility.showsRow(hasMatch: false, isSportsLens: true, hasJerseyNumbers: true, isHidden: true))
+    }
+
+    @MainActor
+    @Test("Removing the match deletes the folder's match setup")
+    func removeMatchDeletesRoster() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("RemoveMatch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var roster = MatchRoster(folderURL: folder)
+        roster.reviewsWithoutTeams = true
+        _ = try await MatchRosterService.shared.save(roster, requestID: UUID())
+        let file = MatchRosterService.fileURL(for: folder)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+
+        let viewModel = FaceRecognitionViewModel(readService: SwiftExifReadService(),
+            writeEngine: SwiftExifWriteEngine(), faceModelAvailability: .available)
+        viewModel.matchRoster = roster
+        #expect(viewModel.hasMatchSetUp)
+        #expect(await viewModel.removeMatch(folderURL: folder))
+        #expect(viewModel.matchRoster == nil)
+        #expect(!viewModel.hasMatchSetUp)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
 }

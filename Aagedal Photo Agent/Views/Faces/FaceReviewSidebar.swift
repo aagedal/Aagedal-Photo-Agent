@@ -1032,7 +1032,8 @@ private struct FaceReviewRow: View {
             }
             ForEach(Array(alternatives.enumerated()), id: \.offset) { index, alternative in
                 actionButton(alternativeLabel(alternative),
-                             systemImage: alternative.jersey == nil ? "arrow.right" : "tshirt",
+                             systemImage: alternative.jersey != nil ? "tshirt"
+                                : alternative.target == .guest ? "list.bullet.rectangle" : "arrow.right",
                              key: "\(index + 2)", prominent: false) { onAlternative(alternative) }
                     .help(alternativeHelp(alternative))
             }
@@ -1095,6 +1096,8 @@ private struct FaceReviewRow: View {
                 ? String(localized: "Name the group \(alternative.name).")
                 : String(localized: "\(alternative.name) already has a group here. This merges the groups.")
         case .player: playerEffect(alternative.name)
+        case .guest:
+            String(localized: "\(alternative.name) is on the guest list and no group is named after them yet.") + " " + playerEffect(alternative.name)
         }
         guard let jersey = alternative.jersey else { return effect }
         return "\(teamSheetSentence(jersey, player: alternative.name)) \(effect)"

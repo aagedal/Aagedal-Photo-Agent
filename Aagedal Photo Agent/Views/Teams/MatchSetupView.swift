@@ -472,6 +472,21 @@ struct MatchSetupView: View {
             HStack(spacing: 12) {
                 Button("Close") { dismiss() }
                     .disabled(isSavingInlineTeam || isSavingMatch)
+                if viewModel.hasMatchSetUp, let folderURL {
+                    Button("Remove Match") {
+                        isSavingMatch = true
+                        Task {
+                            defer { isSavingMatch = false }
+                            if await viewModel.removeMatch(folderURL: folderURL) {
+                                dismiss()
+                            } else {
+                                matchSaveErrorMessage = viewModel.errorMessage
+                            }
+                        }
+                    }
+                    .disabled(isSavingInlineTeam || isSavingMatch)
+                    .help("This folder isn't a match: remove its teams or start list. Names already given to faces stay.")
+                }
                 if let hint = saveDisabledHint {
                     Text(hint)
                         .font(.caption)
