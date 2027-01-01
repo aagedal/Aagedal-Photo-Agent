@@ -601,6 +601,9 @@ final class MetadataViewModel {
     @ObservationIgnored private var geocodingTask: Task<Void, Never>?
     @ObservationIgnored private var geocodingRequestID: UInt64 = 0
     @ObservationIgnored private var batchMetadataByURL: [URL: IPTCMetadata] = [:]
+    /// Each selected photo's live variable anchors (app sidecar), reconciled against the batch
+    /// load's metadata. Lets a value picked from the "Multiple" badge carry its anchors along.
+    @ObservationIgnored private var batchProvenanceByURL: [URL: MetadataVariableProvenance] = [:]
 
     init(
         readService: SwiftExifReadService,
@@ -955,6 +958,7 @@ final class MetadataViewModel {
             batchLocationsShownMutation = .untouched
             batchImageSupplierMutation = .untouched
             batchMetadataByURL = [:]
+            batchProvenanceByURL = [:]
         } else if !preservesUnsavedEdits {
             // This reload replaces the editor with the files' values, so explicit list changes
             // it no longer shows must not ride along into the next save.
@@ -972,12 +976,14 @@ final class MetadataViewModel {
             isLoading = false
             isLoadingBatchMetadata = false
             batchMetadataByURL = [:]
+            batchProvenanceByURL = [:]
             deferredLoadActions = nil
             return
         }
 
         if images.count == 1 {
             batchMetadataByURL = [:]
+            batchProvenanceByURL = [:]
             let imageURL = images[0].url
 
             // When reloading the same image (e.g. auto-refresh after external edit),
@@ -1284,6 +1290,7 @@ final class MetadataViewModel {
         let urls = images.map(\.url)
         var allMetadata: [IPTCMetadata] = []
         var metadataByURL: [URL: IPTCMetadata] = [:]
+        var provenanceByURL: [URL: MetadataVariableProvenance] = [:]
         var hasPendingSidecar = false
 
         do {
@@ -1323,6 +1330,10 @@ final class MetadataViewModel {
                 }
                 allMetadata.append(meta)
                 metadataByURL[image.url] = meta
+                if let provenance = sourceFacts?.appSidecar?.variableProvenance?
+                    .reconciling(with: meta).reconciled, provenance.hasAnyLiveSpans {
+                    provenanceByURL[image.url] = provenance
+                }
             }
         } catch is CancellationError {
             // Superseded by a newer selection; its load owns the editor now.
@@ -1343,11 +1354,15 @@ final class MetadataViewModel {
               Set(selectedURLs) == selectionSnapshot else { return false }
         selectedHavePendingSidecars = hasPendingSidecar
 
-        publishBatchMetadata(allMetadata, metadataByURL: metadataByURL, isReload: isReload)
+        publishBatchMetadata(allMetadata, metadataByURL: metadataByURL,
+                             provenanceByURL: provenanceByURL, isReload: isReload)
         return true
     }
 
-    private func publishBatchMetadata(_ allMetadata: [IPTCMetadata], metadataByURL: [URL: IPTCMetadata], isReload: Bool) {
+    /// `provenanceByURL` nil keeps the anchors already known; each use re-checks them against
+    /// the photo's current text.
+    private func publishBatchMetadata(_ allMetadata: [IPTCMetadata], metadataByURL: [URL: IPTCMetadata],
+                                      provenanceByURL: [URL: MetadataVariableProvenance]? = nil, isReload: Bool) {
         guard !allMetadata.isEmpty else { return }
         // Compute common values and differing fields
         var common = IPTCMetadata()
@@ -1418,6 +1433,7 @@ final class MetadataViewModel {
         self.batchPartialPersonShown = listSummary.selection(for: .personShown).partial
         self.batchListSelectionSummary = listSummary
         self.batchMetadataByURL = metadataByURL
+        if let provenanceByURL { self.batchProvenanceByURL = provenanceByURL }
 
         // GPS - check if all have the same coordinates
         let latitudes = allMetadata.compactMap(\.latitude)
@@ -1855,7 +1871,10 @@ final class MetadataViewModel {
                 if lhs.count != rhs.count { return lhs.count > rhs.count }
                 return lhs.value.localizedStandardCompare(rhs.value) == .orderedAscending
             }
-        var choices: [BatchFieldValueChoice] = ranked.map { BatchFieldValueChoice(value: $0.value, count: $0.count) }
+        var choices: [BatchFieldValueChoice] = ranked.map {
+            BatchFieldValueChoice(value: $0.value, count: $0.count,
+                                  hasAnchors: batchAnchorSource(for: key, value: $0.value) != nil)
+        }
         if emptyCount > 0 {
             choices.append(BatchFieldValueChoice(value: nil, count: emptyCount))
         }
@@ -1876,12 +1895,71 @@ final class MetadataViewModel {
             batchFieldMutations.removeValue(forKey: field)
             batchTextIntentEditorValues.removeValue(forKey: field)
             batchTextAppendTokens.removeValue(forKey: field)
+            pendingBatchAnchorCopy = batchAnchorSource(for: key, value: value).map {
+                (key: key, value: value, sourceURL: $0.url, provenance: $0.provenance)
+            }
         } else {
+            pendingBatchAnchorCopy = nil
             editingMetadata[keyPath: path] = nil
             setBatchTextIntent(.clear, for: field, editorValue: nil)
         }
         hasChanges = true
         return true
+    }
+
+    /// The anchors a picked value brings along, copied once the commit that writes the value is
+    /// queued (see `copyPendingBatchAnchors()`).
+    @ObservationIgnored private var pendingBatchAnchorCopy: (key: String, value: String, sourceURL: URL,
+                                                             provenance: FieldVariableProvenance)?
+
+    /// A selected photo whose `key` field holds exactly `value` with live variable anchors, in
+    /// selection order, and those anchors.
+    private func batchAnchorSource(for key: String, value: String) -> (url: URL, provenance: FieldVariableProvenance)? {
+        guard MetadataVariableProvenance.trackedFieldKeys.contains(key) else { return nil }
+        for url in selectedURLs {
+            guard let metadata = batchMetadataByURL[url],
+                  MetadataVariableProvenance.fieldText(for: key, in: metadata) == value,
+                  let fieldProv = batchProvenanceByURL[url]?.fieldProvenance(for: key),
+                  fieldProv.isValid(for: value) else { continue }
+            return (url, fieldProv)
+        }
+        return nil
+    }
+
+    /// Gives every other selected photo the picked value's variable anchors. Queued behind the
+    /// batch write, which has by then reconciled (archived) each photo's old anchors for the
+    /// field; a photo whose write failed keeps different text, and its next load archives the
+    /// copied anchors as an external edit instead of trusting them.
+    func copyPendingBatchAnchors() {
+        guard let copy = pendingBatchAnchorCopy else { return }
+        pendingBatchAnchorCopy = nil
+        guard isBatchEdit, let folderURL = currentFolderURL else { return }
+        let targets = selectedURLs.filter { $0 != copy.sourceURL }
+        guard !targets.isEmpty else { return }
+        let fallbackByURL = batchMetadataByURL.filter { targets.contains($0.key) }
+        let service = sidecarService
+        let priorWrite = writeTask
+        // Taking over `writeTask` advances its generation, so the batch write it chains behind
+        // no longer clears `isSaving`; this task owns that now.
+        let generation = writeTaskGeneration + 1
+        isSaving = true
+        writeTask = Task {
+            defer { if self.writeTaskGeneration == generation { self.isSaving = false } }
+            await priorWrite?.value
+            for url in targets {
+                var fallback = fallbackByURL[url] ?? IPTCMetadata()
+                MetadataVariableProvenance.setFieldText(copy.value, for: copy.key, in: &fallback)
+                let installed = try? await service.updateVariableProvenanceSerialized(
+                    fallbackMetadata: fallback, for: url, in: folderURL
+                ) { provenance in
+                    provenance.setFieldProvenance(copy.provenance, for: copy.key)
+                }
+                guard self.currentFolderURL == folderURL, self.selectedURLs.contains(url) else { continue }
+                if let live = installed?.variableProvenance, live.hasAnyLiveSpans {
+                    self.batchProvenanceByURL[url] = live
+                }
+            }
+        }
     }
 
     /// Scalar text fields whose mixed values can be listed and picked from. `source` is written
@@ -6942,6 +7020,7 @@ final class MetadataViewModel {
                 batchLocationsShownMutation = .untouched
                 batchImageSupplierMutation = .untouched
                 batchMetadataByURL = [:]
+                batchProvenanceByURL = [:]
             }
             hasChanges = false
             selectedHavePendingSidecars = false
@@ -7859,6 +7938,8 @@ final class MetadataViewModel {
 nonisolated struct BatchFieldValueChoice: Identifiable, Hashable, Sendable {
     let value: String?
     let count: Int
+    /// A photo holding this value has variable anchors in it; picking it copies them.
+    var hasAnchors: Bool = false
     var id: String { value.map { "v:" + $0 } ?? "empty" }
 }
 

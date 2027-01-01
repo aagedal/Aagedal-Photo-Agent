@@ -2055,4 +2055,43 @@ extension MetadataBatchSelectionTests {
             #expect(read.credit == "Desk")
         }
     }
+
+    @Test("picking a value copies its variable anchors to the other photos")
+    func pickedValueCopiesAnchors() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try await pickFixture(in: folder)
+        // a.jpg's "Oslo" came from {field:city}.
+        let span = VariableProvenanceSpan(location: 0, length: 4, variableToken: "{field:city}",
+                                          resolvedValue: "Oslo", renderedText: "Oslo")
+        let anchored = FieldVariableProvenance(lastResolvedText: "Oslo", spans: [span])
+        _ = try await MetadataSidecarService().saveVariableProvenanceSerialized(
+            MetadataVariableProvenance(fields: ["description": anchored]),
+            fallbackMetadata: IPTCMetadata(description: "Oslo", credit: "Desk"), for: urls[0], in: folder)
+        let model = try await loadedPickBatch(urls, in: folder)
+
+        let choices = model.batchValueChoices(for: "description")
+        #expect(choices.first { $0.value == "Oslo" }?.hasAnchors == true)
+        #expect(choices.first { $0.value == "Bergen" }?.hasAnchors == false)
+
+        model.applyBatchValueChoice("Oslo", for: "description")
+        model.writeMetadata()
+        model.copyPendingBatchAnchors()
+        try await waitForSave(model)
+        await model.waitForPendingWrites()
+
+        for url in urls {
+            #expect(try await SwiftExifReadService().readFullMetadata(url: url).description == "Oslo")
+            let sidecar = try #require(MetadataSidecarService().loadSidecar(for: url, in: folder))
+            let fieldProv = try #require(sidecar.variableProvenance?.fieldProvenance(for: "description"))
+            #expect(fieldProv.lastResolvedText == "Oslo")
+            #expect(fieldProv.spans.map(\.variableToken) == ["{field:city}"])
+        }
+        // b.jpg's "Bergen" anchors were none, so nothing was archived for it; the load of a
+        // single photo now keeps the copied anchors as live.
+        let single = MetadataViewModel(readService: SwiftExifReadService(), writeEngine: SwiftExifWriteEngine())
+        single.loadMetadata(for: [ImageFile(url: urls[1])], folderURL: folder)
+        try await waitForSingleLoad(single)
+        #expect(single.variableProvenance?.fieldProvenance(for: "description")?.spans.count == 1)
+    }
 }

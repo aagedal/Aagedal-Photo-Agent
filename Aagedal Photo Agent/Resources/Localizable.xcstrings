@@ -116686,6 +116686,74 @@
         }
       }
     },
+    "Has variable anchors" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hat Variablenanker"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiene anclas de variable"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contient des ancres de variable"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Har variabelankre"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "含变量锚点"
+          }
+        }
+      }
+    },
+    "Has variable anchors; picking this value copies them to the other photos" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hat Variablenanker. Wenn du diesen Wert wählst, werden sie auf die anderen Fotos kopiert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiene anclas de variable. Al elegir este valor, se copian a las demás fotos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contient des ancres de variable. Choisir cette valeur les copie sur les autres photos."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Har variabelankre. Velger du denne verdien, kopieres de til de andre bildene."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "含变量锚点。选择此值会将其复制到其他照片。"
+          }
+        }
+      }
+    },
     "Hash Algorithm" : {
       "localizations" : {
         "de" : {

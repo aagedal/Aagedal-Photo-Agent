@@ -790,6 +790,39 @@ struct MetadataSidecarService: Sendable {
         }
     }
 
+    /// Mutates only `variableProvenance` in the photo's app sidecar under the photo lock, so the
+    /// change lands on whatever record a preceding write installed. `fallbackMetadata` seeds a
+    /// new sidecar when the photo has none.
+    func updateVariableProvenanceSerialized(
+        fallbackMetadata: IPTCMetadata,
+        for imageURL: URL,
+        in folderURL: URL,
+        mutation: @escaping @Sendable (inout MetadataVariableProvenance) -> Void
+    ) async throws -> MetadataSidecar? {
+        try Task.checkCancellation()
+        return try await MetadataIOCoordinator.shared.withLock(MetadataIOKey.key(for: imageURL)) { @MetadataSidecarFilesystemActor in
+            let current = try self.loadOwnedSidecarForMutation(for: imageURL, in: folderURL)
+            var provenance = current?.variableProvenance ?? MetadataVariableProvenance()
+            mutation(&provenance)
+            let normalized = provenance.normalizedForPersistence
+            if current == nil && normalized == nil { return nil }
+            var updated = current ?? MetadataSidecar(
+                sourceFile: imageURL.lastPathComponent,
+                pendingChanges: false,
+                metadata: fallbackMetadata,
+                imageMetadataSnapshot: fallbackMetadata
+            )
+            guard updated.variableProvenance != normalized else { return updated }
+            updated.variableProvenance = normalized
+            return try self.saveSidecar(
+                updated,
+                for: imageURL,
+                in: folderURL,
+                preserveModificationDate: current != nil
+            )
+        }
+    }
+
     /// Builds batch metadata and its history from the same revision under the photo lock.
     /// The fallback is used only when no current or legacy record exists.
     @MetadataSidecarFilesystemActor

@@ -2210,9 +2210,15 @@ struct MetadataPanel: View {
             supports: { fieldKey in viewModel.canPickBatchValue(for: fieldKey) },
             choices: { fieldKey in viewModel.batchValueChoices(for: fieldKey) },
             apply: { fieldKey, value in
-                flushBufferedFields()
-                guard viewModel.applyBatchValueChoice(value, for: fieldKey) else { return }
-                commitEdits()
+                // Let the popover close and the field show the value before the save and the
+                // panel/grid refresh it triggers run, so the click feels immediate.
+                Task { @MainActor in
+                    await Task.yield()
+                    flushBufferedFields()
+                    guard viewModel.applyBatchValueChoice(value, for: fieldKey) else { return }
+                    commitEdits()
+                    viewModel.copyPendingBatchAnchors()
+                }
             }
         ) : nil)
         .environment(\.metadataEditorSelection, viewModel.selectedURLs)
@@ -5251,6 +5257,14 @@ private struct BatchValueChoiceRow: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+
+                if choice.hasAnchors {
+                    Image(systemName: "curlybraces")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .help("Has variable anchors; picking this value copies them to the other photos")
+                        .accessibilityLabel("Has variable anchors")
+                }
 
                 Text(choice.count == 1
                      ? String(localized: "1 photo")
