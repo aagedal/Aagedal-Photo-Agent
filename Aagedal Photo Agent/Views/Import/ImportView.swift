@@ -77,13 +77,15 @@ struct ImportView: View {
             let backupLabel = backupRoots.count > 1
                 ? String(localized: "Backup copies: \(preflight.backupCollisionCount) existing files")
                 : String(localized: "Backup copy: \(preflight.backupCollisionCount) existing files")
-            Text(
-                String(localized: "Destination: \(preflight.primaryCollisionCount) existing files") + "\n"
-                    + "\(preflight.primaryRoot.path)\n\n"
-                    + backupLabel + "\n"
-                    + backupText
-                    + "\n\n" + String(localized: "No destination files will be changed unless you confirm.")
-            )
+            // Joined from parts: one long `+` chain exceeds Xcode 26's type-checker time limit.
+            let destinationLabel: String = String(localized: "Destination: \(preflight.primaryCollisionCount) existing files")
+            let confirmNote: String = String(localized: "No destination files will be changed unless you confirm.")
+            let lines: [String] = [
+                destinationLabel, preflight.primaryRoot.path, "",
+                backupLabel, backupText, "",
+                confirmNote,
+            ]
+            Text(lines.joined(separator: "\n"))
         }
     }
 
@@ -927,9 +929,10 @@ struct ImportView: View {
                         let matchedPhotosText = selectedMatches == 1
                             ? String(localized: "1 selected photo")
                             : String(localized: "\(selectedMatches) selected photos")
-                        Text(String(localized: "\(memosText) matched to \(matchedPhotosText)")
-                             + (report.ambiguous.isEmpty ? "" : " · " + String(localized: "\(report.ambiguous.count) ambiguous and skipped"))
-                             + (report.orphanMemoURLs.isEmpty ? "" : " · " + String(localized: "\(report.orphanMemoURLs.count) orphaned")))
+                        let reportParts: [String] = [String(localized: "\(memosText) matched to \(matchedPhotosText)")]
+                            + (report.ambiguous.isEmpty ? [] : [String(localized: "\(report.ambiguous.count) ambiguous and skipped")])
+                            + (report.orphanMemoURLs.isEmpty ? [] : [String(localized: "\(report.orphanMemoURLs.count) orphaned")])
+                        Text(reportParts.joined(separator: " · "))
                             .font(.caption)
                             .foregroundStyle(report.ambiguous.isEmpty ? Color.secondary : Color.orange)
                     } else if !viewModel.configuration.additionalSourceURLs.isEmpty,
