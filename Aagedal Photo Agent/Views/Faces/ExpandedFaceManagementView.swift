@@ -283,12 +283,14 @@ struct ExpandedFaceManagementView: View {
                         hasMatch: viewModel.hasMatchSetUp,
                         isSportsLens: viewModel.activeLens == .sports,
                         hasJerseyNumbers: viewModel.folderHasJerseyData,
-                        isHidden: MatchRowVisibility.shared.isHidden(folderURL)
+                        isHidden: viewModel.folderPreferences.hidesMatchRow == true
                     ) {
                         MatchTeamPickerRow(
                             viewModel: viewModel,
                             folderURL: folderURL,
-                            onHide: { MatchRowVisibility.shared.hide(folderURL) }
+                            onHide: {
+                                Task { await viewModel.updateFolderPreferences { $0.hidesMatchRow = true } }
+                            }
                         ) { mode in
                             openMatchSetup(mode)
                         }

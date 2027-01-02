@@ -118,23 +118,10 @@ nonisolated enum MatchTeamQuickPick {
 
 // MARK: - Match row
 
-/// Folders whose empty match row the photographer hid this session. The row shows by itself
-/// only when the photos have shirt numbers; a folder with a match always shows it.
-@MainActor @Observable
-final class MatchRowVisibility {
-    static let shared = MatchRowVisibility()
-    private(set) var hiddenFolderPaths: Set<String> = []
-
-    func isHidden(_ folderURL: URL?) -> Bool {
-        folderURL.map { hiddenFolderPaths.contains($0.standardizedFileURL.path) } ?? false
-    }
-
-    func hide(_ folderURL: URL?) {
-        guard let folderURL else { return }
-        hiddenFolderPaths.insert(folderURL.standardizedFileURL.path)
-    }
-
-    /// Whether the face view shows the match row for the folder.
+/// When the face view shows the match row: always for a folder with a match; otherwise when the
+/// photos have shirt numbers, unless the photographer hid it for the folder (saved in its
+/// `FolderPreferences`).
+nonisolated enum MatchRowVisibility {
     static func showsRow(hasMatch: Bool, isSportsLens: Bool, hasJerseyNumbers: Bool, isHidden: Bool) -> Bool {
         hasMatch || ((isSportsLens || hasJerseyNumbers) && !isHidden)
     }
@@ -219,7 +206,7 @@ struct MatchTeamPickerRow: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
-                .help("Hide the match row for this folder. Match Setup… in the menu brings it back.")
+                .help("Hide the match row for this folder. Match Setup… in the menu sets up a match any time.")
                 .accessibilityLabel(Text("Hide Match Row"))
             }
         }

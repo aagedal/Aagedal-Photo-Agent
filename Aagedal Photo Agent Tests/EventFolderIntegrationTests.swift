@@ -368,4 +368,51 @@ struct EventFolderIntegrationTests {
         #expect(!viewModel.hasMatchSetUp)
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
+
+    @Test("Face groups one letter off a guest are pointed out until settled")
+    func guestSpellingMismatches() {
+        let erica = EventGuest(name: "Erica Norwich")
+        let sophie = EventGuest(name: "Sophie Elise")
+        let erika = (id: UUID(), name: "Erika Norwich")
+        let groups = [erika, (id: UUID(), name: "Sophie Elise"), (id: UUID(), name: "Carina Dahl")]
+
+        let found = GuestSpellingMismatch.find(guests: [erica, sophie], groups: groups)
+        #expect(found.count == 1)
+        #expect(found.first?.groupID == erika.id)
+        #expect(found.first?.guestID == erica.id)
+        #expect(found.first?.groupName == "Erika Norwich")
+
+        // Marked as different people: no longer pointed out.
+        let key = GuestSpellingMismatch.pairKey(groupName: "Erika Norwich", guestName: "Erica Norwich")
+        #expect(GuestSpellingMismatch.find(guests: [erica, sophie], groups: groups, differentPeople: [key]).isEmpty)
+        // A guest some group already has exactly is found: a near group is another person.
+        #expect(GuestSpellingMismatch.find(guests: [erica], groups: groups + [(id: UUID(), name: "erica norwich")]).isEmpty)
+    }
+
+    @MainActor
+    @Test("Different people keep the guest offered in the face queue")
+    func differentPeopleKeepsGuestAnswer() {
+        let key = GuestSpellingMismatch.pairKey(groupName: "Erika Norwich", guestName: "Erica Norwich")
+        #expect(FaceRecognitionViewModel.guestAnswers(
+            guests: ["Erica Norwich"], groupNames: ["Erika Norwich"], differentPeople: [key]
+        ) == ["Erica Norwich"])
+    }
+
+    @Test("Folder preferences save with the folder and merge changes")
+    func folderPreferencesRoundTrip() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FolderPreferences-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let service = FolderPreferencesService()
+        #expect(await service.load(for: folder) == FolderPreferences())
+
+        _ = try await service.update(for: folder) { $0.hidesMatchRow = true }
+        _ = try await service.update(for: folder) { $0.differentPeopleSpellings = ["a|b"] }
+        let loaded = await service.load(for: folder)
+        #expect(loaded.hidesMatchRow == true)
+        #expect(loaded.differentPeopleSpellings == ["a|b"])
+        #expect(loaded.hidesEventDateSuggestion == nil)
+        #expect(FileManager.default.fileExists(atPath: FolderPreferencesService.fileURL(for: folder).path))
+    }
 }

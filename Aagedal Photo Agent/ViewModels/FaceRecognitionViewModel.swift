@@ -1161,6 +1161,59 @@ final class FaceRecognitionViewModel {
         didSet { rematchKnownPeopleIfPrioritiesChanged() }
     }
 
+    /// The displayed folder's own small choices (hidden rows, "different people" spellings).
+    var folderPreferences = FolderPreferences()
+    @ObservationIgnored private var spellingMismatchCache: (key: Int, value: [GuestSpellingMismatch])?
+
+    /// Face groups named one letter off a guest, not yet settled. Cached: it compares every
+    /// named group with every guest still to find.
+    var guestSpellingMismatches: [GuestSpellingMismatch] {
+        guard let event = folderEvent, !event.guests.isEmpty else { return [] }
+        let groups = sortedGroups.compactMap { group -> (id: UUID, name: String)? in
+            guard group.id != Self.unmatchedGroupID,
+                  let name = group.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+            return (group.id, name)
+        }
+        var hasher = Hasher()
+        hasher.combine(event.guests.map(\.name))
+        hasher.combine(event.guests.map(\.id))
+        hasher.combine(groups.map(\.name))
+        hasher.combine(groups.map(\.id))
+        hasher.combine(folderPreferences.differentPeopleSpellings)
+        let key = hasher.finalize()
+        if let cache = spellingMismatchCache, cache.key == key { return cache.value }
+        let value = GuestSpellingMismatch.find(
+            guests: event.guests, groups: groups,
+            differentPeople: folderPreferences.differentPeopleSpellingSet
+        )
+        spellingMismatchCache = (key, value)
+        return value
+    }
+
+    /// Changes and saves the displayed folder's preferences.
+    @discardableResult
+    func updateFolderPreferences(_ change: @escaping @Sendable (inout FolderPreferences) -> Void) async -> Bool {
+        guard let folderURL = displayedFolderURL?.standardizedFileURL else { return false }
+        do {
+            let saved = try await FolderPreferencesService.shared.update(for: folderURL, change)
+            if displayedFolderURL?.standardizedFileURL == folderURL { folderPreferences = saved }
+            return true
+        } catch {
+            errorMessage = String(localized: "This choice couldn't be saved with the folder. \(UserFacingErrorCause.sentence(for: error))")
+            return false
+        }
+    }
+
+    /// "Different people": the group and the guest keep their spellings and stop being pointed out.
+    func markDifferentPeople(_ mismatch: GuestSpellingMismatch) async {
+        let key = mismatch.pairKey
+        await updateFolderPreferences { preferences in
+            var pairs = preferences.differentPeopleSpellings ?? []
+            if !pairs.contains(key) { pairs.append(key) }
+            preferences.differentPeopleSpellings = pairs
+        }
+    }
+
     /// The event whose guest list applies to this folder: its own setup, else the event the
     /// linked mission references. Read live from the Events library.
     var folderEvent: PhotoEvent? {
@@ -1211,18 +1264,21 @@ final class FaceRecognitionViewModel {
         guard let targetURL = (folderURL ?? displayedFolderURL)?.standardizedFileURL else {
             folderMissionContext = nil
             folderEventSetup = nil
+            folderPreferences = FolderPreferences()
             matchRoster = nil
             return
         }
         missionContextLoadTask = Task { [weak self] in
             let loaded = await FolderMissionContextService.shared.loadWithOwnerFolder(for: targetURL)
             let loadedEventSetup = await FolderEventSetupService.shared.loadWithOwnerFolder(for: targetURL)
+            let loadedPreferences = await FolderPreferencesService.shared.load(for: targetURL)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self,
                       self.displayedFolderURL?.standardizedFileURL == targetURL else { return }
                 self.folderMissionContext = loaded?.context
                 self.folderEventSetup = loadedEventSetup
+                self.folderPreferences = loadedPreferences
             }
             guard let self else { return }
             _ = await self.loadMatchRoster(for: targetURL)
@@ -1640,6 +1696,7 @@ final class FaceRecognitionViewModel {
         missionContextLoadTask?.cancel()
         folderMissionContext = nil
         folderEventSetup = nil
+        folderPreferences = FolderPreferences()
         lensPrewarmTask?.cancel()
         faceDataLoadTask?.cancel()
         mergeSuggestionsTask?.cancel()
@@ -1756,6 +1813,7 @@ final class FaceRecognitionViewModel {
             missionContextLoadTask?.cancel()
             folderMissionContext = nil
             folderEventSetup = nil
+            folderPreferences = FolderPreferences()
         }
         displayedFolderURL = standardizedURL
         refreshFolderMissionContext(for: standardizedURL)
@@ -7123,14 +7181,16 @@ extension FaceRecognitionViewModel {
             guard let name = group.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
             return name
         }
-        return Self.guestAnswers(guests: guests.map(\.name), groupNames: groupNames)
+        return Self.guestAnswers(guests: guests.map(\.name), groupNames: groupNames,
+                                 differentPeople: folderPreferences.differentPeopleSpellingSet)
     }
 
     /// Guests still to find: not the name of a group, nor one letter off one ("Erika Norwich"
     /// for the guest "Erica Norwich" is most likely that guest, and answering with the list's
-    /// spelling would split them into two groups). Only while at most `maxGuestAnswers` are left:
+    /// spelling would split them into two groups) unless the photographer said they are
+    /// different people. Only while at most `maxGuestAnswers` are left:
     /// a longer list would be a guess, so it stays in the name field, which lists the guests first.
-    static func guestAnswers(guests: [String], groupNames: [String]) -> [String] {
+    static func guestAnswers(guests: [String], groupNames: [String], differentPeople: Set<String> = []) -> [String] {
         let key = ApprovedListService.normalize
         let named = Set(groupNames.map(key))
         var seen = Set<String>()
@@ -7141,7 +7201,10 @@ extension FaceRecognitionViewModel {
         // Near spellings are only worth checking for a short list.
         guard unnamed.count <= 4 * maxGuestAnswers else { return [] }
         let remaining = unnamed.filter { guest in
-            !groupNames.contains { EventGuestNameMatching.isPossibleDuplicate($0, guest) }
+            !groupNames.contains { name in
+                EventGuestNameMatching.isPossibleDuplicate(name, guest)
+                    && !differentPeople.contains(GuestSpellingMismatch.pairKey(groupName: name, guestName: guest))
+            }
         }
         return remaining.count <= maxGuestAnswers ? remaining : []
     }

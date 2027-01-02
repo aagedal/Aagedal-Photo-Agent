@@ -182,13 +182,139 @@ struct EventGuestListRow: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
+            let mismatches = viewModel.guestSpellingMismatches
+            if let first = mismatches.first {
+                GuestSpellingNotice(viewModel: viewModel, event: event, mismatch: first, all: mismatches)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 5)
+            }
+        }
+    }
+}
+
+/// Points out a face group named one letter off a guest ("Erika Norwich" and the guest "Erica
+/// Norwich"). It may be a typo or two people, so nothing changes until the photographer picks
+/// a spelling or says they are different people.
+struct GuestSpellingNotice: View {
+    @Bindable var viewModel: FaceRecognitionViewModel
+    let event: PhotoEvent
+    let mismatch: GuestSpellingMismatch
+    let all: [GuestSpellingMismatch]
+
+    @State private var showAll = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.yellow)
+                .accessibilityHidden(true)
+            Text(Self.sentence(mismatch))
+                .font(.caption)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(Self.explanation)
+            GuestSpellingActions(viewModel: viewModel, event: event, mismatch: mismatch)
+            if all.count > 1 {
+                Button(String(localized: "\(all.count - 1) More…", comment: "More face group names one letter off the guest list")) {
+                    showAll = true
+                }
+                .controlSize(.small)
+                .popover(isPresented: $showAll, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Names one letter off the guest list")
+                            .font(.headline)
+                        Text(Self.explanation)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Divider()
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(all) { item in
+                                    HStack(spacing: 6) {
+                                        Text(Self.sentence(item))
+                                            .font(.callout)
+                                            .lineLimit(2)
+                                        Spacer(minLength: 8)
+                                        GuestSpellingActions(viewModel: viewModel, event: event, mismatch: item)
+                                    }
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 320)
+                    }
+                    .padding(14)
+                    .frame(width: 460)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    static func sentence(_ mismatch: GuestSpellingMismatch) -> String {
+        String(localized: "The face group “\(mismatch.groupName)” is one letter off the guest “\(mismatch.guestName)”.")
+    }
+
+    static let explanation = String(localized: "Maybe a typo, maybe two different people. Until the spellings match, guest coverage doesn't count the group as that guest.")
+}
+
+/// Settle one near spelling: rename the face group, change the guest list, or keep both.
+private struct GuestSpellingActions: View {
+    @Bindable var viewModel: FaceRecognitionViewModel
+    let event: PhotoEvent
+    let mismatch: GuestSpellingMismatch
+
+    @State private var store = EventStore.shared
+    @State private var errorMessage: String?
+
+    var body: some View {
+        Menu(String(localized: "Fix…", comment: "Menu to settle a face group name one letter off a guest")) {
+            Button(String(localized: "Rename Group to “\(mismatch.guestName)”")) {
+                viewModel.nameGroup(mismatch.groupID, name: mismatch.guestName)
+            }
+            Button(String(localized: "Change Guest List to “\(mismatch.groupName)”")) {
+                Task { await renameGuest() }
+            }
+            .disabled(store.event(byID: event.id) == nil)
+            Divider()
+            Button(String(localized: "Different People")) {
+                Task { await viewModel.markDifferentPeople(mismatch) }
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .controlSize(.small)
+        .help(String(localized: "Pick one spelling for both, or keep them apart as different people"))
+        .alert(
+            String(localized: "The guest list couldn't be changed"),
+            isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
+            presenting: errorMessage
+        ) { _ in
+            Button("OK") { errorMessage = nil }
+        } message: { message in
+            Text(message)
+        }
+    }
+
+    /// Changes the guest's name in the Events library (every folder using the event follows).
+    private func renameGuest() async {
+        guard var event = store.event(byID: event.id),
+              let index = event.guests.firstIndex(where: { $0.id == mismatch.guestID }) else { return }
+        let revision = event.revision
+        event.guests[index].name = mismatch.groupName
+        do {
+            if try await store.upsert(event, expectedRevision: revision) == nil {
+                errorMessage = String(localized: "The Events library moved while saving. Try again.")
+            }
+        } catch {
+            errorMessage = UserFacingErrorCause.sentence(for: error)
         }
     }
 }
 
 /// Offers an event whose dates cover this folder's photos when the folder has no guest list yet,
 /// like the mission and match suggestions. One click sets it up; dismissing hides it for the
-/// folder until the app restarts.
+/// folder for good (saved in its `FolderPreferences`).
 struct EventDateSuggestionRow: View {
     @Bindable var viewModel: FaceRecognitionViewModel
     let folderURL: URL?
@@ -198,8 +324,6 @@ struct EventDateSuggestionRow: View {
     @State private var store = EventStore.shared
     @State private var suggestion: EventDateSuggestion.Suggestion?
     @State private var isSaving = false
-    private static var dismissedFolders = Set<String>()
-    @State private var dismissed = false
 
     private var taskKey: String {
         "\(folderURL?.path ?? "")|\(images.count)|\(store.allEvents().count)|\(viewModel.folderEvent?.id.uuidString ?? "")"
@@ -207,7 +331,7 @@ struct EventDateSuggestionRow: View {
 
     var body: some View {
         Group {
-            if let suggestion, viewModel.folderEvent == nil, !dismissed {
+            if let suggestion, viewModel.folderEvent == nil, viewModel.folderPreferences.hidesEventDateSuggestion != true {
                 HStack(spacing: 8) {
                     Image(systemName: "calendar.badge.clock")
                         .foregroundStyle(.tint)
@@ -223,8 +347,7 @@ struct EventDateSuggestionRow: View {
                     Button(String(localized: "Other Event…")) { onOpenSetup() }
                         .controlSize(.small)
                     Button {
-                        if let path = folderURL?.standardizedFileURL.path { Self.dismissedFolders.insert(path) }
-                        dismissed = true
+                        Task { await viewModel.updateFolderPreferences { $0.hidesEventDateSuggestion = true } }
                     } label: {
                         Image(systemName: "xmark")
                     }
@@ -237,7 +360,6 @@ struct EventDateSuggestionRow: View {
             }
         }
         .task(id: taskKey) {
-            dismissed = folderURL.map { Self.dismissedFolders.contains($0.standardizedFileURL.path) } ?? true
             guard viewModel.folderEvent == nil, folderURL != nil else {
                 suggestion = nil
                 return

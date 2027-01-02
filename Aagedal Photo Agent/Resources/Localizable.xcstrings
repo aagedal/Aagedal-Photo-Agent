@@ -7932,6 +7932,41 @@
         }
       }
     },
+    "%lld More…" : {
+      "comment" : "More face group names one letter off the guest list",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld weitere …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld más…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld de plus…"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld til …"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另外 %lld 个…"
+          }
+        }
+      }
+    },
     "%lld People Selected" : {
       "localizations" : {
         "de" : {
@@ -53884,6 +53919,40 @@
         }
       }
     },
+    "Change Guest List to “%@”" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gästeliste in „%@“ ändern"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambiar la lista de invitados a «%@»"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changer la liste d’invités en « %@ »"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endre gjestelisten til «%@»"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将嘉宾名单改为“%@”"
+          }
+        }
+      }
+    },
     "Change Known Person Link…" : {
       "localizations" : {
         "de" : {
@@ -87761,6 +87830,40 @@
         }
       }
     },
+    "Different People" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verschiedene Personen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personas distintas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personnes différentes"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forskjellige personer"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不同的人"
+          }
+        }
+      }
+    },
     "Different applications may update one namespace while leaving another unchanged." : {
       "localizations" : {
         "de" : {
@@ -115296,6 +115399,41 @@
         }
       }
     },
+    "Fix…" : {
+      "comment" : "Menu to settle a face group name one letter off a guest",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Korrigieren …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corregir…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corriger…"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rett …"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修正…"
+          }
+        }
+      }
+    },
     "Flip" : {
       "localizations" : {
         "de" : {
@@ -122920,36 +123058,36 @@
         }
       }
     },
-    "Hide the match row for this folder. Match Setup… in the menu brings it back." : {
+    "Hide the match row for this folder. Match Setup… in the menu sets up a match any time." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Blende die Spielzeile für diesen Ordner aus. Mit „Spieleinrichtung …“ im Menü holst du sie zurück."
+            "value" : "Blende die Spielzeile für diesen Ordner aus. Mit „Spieleinrichtung …“ im Menü richtest du jederzeit ein Spiel ein."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oculta la fila del partido para esta carpeta. Configuración del partido… en el menú la recupera."
+            "value" : "Oculta la fila del partido para esta carpeta. Configuración del partido… en el menú configura un partido en cualquier momento."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Masquer la ligne du match pour ce dossier. Configuration du match… dans le menu la fait revenir."
+            "value" : "Masquer la ligne du match pour ce dossier. Configuration du match… dans le menu permet de configurer un match à tout moment."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skjul kamplinjen for denne mappen. Kampoppsett… i menyen henter den tilbake."
+            "value" : "Skjul kamplinjen for denne mappen. Kampoppsett… i menyen setter opp en kamp når som helst."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "隐藏此文件夹的比赛行。菜单中的“比赛设置…”可将其恢复。"
+            "value" : "隐藏此文件夹的比赛行。随时可通过菜单中的“比赛设置…”设置比赛。"
           }
         }
       }
@@ -145922,6 +146060,40 @@
         }
       }
     },
+    "Maybe a typo, maybe two different people. Until the spellings match, guest coverage doesn't count the group as that guest." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vielleicht ein Tippfehler, vielleicht zwei verschiedene Personen. Solange die Schreibweisen nicht übereinstimmen, zählt die Gästeabdeckung die Gruppe nicht als diesen Gast."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quizá una errata, quizá dos personas distintas. Hasta que las grafías coincidan, la cobertura de invitados no cuenta el grupo como ese invitado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peut-être une faute de frappe, peut-être deux personnes différentes. Tant que les orthographes ne correspondent pas, la couverture des invités ne compte pas le groupe comme cet invité."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kanskje en skrivefeil, kanskje to forskjellige personer. Til stavemåtene er like, regner ikke gjestedekningen gruppen som den gjesten."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可能是拼写错误，也可能是两个不同的人。在拼写一致之前，嘉宾覆盖不会把该分组算作这位嘉宾。"
+          }
+        }
+      }
+    },
     "Mayor Lina Berg opens the new library in Oslo on Monday." : {
       "localizations" : {
         "de" : {
@@ -155769,6 +155941,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "所显示或所代表的可识别组织的名称。"
+          }
+        }
+      }
+    },
+    "Names one letter off the guest list" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Namen, die einen Buchstaben von der Gästeliste abweichen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombres a una letra de la lista de invitados"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noms à une lettre près de la liste d’invités"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navn som er én bokstav unna gjestelisten"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与嘉宾名单相差一个字母的姓名"
           }
         }
       }
@@ -181375,6 +181581,40 @@
         }
       }
     },
+    "Pick one spelling for both, or keep them apart as different people" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle eine Schreibweise für beide oder halte sie als verschiedene Personen auseinander"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige una grafía para ambos o mantenlos separados como personas distintas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisir une seule orthographe pour les deux, ou les garder séparés comme personnes différentes"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg én stavemåte for begge, eller hold dem adskilt som forskjellige personer"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为两者选择同一种拼写，或将他们作为不同的人分开"
+          }
+        }
+      }
+    },
     "Pick the event to copy guests from, for example last year’s edition." : {
       "localizations" : {
         "de" : {
@@ -198444,6 +198684,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重命名文件夹"
+          }
+        }
+      }
+    },
+    "Rename Group to “%@”" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gruppe in „%@“ umbenennen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renombrar el grupo a «%@»"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renommer le groupe en « %@ »"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gi gruppen navnet «%@»"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将分组重命名为“%@”"
           }
         }
       }
@@ -242765,6 +243039,40 @@
         }
       }
     },
+    "The Events library moved while saving. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Veranstaltungsbibliothek wurde beim Sichern verschoben. Versuche es erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La biblioteca de eventos se movió mientras se guardaba. Inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La bibliothèque d’événements a été déplacée pendant l’enregistrement. Réessayez."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrangementsbiblioteket ble flyttet under lagringen. Prøv igjen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存时活动库已移动。请重试。"
+          }
+        }
+      }
+    },
     "The GGUF model metadata is invalid, truncated, or exceeds the supported size." : {
       "localizations" : {
         "de" : {
@@ -251143,6 +251451,46 @@
         }
       }
     },
+    "The face group “%@” is one letter off the guest “%@”." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Gesichtsgruppe „%@“ weicht einen Buchstaben vom Gast „%@“ ab."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The face group “%1$@” is one letter off the guest “%2$@”."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El grupo de caras «%@» está a una letra del invitado «%@»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le groupe de visages « %@ » est à une lettre près de l’invité « %@ »."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ansiktsgruppen «%@» er én bokstav unna gjesten «%@»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "面孔分组“%@”与嘉宾“%@”相差一个字母。"
+          }
+        }
+      }
+    },
     "The face scan finished, but its final data could not be saved: %@" : {
       "localizations" : {
         "de" : {
@@ -252505,6 +252853,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "地理编码器未返回此坐标对应的城市或国家/地区。"
+          }
+        }
+      }
+    },
+    "The guest list couldn't be changed" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Gästeliste konnte nicht geändert werden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha podido cambiar la lista de invitados"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La liste d’invités n’a pas pu être modifiée"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gjestelisten kunne ikke endres"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法更改嘉宾名单"
           }
         }
       }
@@ -266714,6 +267096,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此检查点需要另一个 App 版本。请保留此条目以供调查。"
+          }
+        }
+      }
+    },
+    "This choice couldn't be saved with the folder. %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Auswahl konnte nicht mit dem Ordner gesichert werden. %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ha podido guardar esta elección con la carpeta. %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce choix n’a pas pu être enregistré avec le dossier. %@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dette valget kunne ikke lagres med mappen. %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法将此选择与文件夹一起保存。%@"
           }
         }
       }
