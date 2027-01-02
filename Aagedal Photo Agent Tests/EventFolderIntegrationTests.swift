@@ -309,7 +309,7 @@ struct EventFolderIntegrationTests {
     }
 
     @MainActor
-    @Test("A few guests still to find are offered as answers on groups still to name")
+    @Test("A few guests still to find are offered as answers in the face queue")
     func guestAnswersInReviewQueue() throws {
         let viewModel = FaceRecognitionViewModel(readService: SwiftExifReadService(),
             writeEngine: SwiftExifWriteEngine(), faceModelAvailability: .available)
@@ -321,6 +321,14 @@ struct EventFolderIntegrationTests {
         let many = PhotoEvent(name: "Gala", guests: ["A One", "B Two", "C Three", "D Four"].map { EventGuest(name: $0) })
         viewModel.folderEventSetup = FolderEventSetup(folderURL: folder, event: many)
         #expect(viewModel.unnamedGuestAnswers().isEmpty)
+
+        // A group named one letter off a guest is most likely that guest.
+        #expect(FaceRecognitionViewModel.guestAnswers(
+            guests: ["Erica Norwich", "Sophie Elise"], groupNames: ["Erika Norwich", "Carina Dahl"]
+        ) == ["Sophie Elise"])
+        #expect(FaceRecognitionViewModel.guestAnswers(
+            guests: ["Erica Norwich", "Sophie Elise"], groupNames: ["sophie elise"]
+        ) == ["Erica Norwich"])
 
         var item = FaceRecognitionViewModel.FaceReviewItem(kind: .unnamed(groupID: UUID()))
         item.guestAnswers = ["Erica Norwich"]

@@ -6974,7 +6974,7 @@ extension FaceRecognitionViewModel {
                 .map { Alternative(name: $0, target: .guest) }
         }
 
-        /// Guests still to find, offered last on a group still to name (see `unnamedGuestAnswers`).
+        /// Guests still to find, offered after the other answers (see `unnamedGuestAnswers`).
         var guestAnswers: [String] = []
 
         private var recognitionAlternatives: [Alternative] {
@@ -7109,30 +7109,58 @@ extension FaceRecognitionViewModel {
                 return lhs.group.id.uuidString < rhs.group.id.uuidString
             }
             .map { FaceReviewItem(kind: .unnamed(groupID: $0.group.id)) }
-        let guests = unnamedGuestAnswers()
-        return attachingJerseyHints(to: guests.isEmpty ? items : items.map { item in
-            var item = item
-            item.guestAnswers = guests
-            return item
-        })
+        return attachingJerseyHints(to: attachingGuestAnswers(to: items))
     }
 
     /// Most guests offered as one-click answers on a group still to name.
-    static let maxGuestAnswers = 3
+    nonisolated static let maxGuestAnswers = 3
 
-    /// The folder's guests no face group is named yet, offered as answers on "Who is this?"
-    /// while only a few are left. A longer list would be a guess, so it stays in the name field,
-    /// which lists the guests first.
+    /// The folder's guests no face group is named after yet, offered as answers on the queue's
+    /// questions while only a few are left (see `guestAnswers(guests:groupNames:)`).
     func unnamedGuestAnswers() -> [String] {
         guard let guests = folderEvent?.guests, !guests.isEmpty else { return [] }
+        let groupNames = sortedGroups.compactMap { group -> String? in
+            guard let name = group.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+            return name
+        }
+        return Self.guestAnswers(guests: guests.map(\.name), groupNames: groupNames)
+    }
+
+    /// Guests still to find: not the name of a group, nor one letter off one ("Erika Norwich"
+    /// for the guest "Erica Norwich" is most likely that guest, and answering with the list's
+    /// spelling would split them into two groups). Only while at most `maxGuestAnswers` are left:
+    /// a longer list would be a guess, so it stays in the name field, which lists the guests first.
+    static func guestAnswers(guests: [String], groupNames: [String]) -> [String] {
         let key = ApprovedListService.normalize
-        let named = assignedGroupNamesNormalized(excluding: nil)
+        let named = Set(groupNames.map(key))
         var seen = Set<String>()
-        let remaining = guests.map(\.name).filter { name in
+        let unnamed = guests.filter { name in
             let normalized = key(name)
             return !normalized.isEmpty && !named.contains(normalized) && seen.insert(normalized).inserted
         }
-        return remaining.count <= Self.maxGuestAnswers ? remaining : []
+        // Near spellings are only worth checking for a short list.
+        guard unnamed.count <= 4 * maxGuestAnswers else { return [] }
+        let remaining = unnamed.filter { guest in
+            !groupNames.contains { EventGuestNameMatching.isPossibleDuplicate($0, guest) }
+        }
+        return remaining.count <= maxGuestAnswers ? remaining : []
+    }
+
+    /// Adds the guests still to find as answers to every question a typed name can answer
+    /// (as shirt numbers are), apart from merges, which are about two groups rather than a name.
+    private func attachingGuestAnswers(to items: [FaceReviewItem]) -> [FaceReviewItem] {
+        guard !items.isEmpty else { return items }
+        let guests = unnamedGuestAnswers()
+        guard !guests.isEmpty else { return items }
+        let key = ApprovedListService.normalize
+        return items.map { item in
+            if case .possibleMerge = item.kind { return item }
+            guard faceReviewNaming(for: item) != nil else { return item }
+            var item = item
+            let answer = faceReviewAnswerName(for: item).map(key)
+            item.guestAnswers = guests.filter { key($0) != answer }
+            return item
+        }
     }
 
     /// Everything waiting for a decision, whatever the browser's filters, most consequential
@@ -7186,7 +7214,7 @@ extension FaceRecognitionViewModel {
                 )))
             }
         }
-        return attachingJerseyHints(to: items)
+        return attachingJerseyHints(to: attachingGuestAnswers(to: items))
     }
 
     // MARK: Jersey hints

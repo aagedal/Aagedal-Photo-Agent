@@ -1084,7 +1084,9 @@ private struct FaceReviewRow: View {
 
     private func alternativeLabel(_ alternative: FaceRecognitionViewModel.FaceReviewItem.Alternative) -> String {
         let name = alternative.jersey.map { "#\($0.number) \(alternative.name)" } ?? alternative.name
-        if case .uncertainFace(_, _, .closerTo) = item.kind { return String(localized: "Move to \(name)") }
+        if case .group = alternative.target, case .uncertainFace(_, _, .closerTo) = item.kind {
+            return String(localized: "Move to \(name)")
+        }
         return name
     }
 
